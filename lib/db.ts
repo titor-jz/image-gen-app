@@ -55,6 +55,10 @@ export interface InFlightTaskSnapshot {
   compareGroup?: string;
   /** 上游异步任务 id（提交成功后写入；无此值的任务无法恢复） */
   taskId?: string;
+  /** 提交那次的请求 ID（X-Oneapi-Request-Id）：恢复后查中转站日志要用 */
+  requestId?: string;
+  /** 任务创建时间（毫秒）：恢复后要拿它当初次生成时间，去掐中转站日志的时间窗 */
+  createdAt?: number;
   /** 提交时定格的节点配置（轮询 headers 必须用提交时的节点） */
   node?: GenTask["node"];
 }

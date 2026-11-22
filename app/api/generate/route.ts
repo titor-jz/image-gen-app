@@ -5,6 +5,7 @@ import { resolveUpstream } from "@/lib/upstream-config";
 import { upstreamUrlError } from "@/lib/url-guard";
 import { MAX_PROMPT_CHARS } from "@/lib/prompt-rules";
 import { upstreamErrorHint } from "@/lib/upstream-errors";
+import { relayRequestIdFromHeaders } from "@/lib/relay-log";
 import { QUALITY_MAP, upstreamSizeFor } from "@/lib/size-map";
 
 /** 按魔数嗅探图片 MIME：2.6 等模型可返回动图 GIF，写死 image/png 会让下载后缀与展示出错 */
@@ -183,7 +184,13 @@ function streamSyncGeneration(opts: {
         }
 
         if (b64Json) {
-          send({ type: "result", images: [{ b64_json: b64Json, mime: sniffImageMime(b64Json) }] });
+          // 中转请求 ID：事件日志/对账钥匙，随结果一并回传（拿不到就留空）
+          const requestId = relayRequestIdFromHeaders(res.headers);
+          send({
+            type: "result",
+            images: [{ b64_json: b64Json, mime: sniffImageMime(b64Json) }],
+            request_id: requestId || undefined,
+          });
           finish();
           return;
         }
@@ -428,11 +435,15 @@ export async function POST(request: NextRequest) {
     }
 
     const taskId = data?.data?.task_id || data?.task_id;
+    // 中转站请求 ID（NewAPI 系 X-Oneapi-Request-Id）：免凭据可得，
+    // 客户端存下来，之后点「日志」就能在中转站日志里精确对上这一次的账
+    const requestId = relayRequestIdFromHeaders(res.headers);
     if (taskId) {
       // 异步分支：提交成功，客户端拿 task_id 轮询
       return NextResponse.json({
         task_id: taskId,
         status: "PENDING",
+        request_id: requestId || undefined,
       });
     }
 
@@ -464,6 +475,7 @@ export async function POST(request: NextRequest) {
       if (b64Json) {
         return NextResponse.json({
           images: [{ b64_json: b64Json, mime: sniffImageMime(b64Json) }],
+          request_id: requestId || undefined,
         });
       }
     }

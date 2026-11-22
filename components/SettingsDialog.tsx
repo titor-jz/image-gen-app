@@ -48,6 +48,8 @@ interface EditState {
   baseUrl: string;
   apiKey: string;
   proxyUrl: string;
+  /** 中转站系统访问令牌（查使用日志/费用用，不是生图 Key） */
+  accessToken: string;
   /** 逗号/换行分隔的自定义模型 id（文本态） */
   customModelsText: string;
 }
@@ -58,6 +60,7 @@ const EMPTY_EDIT: EditState = {
   baseUrl: "",
   apiKey: "",
   proxyUrl: "",
+  accessToken: "",
   customModelsText: "",
 };
 
@@ -68,6 +71,7 @@ function toEdit(p: ApiProfile): EditState {
     baseUrl: p.baseUrl,
     apiKey: p.apiKey,
     proxyUrl: p.proxyUrl,
+    accessToken: p.accessToken ?? "",
     customModelsText: (p.customModels ?? []).join(", "),
   };
 }
@@ -287,6 +291,7 @@ export function SettingsDialog({
       baseUrl: edit.baseUrl.trim(),
       apiKey: edit.apiKey.trim(),
       proxyUrl: edit.proxyUrl.trim(),
+      accessToken: edit.accessToken.trim(),
       customModels: parseCustomModels(edit.customModelsText),
     });
     // 同步真实 id（新建 / 幽灵节点保存都会拿到新 id），避免重复创建
@@ -350,6 +355,7 @@ export function SettingsDialog({
 
   const dirty =
     !!edit.apiKey.trim() || !!edit.baseUrl.trim() || !!edit.proxyUrl.trim() ||
+    !!edit.accessToken.trim() ||
     !!edit.name.trim() || !!edit.customModelsText.trim();
 
   return (
@@ -516,6 +522,22 @@ export function SettingsDialog({
               />
               <p className="text-[11px] text-muted-foreground mt-1">
                 本地开发需要填（不填则 Node 直连上游，网络出不去会超时）；部署到 Cloudflare 后此设置不生效
+              </p>
+            </div>
+            <div>
+              <label htmlFor="settings-access-token" className="text-sm text-muted-foreground mb-1.5 block">
+                系统访问令牌（可选）
+              </label>
+              <SecretInput
+                id="settings-access-token"
+                placeholder="在中转站「安全与访问 → 访问令牌」创建，不是 sk- 开头的生图 Key"
+                value={edit.accessToken}
+                onChange={(v) => setEdit({ ...edit, accessToken: v })}
+              />
+              <p className="text-[11px] text-muted-foreground mt-1">
+                只有它能查「使用日志」与「余额」：生成完点图上的「日志」可看到本次走了哪个令牌/分组、
+                上游请求 ID、token 明细与费用；填了之后顶栏还会显示剩余余额（生图后自动刷新）。
+                留空则这些都不显示，但图照样能生。
               </p>
             </div>
             <div>

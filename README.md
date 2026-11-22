@@ -8,8 +8,9 @@
 - 文生图 / 参考图（拖拽、粘贴、`@提及` 引用；压缩档位可选：自动压缩 / 高清压缩 / 原图直传）
 - 一键优化提示词（可单独配置优化接口 Base URL / Key / 模型，不复用生图节点；失败保留原文、可撤销；不可用时可选本地规则兜底）
 - 每张图独立任务：并发生成、单张取消、指数退避轮询、进度展示
-- 多模型对比模式（两个模型并排出图）
-- 60s 结果缓存 + IndexedDB 历史（仅存本地，不经服务端持久化）
+- 多模型对比模式（两个模型并排出图）；新图排在「最新在前」的图库最前面
+- 点图打开窗口级查看器（缩放、←/→ 翻页、Esc 关闭）；IndexedDB 历史（仅存本地，不经服务端持久化）
+- 中转站用量：顶栏常驻剩余余额；每张图可查「日志详情」（费用、令牌、分组、上游请求 ID、token 明细），需要另填中转站的「系统访问令牌」（不是生图用的 sk- Key）
 - 统一错误码 → 用户文案映射（`lib/error-messages.ts`）
 
 ## 架构
@@ -21,9 +22,12 @@
          GET  /api/task/[id]/content   → /images/tasks/{id}/content 取图
          POST /api/optimize            → /chat/completions 提示词改写（可走独立节点）
          GET  /api/models?type=chat    → 对话模型列表（设置里「优化模型」下拉用）
+         GET  /api/relay-log           → /api/log/self（中转站使用日志，按请求 ID 匹配）
+         GET  /api/relay-balance       → /api/user/self（中转站余额；/api/status 读货币口径）
 ```
 
 服务端不存储任何数据；API Key 存在浏览器 localStorage，经 `x-api-key` / `x-base-url` / `x-proxy-url` 请求头透传。
+查中转站管理接口的「系统访问令牌」同样只走请求头（`x-access-token`），不进服务端存储。
 
 ## 开发
 

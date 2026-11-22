@@ -46,6 +46,7 @@ import { probeMaxTier } from "@/lib/probe-size";
 import { usePromptOptimize } from "@/hooks/usePromptOptimize";
 import { isCapacitor } from "@/lib/capacitor-env";
 import { ImageViewer } from "@/components/ImageViewer";
+import { RelayLogDialog } from "@/components/RelayLogDialog";
 import type { AspectRatio, GenerateResult, HistoryRecord, ModelInfo, OutputFormat } from "@/lib/types";
 
 const HistoryDrawer = dynamic(
@@ -232,12 +233,25 @@ export default function Home() {
   //     新图是前插的，下标会整体后移，按下标记住就会看成别的一张。
   const [previewId, setPreviewId] = useState<string | null>(null);
   const previewIndex = previewId === null ? -1 : results.findIndex((r) => r.id === previewId);
+  // 日志详情弹窗：按结果存一份（不是 id），因为日志弹窗要读 requestId/startedAtSec，
+  // 而这两个字段在图被移除或切历史后就不一定还在列表里了
+  const [logResult, setLogResult] = useState<GenerateResult | null>(null);
   // Capacitor 壳内查看器显示「保存到相册」（a[download] 无效）；挂载后检测
   const [canSaveToGallery, setCanSaveToGallery] = useState(false);
   useEffect(() => {
     /* eslint-disable-next-line react-hooks/set-state-in-effect */
     setCanSaveToGallery(isCapacitor());
   }, []);
+
+  // 生图完成后刷一次顶栏余额：结果变长就是有新图落地（新图是前插的）。
+  // 用事件而不是定时轮询——中转站是第三方，没花钱就没必要去打它。
+  const lastResultCountRef = useRef(results.length);
+  useEffect(() => {
+    if (results.length > lastResultCountRef.current) {
+      window.dispatchEvent(new Event("image-gen-balance-refresh"));
+    }
+    lastResultCountRef.current = results.length;
+  }, [results.length]);
 
   // 6.1 Android 硬件返回键（仅 Capacitor 壳内生效）：
   //     图片查看器 → 历史抽屉 → 退出应用（SPA 无浏览历史可回退）。
@@ -504,6 +518,7 @@ export default function Home() {
               // 点图 → 窗口级查看器（网格内不再就地展开）
               onPreviewRequest={(i) => setPreviewId(results[i]?.id ?? null)}
               onRemove={handleRemoveResult}
+              onShowLog={setLogResult}
             />
           </div>
         </div>
@@ -519,6 +534,9 @@ export default function Home() {
           appMode={canSaveToGallery}
         />
       )}
+
+      {/* 中转站日志详情（费用/令牌/请求 ID）：从图库卡片或查看器打开 */}
+      {logResult && <RelayLogDialog result={logResult} onClose={() => setLogResult(null)} />}
     </div>
   );
 }

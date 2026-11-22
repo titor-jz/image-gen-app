@@ -27,9 +27,17 @@ interface ResultGridProps {
   onPreviewRequest: (index: number) => void;
   /** 从图库移除某一项；不传则结果卡上不显示叉号 */
   onRemove?: (result: GenerateResult) => void;
+  /** 查看中转站日志（费用/令牌/请求 ID）；不传则卡片上不显示入口 */
+  onShowLog?: (result: GenerateResult) => void;
 }
 
-export function ResultGrid({ results, hasRunning, onPreviewRequest, onRemove }: ResultGridProps) {
+export function ResultGrid({
+  results,
+  hasRunning,
+  onPreviewRequest,
+  onRemove,
+  onShowLog,
+}: ResultGridProps) {
   // 仅 Capacitor 壳内显示「保存到相册」（effect 后置检测，避免 hydration 不一致）
   const [canSaveToGallery, setCanSaveToGallery] = useState(false);
 
@@ -138,6 +146,7 @@ export function ResultGrid({ results, hasRunning, onPreviewRequest, onRemove }: 
                     onExpand={handleExpand}
                     onDownload={handleDownload}
                     onRemove={onRemove}
+                    onShowLog={onShowLog}
                     onSaveToGallery={handleSaveToGallery}
                     appMode={canSaveToGallery}
                     getImageSrc={getImageSrc}
@@ -148,6 +157,7 @@ export function ResultGrid({ results, hasRunning, onPreviewRequest, onRemove }: 
                     onExpand={handleExpand}
                     onDownload={handleDownload}
                     onRemove={onRemove}
+                    onShowLog={onShowLog}
                     onSaveToGallery={handleSaveToGallery}
                     appMode={canSaveToGallery}
                     getImageSrc={getImageSrc}
@@ -164,6 +174,7 @@ export function ResultGrid({ results, hasRunning, onPreviewRequest, onRemove }: 
               onExpand={handleExpand}
               onDownload={handleDownload}
               onRemove={onRemove}
+              onShowLog={onShowLog}
               onSaveToGallery={handleSaveToGallery}
               appMode={canSaveToGallery}
               getImageSrc={getImageSrc}

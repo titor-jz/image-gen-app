@@ -21,6 +21,7 @@ import { Sun, Moon, Clock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useApiConfig } from "@/lib/api-config-context";
 import { NodeSwitcher } from "@/components/NodeSwitcher";
+import { BalanceChip } from "@/components/BalanceChip";
 import { useTheme } from "@/hooks/useTheme";
 import { SettingsDialogSkeleton } from "./settings-dialog-skeleton";
 
@@ -65,6 +66,8 @@ export function Header({ onShowHistory }: HeaderProps) {
         </Button>
 
         <NodeSwitcher />
+
+        <BalanceChip />
 
         {hasKey && (
           <span

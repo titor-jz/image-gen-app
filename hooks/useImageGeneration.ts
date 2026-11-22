@@ -347,7 +347,8 @@ export function useImageGeneration(
           task.taskId as string,
           headers,
           controller.signal,
-          (p, elapsed) => updateTask(id, { progress: p, elapsedSec: elapsed })
+          (p, elapsed) => updateTask(id, { progress: p, elapsedSec: elapsed }),
+          task.requestId
         );
         const result: GenerateResult = {
           id: `gen-${Date.now()}-${task.slot}`,
@@ -357,9 +358,13 @@ export function useImageGeneration(
           prompt: task.prompt,
           model: task.model,
           nodeName: taskNode?.name,
+          nodeId: taskNode?.id,
           size: task.size as AspectRatio,
           compareGroup: task.compareGroup,
           createdAt: Date.now(),
+          requestId: pollResult.requestId,
+          // 恢复任务拿不到原始提交时间：用任务创建时间近似，日志时间窗够用
+          startedAtSec: Math.floor(task.createdAt / 1000),
         };
         markTerminal(id, { status: "success", result, progress: 1 });
         // 新图放最前：图库按「最新在前」排，用户点完生成第一眼就能看到结果
@@ -441,9 +446,12 @@ export function useImageGeneration(
           progress: 0,
           elapsedSec: 0,
           taskId: snap.taskId,
+          requestId: snap.requestId,
           compareGroup: snap.compareGroup,
           node: snap.node,
-          createdAt: Date.now(),
+          // 恢复出来的是几小时前提交的任务：createdAt 必须是当初的时间，
+          // 否则查日志时时间窗从「现在」往回算，永远落在这次调用的后面
+          createdAt: snap.createdAt ?? Date.now(),
         };
         revived.push(task);
         pollToCompletion(task);
@@ -611,6 +619,7 @@ export function useImageGeneration(
         quality: t.quality,
         compareGroup: t.compareGroup,
         node: t.node,
+        createdAt: t.createdAt,
       }));
       updateInFlightTasks(inFlightId, taskSnapshots).catch(() => {});
 
@@ -636,6 +645,8 @@ export function useImageGeneration(
         const nodeKey = taskNode.id;
         const capability = getNodeCapability(nodeKey);
         const startedAt = Date.now();
+        // 日志查询的时间窗起点（秒）：与 startedAt 同源，避免两处各算一遍
+        const startedAtSec = Math.floor(startedAt / 1000);
 
         try {
           // 每任务用自己节点的鉴权配置（跨节点对比时两任务走不同线路）
@@ -683,6 +694,8 @@ export function useImageGeneration(
           let data: {
             task_id?: string;
             images?: Array<{ b64_json: string; mime: string }>;
+            /** 中转站请求 ID（日志对账用；老上游/无异步端点时可能没有） */
+            request_id?: string;
             error?: string;
           };
           if (contentType.includes("application/x-ndjson")) {
@@ -691,7 +704,10 @@ export function useImageGeneration(
             const reader = response.body!.getReader();
             const dec = new TextDecoder();
             let buf = "";
-            let result: { images?: Array<{ b64_json: string; mime: string }> } | null = null;
+            let result: {
+              images?: Array<{ b64_json: string; mime: string }>;
+              request_id?: string;
+            } | null = null;
             for (;;) {
               const { done, value } = await reader.read();
               if (done) break;
@@ -704,6 +720,7 @@ export function useImageGeneration(
                 const msg = JSON.parse(line) as {
                   type: string;
                   images?: Array<{ b64_json: string; mime: string }>;
+                  request_id?: string;
                   /** errorResponse 的 body：早期版本是 JSON 字符串，现在是对象，两种都要认 */
                   error?: unknown;
                 };
@@ -758,12 +775,17 @@ export function useImageGeneration(
 
           // 异步分支：提交成功 → 轮询
           if (data.task_id) {
-            updateTask(task.id, { status: "polling", taskId: data.task_id });
+            updateTask(task.id, {
+              status: "polling",
+              taskId: data.task_id,
+              requestId: data.request_id,
+            });
             await updateInFlightStatus(inFlightId, { status: "polling" });
             // 快照补记 taskId：页面被杀后恢复轮询的依据
             const snap = taskSnapshots.find((s) => s.id === task.id);
             if (snap) {
               snap.taskId = data.task_id;
+              snap.requestId = data.request_id;
               updateInFlightTasks(inFlightId, taskSnapshots).catch(() => {});
             }
             const pollResult = await pollTaskResult(
@@ -772,7 +794,8 @@ export function useImageGeneration(
               controller.signal,
               (p, elapsed) => {
                 updateTask(task.id, { progress: p, elapsedSec: elapsed });
-              }
+              },
+              data.request_id
             );
           result = {
             id: `gen-${Date.now()}-${task.slot}`,
@@ -782,9 +805,12 @@ export function useImageGeneration(
             prompt: trimmedPrompt,
             model: task.model,
             nodeName: taskNode.name,
+            nodeId: taskNode.id,
             size,
             compareGroup,
             createdAt: Date.now(),
+            requestId: pollResult.requestId,
+            startedAtSec,
           };
         } else if (data.images?.length) {
           // 同步分支：直接返回 base64 图片（转 blob: URL）
@@ -798,9 +824,12 @@ export function useImageGeneration(
             prompt: trimmedPrompt,
             model: task.model,
             nodeName: taskNode.name,
+            nodeId: taskNode.id,
             size,
             compareGroup,
             createdAt: Date.now(),
+            requestId: data.request_id,
+            startedAtSec,
           };
           } else {
             throw new ApiError("GEN_UPSTREAM_NO_TASK_ID");
@@ -1004,6 +1033,8 @@ interface PollResult {
   imageUrl: string;
   b64: string;
   mime: string;
+  /** 中转站请求 ID（取图响应头；用于事后对账「日志详情」里的费用） */
+  requestId?: string;
 }
 
 /**
@@ -1016,7 +1047,9 @@ async function pollTaskResult(
   taskId: string,
   headers: Record<string, string>,
   signal: AbortSignal,
-  onProgress: (progress: number, elapsedSec: number) => void
+  onProgress: (progress: number, elapsedSec: number) => void,
+  /** 提交请求时拿到的中转站请求 ID：计费日志挂在提交那次调用上，不是轮询 */
+  submitRequestId?: string
 ): Promise<PollResult> {
   const startTime = Date.now();
   let nextDelay = POLL_BASE_MS;
@@ -1078,7 +1111,7 @@ async function pollTaskResult(
       const imageUrl = URL.createObjectURL(blob);
       const arrayBuf = await blob.arrayBuffer();
       const b64 = arrayBufferToBase64(arrayBuf);
-      return { imageUrl, b64, mime };
+      return { imageUrl, b64, mime, requestId: submitRequestId };
     }
     if (taskData.status === "FAILURE" || taskData.status === "FAILED") {
       throw new ApiError("TASK_FAILED", taskData.fail_reason);

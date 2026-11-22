@@ -30,10 +30,20 @@ export interface GenerateResult {
   model: string;
   /** 生成该图的 API 节点名（对比跨节点时用于横幅展示；单节点留空） */
   nodeName?: string;
+  /**
+   * 生成这张图时实际调用的节点 id。
+   * 模型优先路由会把请求派到别的节点（见 app/page.tsx 的 routedNode），
+   * 所以查中转站日志/余额时不能拿「当前激活节点」凑数——那是另一个账号。
+   */
+  nodeId?: string;
   size: AspectRatio;
   createdAt: number;
   cost?: number;
   favorite?: boolean;
+  /** 中转站请求 ID（X-Oneapi-Request-Id）：点「日志」时据此精确对上这次调用的费用 */
+  requestId?: string;
+  /** 本次生成开始时间戳（秒），日志查询的时间窗起点（跨会话回填后仍可用） */
+  startedAtSec?: number;
   /** 对比组标识:同值表示这组图是一次多模型对比产生的,用于并排分组展示。单模型生成留空 */
   compareGroup?: string;
 }
@@ -97,6 +107,8 @@ export interface GenTask {
   error?: string;
   /** 上游异步任务 id（submitting 完成后存在） */
   taskId?: string;
+  /** 提交请求的中转站请求 ID（日志查询用；「继续等待」跨会话恢复时仍需保留） */
+  requestId?: string;
   /** 对比组标识(同 GenerateResult.compareGroup),单模型任务留空 */
   compareGroup?: string;
   /** 本任务使用的 API 节点快照（提交时定格；多节点对比时两任务节点不同） */

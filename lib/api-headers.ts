@@ -10,6 +10,11 @@ export interface ApiConfigInput {
   apiKey?: string;
   baseUrl?: string;
   proxyUrl?: string;
+  /**
+   * 中转站的「系统访问令牌」（面板 API 用，不是 sk- 生图 Key）。
+   * 只有查日志/余额这类管理接口才需要，故为可选。
+   */
+  accessToken?: string;
 }
 
 /**
@@ -17,6 +22,7 @@ export interface ApiConfigInput {
  * - x-api-key: 客户端 localStorage 中的 API Key
  * - x-base-url: 自定义上游 baseURL
  * - x-proxy-url: 自定义代理 URL
+ * - x-access-token: 中转站系统访问令牌（日志 / 余额）
  *
  * 未配置时省略对应字段，避免发送空值
  */
@@ -25,5 +31,6 @@ export function buildApiHeaders(config: ApiConfigInput = {}): Record<string, str
   if (config.apiKey) headers["x-api-key"] = config.apiKey;
   if (config.baseUrl) headers["x-base-url"] = config.baseUrl;
   if (config.proxyUrl) headers["x-proxy-url"] = config.proxyUrl;
+  if (config.accessToken) headers["x-access-token"] = config.accessToken;
   return headers;
 }

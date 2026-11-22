@@ -40,6 +40,16 @@ export type ErrorCode =
   | "TASK_TIMEOUT"
   | "TASK_FAILED"
   | "TASK_BAD_RESPONSE"
+  // 中转站日志（/api/relay-log）
+  | "LOG_MISSING_TOKEN"
+  | "LOG_UPSTREAM_FAILED"
+  | "LOG_BAD_RESPONSE"
+  | "LOG_FORBIDDEN"
+  // 中转站余额（/api/relay-balance）
+  | "BALANCE_MISSING_TOKEN"
+  | "BALANCE_UPSTREAM_FAILED"
+  | "BALANCE_BAD_RESPONSE"
+  | "BALANCE_FORBIDDEN"
   // 客户端业务
   | "CLIENT_CANCELLED"
   | "CLIENT_INFLIGHT"
@@ -85,6 +95,21 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   TASK_FAILED: "任务执行失败",
   TASK_BAD_RESPONSE: "查询任务状态时返回无效响应",
 
+  // 中转站日志
+  LOG_MISSING_TOKEN: "请先在设置里填写中转站的「系统访问令牌」，才能查看费用与令牌详情",
+  LOG_UPSTREAM_FAILED: "读取中转站日志失败，请检查系统访问令牌是否正确",
+  LOG_BAD_RESPONSE: "中转站返回的日志无法解析",
+  // 403：令牌能用，但面板里没给它「使用日志」的勾选（新版访问令牌是按权限勾的）
+  LOG_FORBIDDEN:
+    "令牌有效但没有「使用日志」权限：到中转站面板「安全与访问 → 访问令牌」编辑它，勾上该权限",
+
+  // 中转站余额
+  BALANCE_MISSING_TOKEN: "请先在设置里填写中转站的「系统访问令牌」，才能显示余额",
+  BALANCE_UPSTREAM_FAILED: "读取中转站余额失败，请检查系统访问令牌是否正确",
+  BALANCE_BAD_RESPONSE: "中转站返回的账户信息无法解析",
+  BALANCE_FORBIDDEN:
+    "令牌有效但没有读取账户信息的权限：到中转站面板「安全与访问 → 访问令牌」编辑它，勾上该权限",
+
   // 客户端
   CLIENT_CANCELLED: "已取消生成",
   CLIENT_INFLIGHT: "已有相同请求在进行中，请等待当前任务完成",
@@ -121,6 +146,16 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   TASK_TIMEOUT: 504,
   TASK_FAILED: 500,
   TASK_BAD_RESPONSE: 502,
+
+  LOG_MISSING_TOKEN: 400,
+  LOG_UPSTREAM_FAILED: 502,
+  LOG_BAD_RESPONSE: 502,
+  LOG_FORBIDDEN: 403,
+
+  BALANCE_MISSING_TOKEN: 400,
+  BALANCE_UPSTREAM_FAILED: 502,
+  BALANCE_BAD_RESPONSE: 502,
+  BALANCE_FORBIDDEN: 403,
 
   CLIENT_CANCELLED: 200,
   CLIENT_INFLIGHT: 429,

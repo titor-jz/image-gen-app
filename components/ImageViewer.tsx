@@ -19,12 +19,14 @@ import {
   ChevronRight,
   Download,
   FolderDown,
+  Receipt,
   X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FadeInImage } from "@/components/ResultCard";
+import { RelayLogDialog } from "@/components/RelayLogDialog";
 import { downloadResult, getResultImageSrc, saveResultToGallery } from "@/lib/image-actions";
 import type { GenerateResult } from "@/lib/types";
 
@@ -63,6 +65,8 @@ export function ImageViewer({
   const [dimsState, setDimsState] = useState<{ id: string; w: number; h: number } | null>(null);
   const [stage, setStage] = useState({ w: 0, h: 0 });
   const [offset, setOffset] = useState<{ x: number; y: number } | null>(null);
+  /** 日志详情弹窗：查的是中转站记账，与查看器本身的缩放/切换互不影响 */
+  const [logOpen, setLogOpen] = useState(false);
   const start = useRef<{ x: number; y: number } | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
 
@@ -99,6 +103,11 @@ export function ImageViewer({
   // 键盘：Esc 关闭 / ←→ 切换 / +− 缩放 / 0 复位
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      // 日志弹窗开着时键盘归它：否则 Esc 会把查看器和弹窗一起关掉、←→ 还会在弹窗背后换图
+      if (logOpen) {
+        if (e.key === "Escape") setLogOpen(false);
+        return;
+      }
       switch (e.key) {
         case "Escape":
           onClose();
@@ -127,7 +136,7 @@ export function ImageViewer({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [index, results.length, onClose, onIndexChange, zoom, zoomTo]);
+  }, [index, results.length, onClose, onIndexChange, zoom, zoomTo, logOpen]);
 
   // 放大/换图后把可视区移到图片中心（否则永远停在左上角）
   useEffect(() => {
@@ -258,6 +267,18 @@ export function ImageViewer({
         <Button
           variant="ghost"
           size="sm"
+          onClick={() => setLogOpen(true)}
+          className="press h-8 shrink-0 px-2 text-white hover:bg-white/10"
+          aria-label="查看中转站日志"
+          title="查看中转站日志（费用/令牌/请求 ID）"
+        >
+          <Receipt className="h-4 w-4" />
+          <span className="ml-1.5 hidden sm:inline">日志</span>
+        </Button>
+
+        <Button
+          variant="ghost"
+          size="sm"
           onClick={() => void (appMode ? saveResultToGallery(result) : downloadResult(result))}
           className="press h-8 shrink-0 px-2 text-white hover:bg-white/10"
           aria-label={appMode ? "保存到相册" : "下载"}
@@ -354,6 +375,9 @@ export function ImageViewer({
           <ChevronRight className="h-6 w-6" />
         </Button>
       </div>
+
+      {/* 日志详情：z-index 高于查看器本身（查看器 z-70），按 Esc 先关它 */}
+      {logOpen && <RelayLogDialog result={result} onClose={() => setLogOpen(false)} />}
     </div>,
     document.body
   );

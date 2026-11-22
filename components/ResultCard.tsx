@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { Download, FolderDown, ImageOff, X } from "lucide-react";
+import { Download, FolderDown, ImageOff, Receipt, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { aspectOf } from "@/lib/aspect";
 import type { GenerateResult } from "@/lib/types";
@@ -103,6 +103,7 @@ export function ResultCard({
   onDownload,
   onSaveToGallery,
   onRemove,
+  onShowLog,
   appMode = false,
   getImageSrc,
   className = "",
@@ -115,6 +116,8 @@ export function ResultCard({
   onSaveToGallery?: (r: GenerateResult) => void;
   /** 从图库里移除这一张；不传则不渲染叉号 */
   onRemove?: (r: GenerateResult) => void;
+  /** 查看这张图在中转站的调用日志（费用/令牌/请求 ID）；不传则不渲染入口 */
+  onShowLog?: (r: GenerateResult) => void;
 
   /** Capacitor 壳内：卡片操作钮换成保存到相册 */
   appMode?: boolean;
@@ -180,6 +183,21 @@ export function ResultCard({
           桌面（≥sm）居中成一组，hover 显隐。 */}
       <div className="pointer-events-none absolute inset-0 transition-base sm:flex sm:items-center sm:justify-center sm:bg-black/0 sm:opacity-0 sm:group-hover:bg-black/40 sm:group-hover:opacity-100">
         <div className="pointer-events-auto absolute top-2 right-2 flex items-center gap-1.5 sm:static sm:gap-2">
+          {onShowLog && (
+            <Button
+              variant="secondary"
+              size="icon"
+              className="h-9 w-9 press sm:h-8 sm:w-8"
+              onClick={(e) => {
+                e.stopPropagation();
+                onShowLog(result);
+              }}
+              aria-label="查看日志"
+              title="查看中转站日志（费用/令牌/请求 ID）"
+            >
+              <Receipt className="w-4 h-4" />
+            </Button>
+          )}
           {onRemove && (
             <Button
               variant="secondary"
