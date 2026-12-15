@@ -1,0 +1,301 @@
+{
+  "schemaVersion": 1,
+  "kind": "perf-baseline-old",
+  "generatedAt": "2026-12-15T08:51:12.160Z",
+  "task": "Task 2 old-app baseline (zero-based redesign, 2026-12-15)",
+  "environment": {
+    "node": "v22.21.1",
+    "platform": "win32",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i7-4720HQ CPU @ 2.60GHz",
+    "cpuCount": 8,
+    "totalMemoryBytes": 17058353152,
+    "chromeChannelUsed": "chrome",
+    "commit": "48f5c0ba9b1450c990b624b525e593c895186e65"
+  },
+  "methodology": [
+    "同机、Node v22.21.1、production next build (Next 16) 后 next start 随机本地端口；未改产品源码。",
+    "旧 API 通过 baseUrl http://mock.example.test/v1 + proxyUrl http://127.0.0.1:<ephemeral mock port> 走本地 mock；mock 支持绝对形式代理请求、普通路径和 CONNECT 隧道。真实上游未访问。",
+    "浏览器用 Playwright chromium.launch channel=chrome（失败回退 msedge），全新临时 context，绝不使用 .cf-browser-profile；headless，无扩展。",
+    "H1/H2/G1 由 tools/perf/fixtures.ts 运行时确定性生成并直接写入旧 image-gen-db v4 的 history（重复图片共享同一结构克隆值；未提交大文件）。H1=21 条，H2=120 条，G1=4组×5=20。",
+    "p95 使用 nearest-rank（小样本时可能等于最大值）；除记录样本外不声称统计稳健。旧基线只作下界比较，不与新实现同一运行混测。",
+    "旧 getAll 读取字节由 wrapped IDBObjectStore.getAll success 结果中 b64_json.length 求和（base64 字符串 ASCII 字符/字节数），decodedBytesEstimate 仅为近似 3/4；heap 增量用 performance.memory 单次快照，不是 GC 后精确值。",
+    "P-01 测量从页内 click 到 dialog 包含首屏文本并等两个 rAF；未等缩略图 decode 完成。P-04 测量原生 setter + InputEvent 的同步 React commit 时间；ResultGrid 重渲染计数未 instrumentation。",
+    "P-06 用的 R1 是 fixtures.generatePng(4096,4096) 灰度噪声 PNG（~16.8MB/张，高于 Spec ~4MB 描述），并等 auto 压缩完成后再量 click→fetch；时间包含页内 fetch wrapper 的极小开销。",
+    "旧实现无分页，P-03 以 H2 全量打开耗时为下界（isLowerBound=true）。H2 seed/reload/打开上限 60s，超时只记 lowerBoundMs=60000 并标 timeout；不伪造完成时间。",
+    "P-12 通过 node:module registerHooks 替换 undici ProxyAgent 为计数 subclass，50 次顺序 httpRequest(same loopback proxyUrl)；旧源码每请求 new ProxyAgent，无缓存。"
+  ],
+  "thresholds": {
+    "P-01": {
+      "anchor": true,
+      "slo": "p95 <= 150ms"
+    },
+    "P-02": {
+      "anchor": true,
+      "slo": "p95 <= 200ms; read <= 1MB; heap <= 40MB"
+    },
+    "P-03": {
+      "anchor": false,
+      "slo": "p95 <= 60ms"
+    },
+    "P-04": {
+      "anchor": false,
+      "slo": "p95 <= 4ms; ResultGrid rerenders 0"
+    },
+    "P-05": {
+      "anchor": false,
+      "slo": "p95 <= 4ms; zero ResultGrid/task-row rerenders"
+    },
+    "P-06": {
+      "anchor": false,
+      "slo": "p95 <= 30ms"
+    },
+    "P-07": {
+      "anchor": false,
+      "slo": "pointermove p95 <= 2ms; submit <= 400ms"
+    },
+    "P-08": {
+      "anchor": false,
+      "slo": "p95 <= 50ms; parse=1; network=0"
+    },
+    "P-09": {
+      "anchor": false,
+      "slo": "p95 <= 30ms"
+    },
+    "P-10": {
+      "anchor": false,
+      "slo": "first byte <= 20ms; result frame <= 50ms; abort <= 200ms"
+    },
+    "P-11": {
+      "anchor": false,
+      "slo": "first byte <= 50ms; extra memory <= 2MB"
+    },
+    "P-12": {
+      "anchor": true,
+      "slo": "ProxyAgent constructions = 1"
+    }
+  },
+  "metrics": {
+    "P-01": {
+      "id": "P-01",
+      "title": "历史抽屉打开到首屏可交互 (H1)",
+      "status": "measured",
+      "value": 756.6,
+      "unit": "ms",
+      "p95Ms": 756.6,
+      "samplesMs": [
+        756.6,
+        430.3,
+        394.7
+      ],
+      "fixture": "H1",
+      "note": "3 fresh drawer opens on one H1 page. Time from in-page click on aria-label=历史记录 to dialog contains the first history prompt and two rAFs. Includes old getAllHistory of all H1 base64."
+    },
+    "P-02": {
+      "id": "P-02",
+      "title": "H2 历史抽屉打开：p95 / getAll 读取字节 / JS heap 增量",
+      "status": "measured",
+      "value": 2542.3,
+      "unit": "ms",
+      "p95Ms": 2542.3,
+      "samplesMs": [
+        2542.3
+      ],
+      "readBytes": 615998080,
+      "decodedBytesEstimate": 461998560,
+      "heapDeltaBytes": 718970360,
+      "getAllCalls": 1,
+      "fixture": "H2",
+      "note": "单次 H2 全量抽屉打开。readBytes 为 getAll 成功结果里全部 b64_json.length 之和（IndexedDB 读取的 base64 字符串 ASCII 字符/字节数，按数据量计）；decodedBytesEstimate 为其近似 3/4 解码字节。heap delta 为 performance.memory 的粗粒度快照，非精确 GC 后。旧实现 getAllHistory 读所有记录。"
+    },
+    "P-03": {
+      "id": "P-03",
+      "title": "H2 继续滚动一页：旧实现无分页，全量打开时间为下界",
+      "status": "measured",
+      "value": 2542.3,
+      "unit": "ms",
+      "p95Ms": 2542.3,
+      "isLowerBound": true,
+      "samplesMs": [
+        2542.3
+      ],
+      "note": "旧应用没有分页/继续加载入口；这个 H2 全量打开耗时只能作为『继续滚动一页』的下界（下界本身不达标），不是分页测量。"
+    },
+    "P-04": {
+      "id": "P-04",
+      "title": "G1 已渲染时键入一个字符 input→React commit",
+      "status": "measured",
+      "value": 28.3,
+      "unit": "ms",
+      "p95Ms": 28.3,
+      "samplesMs": [
+        28.3,
+        26.6,
+        24.9,
+        25.4,
+        27.4,
+        23.8,
+        24.7,
+        24.8,
+        26.6,
+        26.6
+      ],
+      "fixture": "G1",
+      "note": "G1 selected from a seeded history record (20 results). 10 character insertions via native textarea setter + bubbling InputEvent; timing covers input event dispatch and the synchronous React commit it triggers. ResultGrid rerender count was not instrumented in old build."
+    },
+    "P-05": {
+      "id": "P-05",
+      "title": "20 并发任务 + G1 时一条进度更新",
+      "status": "not_measured",
+      "value": null,
+      "unit": null,
+      "note": "Not measured in Task 2 first baseline pass: this browser scenario was not instrumented in the old WIP UI (progress update, RegionRepaintDialog masking, SVG layer switch need dedicated UI-driving harness). status=not_measured; no numeric bound claimed."
+    },
+    "P-06": {
+      "id": "P-06",
+      "title": "R1 已添加完毕，点击生成到首个 HTTP 请求",
+      "status": "measured",
+      "value": 80,
+      "unit": "ms",
+      "p95Ms": 80,
+      "samplesMs": [
+        80
+      ],
+      "addReferenceMs": 594.195,
+      "fixture": "R1",
+      "note": "Single click trial after 4 x 4096x4096 grayscale-noise PNG (fixtures generatePng; each ~16.8MB due to incompressible noise, larger than Spec's ~4MB note) finished auto compression and text showed 4 / 8 张参考. Timed in-page from click to global fetch('/api/generate') call. ResultGrid rerender/extra hashing not otherwise instrumented."
+    },
+    "P-07": {
+      "id": "P-07",
+      "title": "4096 源图遮罩 pointermove 与提交重绘",
+      "status": "not_measured",
+      "value": null,
+      "unit": null,
+      "note": "Not measured in Task 2 first baseline pass: this browser scenario was not instrumented in the old WIP UI (progress update, RegionRepaintDialog masking, SVG layer switch need dedicated UI-driving harness). status=not_measured; no numeric bound claimed."
+    },
+    "P-08": {
+      "id": "P-08",
+      "title": "40 层 SVG 图层切换",
+      "status": "not_measured",
+      "value": null,
+      "unit": null,
+      "note": "Not measured in Task 2 first baseline pass: this browser scenario was not instrumented in the old WIP UI (progress update, RegionRepaintDialog masking, SVG layer switch need dedicated UI-driving harness). status=not_measured; no numeric bound claimed."
+    },
+    "P-09": {
+      "id": "P-09",
+      "title": "S1 /api/generate 到上游收到请求",
+      "status": "measured",
+      "value": 170.638,
+      "unit": "ms",
+      "p95Ms": 170.638,
+      "samplesMs": [
+        170.638,
+        66.425,
+        61.682
+      ],
+      "fixture": "S1",
+      "note": "3 trials from a Node fetch call just before POST /api/generate (4 x 1MiB refs) until the mock received the upstream async request. Includes loopback HTTP and handler work, excludes inference. GEN_MAX_BODY_MB=64 was set for the Next server. Body read exactly once was not instrumented in the old baseline."
+    },
+    "P-10": {
+      "id": "P-10",
+      "title": "同步 NDJSON 首字节 / result 帧 / 断开 abort",
+      "status": "measured",
+      "value": 2117.42,
+      "unit": "ms",
+      "p95Ms": 2117.42,
+      "samplesMs": [
+        2117.42
+      ],
+      "firstByteMs": 2117.42,
+      "resultFrameMs": 0.27,
+      "abortMs": null,
+      "abortObserved": false,
+      "abortLowerBoundMs": 5000,
+      "note": "单次测量。首个响应字节=POST /api/generate 的 fetch 拿到响应头（stream 立即返回）；resultFrameMs=从拿到头到读到 type=result 帧，mock 延迟 2s。断开：响应头后 abort，等 5s，未观察到 mock 侧在响应前中止（旧实现无 cancel/AbortSignal 处理），因此 abort 下界 >5000ms（无 abortMs 数值）。"
+    },
+    "P-11": {
+      "id": "P-11",
+      "title": "S2 16MB content 首字节",
+      "status": "measured",
+      "value": 154.737,
+      "unit": "ms",
+      "p95Ms": 154.737,
+      "samplesMs": [
+        154.737
+      ],
+      "firstByteMs": 154.737,
+      "contentLength": 16777216,
+      "note": "单次测量：mock 16MiB content，fetch 从发起到拿到响应头（旧 route 先读完并 Buffer 全量再返回 NextResponse）。旧实现服务端峰值额外内存未在本 harness 单独采样；仅从代码与全量 buffer 路径记录为未测，不作为达标声明。"
+    },
+    "P-12": {
+      "id": "P-12",
+      "title": "S3 50 次顺序代理请求的 ProxyAgent 构造次数",
+      "status": "measured",
+      "value": 50,
+      "unit": "ProxyAgent constructions",
+      "p95Ms": 7.011,
+      "proxyAgentConstructions": 50,
+      "requests": 50,
+      "samplesMs": [
+        699.58,
+        7.028,
+        5.394,
+        5.405,
+        5.789,
+        4.504,
+        4.147,
+        4.083,
+        7.011,
+        4.614,
+        3.436,
+        3.374,
+        3.332,
+        3.364,
+        3.343,
+        3.46,
+        3.506,
+        3.22,
+        3.512,
+        3.984,
+        3.393,
+        3.09,
+        6.738,
+        2.925,
+        3.113,
+        2.867,
+        2.852,
+        2.97,
+        4.853,
+        5.221,
+        3.091,
+        2.879,
+        2.991,
+        2.803,
+        2.838,
+        3.099,
+        3.528,
+        2.893,
+        2.687,
+        2.807,
+        2.655,
+        2.68,
+        3.071,
+        2.86,
+        3.156,
+        2.879,
+        3.003,
+        2.849,
+        3.043,
+        3.408
+      ],
+      "note": "Measured by subclass counting ProxyAgent inside undici for 50 sequential httpRequest calls with the same loopback proxyUrl. Spec evidence: old source creates new ProxyAgent(opts.proxyUrl) per proxied doRequest (no cache), so 50 constructions and no close/dispose."
+    }
+  },
+  "limitations": [
+    "P-05、P-07、P-08 未在旧 UI 中自动化：status=not_measured，无数值结论。",
+    "P-01 旧基线未达到 ≥15s 的 anchor 旧侧下限，最终是否达到 100× 需 Task 3 后的 final.json 复核。",
+    "P-02 readBytes 计 base64 字符串字节；decodedBytesEstimate 是换算值。P-04 ResultGrid 重渲染未计；P-10 abort 旧实现无法取消，只记 5000ms 下界；P-11 额外内存未测。",
+    "P-06 的 R1 灰度噪声 PNG 每张 ~16.8MB，远大于 Spec 的 ~4MB 描述；时间只含 click→fetch。"
+  ],
+  "warnings": []
+}

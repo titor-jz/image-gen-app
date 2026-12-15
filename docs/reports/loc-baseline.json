@@ -1,0 +1,497 @@
+{
+  "total": 11769,
+  "files": 88,
+  "byModule": {
+    "app": 2423,
+    "components": 4525,
+    "hooks": 1867,
+    "core": 0,
+    "server": 0,
+    "client": 0,
+    "libOther": 2954
+  },
+  "overLimit": [
+    "app/api/generate/route.ts: 389 > 350 (+39)",
+    "app/page.tsx: 480 > 350 (+130)",
+    "components/ImageViewer.tsx: 457 > 350 (+107)",
+    "components/SettingsDialog.tsx: 607 > 350 (+257)",
+    "components/UnifiedInputCard.tsx: 1024 > 350 (+674)",
+    "hooks/useImageGeneration.ts: 1353 > 350 (+1003)",
+    "app: 2423 > 200 (+2223)",
+    "components: 4525 > 1150 (+3375)",
+    "hooks: 1867 > 100 (+1767)",
+    "lib subtotal: 2954 > 1750 (+1204)",
+    "total: 11769 > 3200 (+8569)"
+  ],
+  "libSubtotal": 2954,
+  "fileList": [
+    {
+      "path": "app/api/banana/generate/route.ts",
+      "module": "app",
+      "lines": 232
+    },
+    {
+      "path": "app/api/banana/probe/route.ts",
+      "module": "app",
+      "lines": 304
+    },
+    {
+      "path": "app/api/generate/route.ts",
+      "module": "app",
+      "lines": 389
+    },
+    {
+      "path": "app/api/models/route.ts",
+      "module": "app",
+      "lines": 71
+    },
+    {
+      "path": "app/api/optimize/route.ts",
+      "module": "app",
+      "lines": 213
+    },
+    {
+      "path": "app/api/relay-balance/route.ts",
+      "module": "app",
+      "lines": 49
+    },
+    {
+      "path": "app/api/relay-log/route.ts",
+      "module": "app",
+      "lines": 80
+    },
+    {
+      "path": "app/api/task/[taskId]/content/route.ts",
+      "module": "app",
+      "lines": 65
+    },
+    {
+      "path": "app/api/task/[taskId]/route.ts",
+      "module": "app",
+      "lines": 99
+    },
+    {
+      "path": "app/api/test-key/route.ts",
+      "module": "app",
+      "lines": 57
+    },
+    {
+      "path": "app/banana-probe/page.tsx",
+      "module": "app",
+      "lines": 291
+    },
+    {
+      "path": "app/layout.tsx",
+      "module": "app",
+      "lines": 53
+    },
+    {
+      "path": "app/manifest.ts",
+      "module": "app",
+      "lines": 40
+    },
+    {
+      "path": "app/page.tsx",
+      "module": "app",
+      "lines": 480
+    },
+    {
+      "path": "components/BalanceChip.tsx",
+      "module": "components",
+      "lines": 94
+    },
+    {
+      "path": "components/ColorPicker.tsx",
+      "module": "components",
+      "lines": 180
+    },
+    {
+      "path": "components/drawer-skeleton.tsx",
+      "module": "components",
+      "lines": 28
+    },
+    {
+      "path": "components/Header.tsx",
+      "module": "components",
+      "lines": 70
+    },
+    {
+      "path": "components/HistoryDrawer.tsx",
+      "module": "components",
+      "lines": 76
+    },
+    {
+      "path": "components/HistoryList.tsx",
+      "module": "components",
+      "lines": 72
+    },
+    {
+      "path": "components/ImageViewer.tsx",
+      "module": "components",
+      "lines": 457
+    },
+    {
+      "path": "components/NodeSwitcher.tsx",
+      "module": "components",
+      "lines": 75
+    },
+    {
+      "path": "components/PromptGuide.tsx",
+      "module": "components",
+      "lines": 27
+    },
+    {
+      "path": "components/RegionRepaintDialog.tsx",
+      "module": "components",
+      "lines": 320
+    },
+    {
+      "path": "components/RelayLogDialog.tsx",
+      "module": "components",
+      "lines": 316
+    },
+    {
+      "path": "components/ResultCard.tsx",
+      "module": "components",
+      "lines": 242
+    },
+    {
+      "path": "components/ResultGrid.tsx",
+      "module": "components",
+      "lines": 171
+    },
+    {
+      "path": "components/SelectChip.tsx",
+      "module": "components",
+      "lines": 124
+    },
+    {
+      "path": "components/settings-dialog-skeleton.tsx",
+      "module": "components",
+      "lines": 8
+    },
+    {
+      "path": "components/SettingsDialog.tsx",
+      "module": "components",
+      "lines": 607
+    },
+    {
+      "path": "components/skeleton.tsx",
+      "module": "components",
+      "lines": 21
+    },
+    {
+      "path": "components/TaskList.tsx",
+      "module": "components",
+      "lines": 158
+    },
+    {
+      "path": "components/ui/bottom-sheet.tsx",
+      "module": "components",
+      "lines": 84
+    },
+    {
+      "path": "components/ui/button.tsx",
+      "module": "components",
+      "lines": 54
+    },
+    {
+      "path": "components/ui/dialog.tsx",
+      "module": "components",
+      "lines": 147
+    },
+    {
+      "path": "components/ui/input.tsx",
+      "module": "components",
+      "lines": 17
+    },
+    {
+      "path": "components/ui/picker-sheet.tsx",
+      "module": "components",
+      "lines": 44
+    },
+    {
+      "path": "components/ui/scroll-area.tsx",
+      "module": "components",
+      "lines": 50
+    },
+    {
+      "path": "components/ui/sonner.tsx",
+      "module": "components",
+      "lines": 59
+    },
+    {
+      "path": "components/UnifiedInputCard.tsx",
+      "module": "components",
+      "lines": 1024
+    },
+    {
+      "path": "hooks/useAutoGrowTextarea.ts",
+      "module": "hooks",
+      "lines": 16
+    },
+    {
+      "path": "hooks/useHistoryRecords.ts",
+      "module": "hooks",
+      "lines": 22
+    },
+    {
+      "path": "hooks/useImageGeneration.ts",
+      "module": "hooks",
+      "lines": 1353
+    },
+    {
+      "path": "hooks/useInFlightRecovery.ts",
+      "module": "hooks",
+      "lines": 50
+    },
+    {
+      "path": "hooks/useModelCatalog.ts",
+      "module": "hooks",
+      "lines": 116
+    },
+    {
+      "path": "hooks/useModels.ts",
+      "module": "hooks",
+      "lines": 83
+    },
+    {
+      "path": "hooks/useNodeBModels.ts",
+      "module": "hooks",
+      "lines": 56
+    },
+    {
+      "path": "hooks/usePromptOptimize.ts",
+      "module": "hooks",
+      "lines": 123
+    },
+    {
+      "path": "hooks/useTheme.ts",
+      "module": "hooks",
+      "lines": 48
+    },
+    {
+      "path": "lib/api-config-context.tsx",
+      "module": "libOther",
+      "lines": 313
+    },
+    {
+      "path": "lib/api-headers.ts",
+      "module": "libOther",
+      "lines": 14
+    },
+    {
+      "path": "lib/aspect.ts",
+      "module": "libOther",
+      "lines": 10
+    },
+    {
+      "path": "lib/banana/models.ts",
+      "module": "libOther",
+      "lines": 37
+    },
+    {
+      "path": "lib/banana/native.ts",
+      "module": "libOther",
+      "lines": 115
+    },
+    {
+      "path": "lib/banana/types.ts",
+      "module": "libOther",
+      "lines": 14
+    },
+    {
+      "path": "lib/cache-key.ts",
+      "module": "libOther",
+      "lines": 33
+    },
+    {
+      "path": "lib/capacitor-env.ts",
+      "module": "libOther",
+      "lines": 9
+    },
+    {
+      "path": "lib/custom-models.ts",
+      "module": "libOther",
+      "lines": 24
+    },
+    {
+      "path": "lib/db.ts",
+      "module": "libOther",
+      "lines": 304
+    },
+    {
+      "path": "lib/error-messages.ts",
+      "module": "libOther",
+      "lines": 156
+    },
+    {
+      "path": "lib/error-origin.ts",
+      "module": "libOther",
+      "lines": 50
+    },
+    {
+      "path": "lib/http-client.ts",
+      "module": "libOther",
+      "lines": 170
+    },
+    {
+      "path": "lib/image-actions.ts",
+      "module": "libOther",
+      "lines": 68
+    },
+    {
+      "path": "lib/image-alpha.ts",
+      "module": "libOther",
+      "lines": 39
+    },
+    {
+      "path": "lib/image-dims.ts",
+      "module": "libOther",
+      "lines": 19
+    },
+    {
+      "path": "lib/image-mime.ts",
+      "module": "libOther",
+      "lines": 14
+    },
+    {
+      "path": "lib/mask-image.ts",
+      "module": "libOther",
+      "lines": 58
+    },
+    {
+      "path": "lib/model-list.ts",
+      "module": "libOther",
+      "lines": 39
+    },
+    {
+      "path": "lib/node-capability.ts",
+      "module": "libOther",
+      "lines": 30
+    },
+    {
+      "path": "lib/node-size-capability.ts",
+      "module": "libOther",
+      "lines": 95
+    },
+    {
+      "path": "lib/optimize-endpoint.ts",
+      "module": "libOther",
+      "lines": 49
+    },
+    {
+      "path": "lib/probe-size.ts",
+      "module": "libOther",
+      "lines": 76
+    },
+    {
+      "path": "lib/prompt-fix-suggestions.ts",
+      "module": "libOther",
+      "lines": 65
+    },
+    {
+      "path": "lib/prompt-optimizer.ts",
+      "module": "libOther",
+      "lines": 146
+    },
+    {
+      "path": "lib/prompt-rules.ts",
+      "module": "libOther",
+      "lines": 16
+    },
+    {
+      "path": "lib/reference-image.ts",
+      "module": "libOther",
+      "lines": 76
+    },
+    {
+      "path": "lib/relay-balance.ts",
+      "module": "libOther",
+      "lines": 74
+    },
+    {
+      "path": "lib/relay-log.ts",
+      "module": "libOther",
+      "lines": 239
+    },
+    {
+      "path": "lib/relay-server.ts",
+      "module": "libOther",
+      "lines": 109
+    },
+    {
+      "path": "lib/result-groups.ts",
+      "module": "libOther",
+      "lines": 53
+    },
+    {
+      "path": "lib/size-map.ts",
+      "module": "libOther",
+      "lines": 60
+    },
+    {
+      "path": "lib/svg-layers.ts",
+      "module": "libOther",
+      "lines": 76
+    },
+    {
+      "path": "lib/types.ts",
+      "module": "libOther",
+      "lines": 91
+    },
+    {
+      "path": "lib/upstream-config.ts",
+      "module": "libOther",
+      "lines": 26
+    },
+    {
+      "path": "lib/upstream-errors.ts",
+      "module": "libOther",
+      "lines": 43
+    },
+    {
+      "path": "lib/url-guard.ts",
+      "module": "libOther",
+      "lines": 117
+    },
+    {
+      "path": "lib/user-settings.ts",
+      "module": "libOther",
+      "lines": 22
+    },
+    {
+      "path": "lib/utils.ts",
+      "module": "libOther",
+      "lines": 5
+    }
+  ],
+  "budgets": {
+    "total": 3200,
+    "perFile": 350,
+    "modules": {
+      "app": 200,
+      "components": 1150,
+      "hooks": 100,
+      "core": 350,
+      "server": 800,
+      "client": 600
+    },
+    "libSubtotal": 1750
+  },
+  "notes": [
+    "Baseline captured from the WIP snapshot (wip/pre-redesign-2026-12-15, commit 6829309) with Task 1 docs and Task 2 tools only; product source unchanged.",
+    "Spec §8.1 reference total was 11,319. tools/loc.mjs measured 11769 (delta +450 code lines, 3.98%). Per §8.1 the tool result is the frozen baseline; absolute budgets (total 3200, etc.) are unchanged.",
+    "WIP snapshot includes components/ui files beyond the older §2.1 module breakdown; components 4525 vs older 4074 (and app 2423 vs 2424).",
+    "Counting follows §8.1: TS parser leaf code tokens (strings, template literals, JSX text included), physical lines with a code token; empty/comment-only lines excluded; tests, tools, scripts, CSS, config and docs not counted.",
+    "The pre-redesign code knowingly violates the §8.2 budgets (see overLimit); baseline is not gated."
+  ],
+  "reference": {
+    "specSection": "§8.1",
+    "specTotal": 11319,
+    "measuredTotal": 11769,
+    "delta": 450,
+    "deltaPercent": 3.98
+  },
+  "generatedAt": "2026-12-15T09:02:28.693Z"
+}
