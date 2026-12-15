@@ -7,10 +7,16 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { Download, FolderDown, ImageOff, Receipt, X } from "lucide-react";
+import { Crop, Download, FolderDown, ImageOff, Maximize2, Receipt, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { aspectOf } from "@/lib/aspect";
+import { bananaModelTier } from "@/lib/banana/models";
+import { CHECKERBOARD_STYLE } from "@/lib/image-alpha";
 import type { GenerateResult } from "@/lib/types";
+
+/** 4K 重绘/局部重绘都是 Nano Banana 3 的原生能力，SVG 结果也不是合法参考图 */
+const canBananaAction = (result: GenerateResult) =>
+  bananaModelTier(result.model) === "full" && result.mime !== "image/svg+xml";
 
 /**
  * 图片加载占位组件：默认透明，onLoad 后 fade-in 显形。
@@ -104,6 +110,8 @@ export function ResultCard({
   onSaveToGallery,
   onRemove,
   onShowLog,
+  onUpscale,
+  onRepaint,
   appMode = false,
   getImageSrc,
   className = "",
@@ -118,6 +126,10 @@ export function ResultCard({
   onRemove?: (r: GenerateResult) => void;
   /** 查看这张图在中转站的调用日志（费用/令牌/请求 ID）；不传则不渲染入口 */
   onShowLog?: (r: GenerateResult) => void;
+  /** 4K 重绘（仅香蕉模式传入）；不传则不渲染入口 */
+  onUpscale?: (r: GenerateResult) => void;
+  /** 局部重绘（仅香蕉模式全能力层传入） */
+  onRepaint?: (r: GenerateResult) => void;
 
   /** Capacitor 壳内：卡片操作钮换成保存到相册 */
   appMode?: boolean;
@@ -151,7 +163,12 @@ export function ResultCard({
   return (
     <div
       className={`result-card group relative rounded-xl overflow-hidden bg-muted cursor-pointer ring-1 ring-border/50 press-sm animate-fade-up ${className}`}
-      style={{ animationDelay: `${Math.min(index, 8) * 60}ms`, aspectRatio: String(ratio) }}
+      style={{
+        animationDelay: `${Math.min(index, 8) * 60}ms`,
+        aspectRatio: String(ratio),
+        // 透明图铺棋盘格，否则白底上看不出哪里是透明的
+        ...(result.hasAlpha ? CHECKERBOARD_STYLE : undefined),
+      }}
       onClick={() => onExpand(index)}
     >
       <FadeInImage
@@ -163,9 +180,25 @@ export function ResultCard({
         className="w-full h-full object-contain transition-slow group-hover:scale-105"
       />
       {/* 动图/矢量标记：GIF 与 SVG 结果从缩略图看不出来，左上角常驻标识 */}
-      {(result.mime === "image/gif" || result.mime === "image/svg+xml") && (
-        <span className="pointer-events-none absolute left-1 top-1 rounded bg-black/60 px-1.5 text-[10px] leading-4 font-medium tracking-wide text-white/90">
-          {result.mime === "image/gif" ? "GIF" : "SVG"}
+      {(result.mime === "image/gif" ||
+        result.mime === "image/svg+xml" ||
+        result.hasAlpha) && (
+        <span className="pointer-events-none absolute left-1 top-1 flex gap-1">
+          {result.mime === "image/gif" && (
+            <span className="rounded bg-black/60 px-1.5 text-[10px] leading-4 font-medium tracking-wide text-white/90">
+              GIF
+            </span>
+          )}
+          {result.mime === "image/svg+xml" && (
+            <span className="rounded bg-black/60 px-1.5 text-[10px] leading-4 font-medium tracking-wide text-white/90">
+              SVG
+            </span>
+          )}
+          {result.hasAlpha && (
+            <span className="rounded bg-black/60 px-1.5 text-[10px] leading-4 font-medium tracking-wide text-white/90">
+              透明
+            </span>
+          )}
         </span>
       )}
       {/* 生成渠道信息：常驻显示（触屏没有 hover，之前只在对比组/鼠标悬停时可见）。
@@ -183,6 +216,36 @@ export function ResultCard({
           桌面（≥sm）居中成一组，hover 显隐。 */}
       <div className="pointer-events-none absolute inset-0 transition-base sm:flex sm:items-center sm:justify-center sm:bg-black/0 sm:opacity-0 sm:group-hover:bg-black/40 sm:group-hover:opacity-100">
         <div className="pointer-events-auto absolute top-2 right-2 flex items-center gap-1.5 sm:static sm:gap-2">
+          {onRepaint && canBananaAction(result) && (
+            <Button
+              variant="secondary"
+              size="icon"
+              className="h-9 w-9 press sm:h-8 sm:w-8"
+              onClick={(e) => {
+                e.stopPropagation();
+                onRepaint(result);
+              }}
+              aria-label="局部重绘"
+              title="局部重绘：上游原生蒙版，涂抹区域重画、其余保持不变"
+            >
+              <Crop className="w-4 h-4" />
+            </Button>
+          )}
+          {onUpscale && canBananaAction(result) && (
+            <Button
+              variant="secondary"
+              size="icon"
+              className="h-9 w-9 press sm:h-8 sm:w-8"
+              onClick={(e) => {
+                e.stopPropagation();
+                onUpscale(result);
+              }}
+              aria-label="4K 重绘"
+              title="4K 重绘：用原图当参考重出 4K 高清版（上游原生放大接口返回 400，不能用）"
+            >
+              <Maximize2 className="w-4 h-4" />
+            </Button>
+          )}
           {onShowLog && (
             <Button
               variant="secondary"

@@ -31,7 +31,7 @@ import {
   type ReferenceImage,
 } from "@/components/UnifiedInputCard";
 import { ResultGrid } from "@/components/ResultGrid";
-import { getSettings } from "@/lib/user-settings";
+import { getSettings, saveSettings } from "@/lib/user-settings";
 import { MAX_PROMPT_CHARS } from "@/lib/prompt-rules";
 import { suggestPromptFixes } from "@/lib/prompt-fix-suggestions";
 import { classifyErrorCode } from "@/lib/error-origin";
@@ -46,8 +46,16 @@ import { probeMaxTier } from "@/lib/probe-size";
 import { usePromptOptimize } from "@/hooks/usePromptOptimize";
 import { isCapacitor } from "@/lib/capacitor-env";
 import { ImageViewer } from "@/components/ImageViewer";
+import { RegionRepaintDialog } from "@/components/RegionRepaintDialog";
 import { RelayLogDialog } from "@/components/RelayLogDialog";
-import type { AspectRatio, GenerateResult, HistoryRecord, ModelInfo, OutputFormat } from "@/lib/types";
+import type {
+  AspectRatio,
+  GenerateMode,
+  GenerateResult,
+  HistoryRecord,
+  ModelInfo,
+  OutputFormat,
+} from "@/lib/types";
 
 const HistoryDrawer = dynamic(
   () => import("@/components/HistoryDrawer").then((m) => m.HistoryDrawer),
@@ -76,6 +84,14 @@ export default function Home() {
   // 多模型对比模式
   const [compareMode, setCompareMode] = useState(false);
   const [modelB, setModelB] = useState<string>("gpt-image-2");
+  // 工作模式：标准 / 香蕉（只面向 Gemini 图像模型）。持久化到用户设置
+  const [mode, setMode] = useState<GenerateMode>("standard");
+  // 香蕉模式透明背景（仅 Nano Banana 3 生效；会话级，不写设置）
+  const [bananaTransparent, setBananaTransparent] = useState(false);
+  const [bananaSvgLayer, setBananaSvgLayer] = useState(false);
+  const [bananaBrandColor, setBananaBrandColor] = useState("");
+  const [bananaBrandFont, setBananaBrandFont] = useState("");
+  const [repaintTarget, setRepaintTarget] = useState<GenerateResult | null>(null);
   // 对比模式 B 侧节点（null = 跟随当前激活节点,即同节点对比）
   const [nodeBId, setNodeBId] = useState<string | null>(null);
 
@@ -92,11 +108,19 @@ export default function Home() {
     if (settings.defaultN) setSelectedN(settings.defaultN);
     if (settings.refQuality) setRefQuality(settings.refQuality);
     if (settings.defaultOutputFormat) setOutputFormat(settings.defaultOutputFormat);
+    if (settings.mode) setMode(settings.mode);
     // ?prompt=xxx 预填（分享链接 / 自测用）：必须在挂载后读，SSR 首帧保持空串
     const initialPrompt = new URLSearchParams(window.location.search).get("prompt");
     // 分享链接可能超长：按输入上限截断，保证与服务端校验一致
     if (initialPrompt) setPrompt(initialPrompt.slice(0, MAX_PROMPT_CHARS));
     /* eslint-enable react-hooks/set-state-in-effect */
+  }, []);
+
+  // 切换模式：落盘并关掉对比（香蕉模式只对 Gemini 模型，跨家族对比没有意义）
+  const handleModeChange = useCallback((next: GenerateMode) => {
+    setMode(next);
+    saveSettings({ mode: next });
+    if (next === "banana") setCompareMode(false);
   }, []);
 
   // 2.5 API 节点配置（多套配置,当前激活项用于生成;对比模式可选第二节点）
@@ -183,7 +207,7 @@ export default function Home() {
   // 4. 核心生成流程（任务级状态：并发 + 单张取消）
   const {
     results, loading, error, errorCode, tasks,
-    handleGenerate, cancelTask, resumeTask, recoverInFlight, dismissTask, setResults,
+    handleGenerate, cancelTask, resumeTask, recoverInFlight, dismissTask, upscaleResult, repaintRegion, setResults,
   } = useImageGeneration({
     prompt,
     referenceImages,
@@ -195,6 +219,11 @@ export default function Home() {
     modelB: modelB as ModelInfo["id"],
     refQuality,
     outputFormat,
+    bananaMode: mode === "banana",
+    bananaTransparent,
+    bananaSvgLayer,
+    bananaBrandColor,
+    bananaBrandFont,
     primaryRefNumber: primaryRefNumber || null,
     overrideNode: routedNode
       ? {
@@ -302,6 +331,9 @@ export default function Home() {
 
   // 7. 从历史记录回填（参考图不再恢复，需用户重新上传）
   const handleSelectRecord = useCallback((record: HistoryRecord) => {
+    // 记录属于哪个模式就切回哪个：否则回填香蕉记录后，标准模式下 4K/重绘
+    // 按钮会消失，点生成还会把 Gemini 模型发给 /api/generate
+    if (record.mode) setMode(record.mode);
     setPrompt(record.params.prompt);
     setSelectedModel(record.params.model);
     if (record.params.modelB) setModelB(record.params.modelB);
@@ -419,6 +451,16 @@ export default function Home() {
               onPrimaryRefChange={setPrimaryRefId}
               outputFormat={outputFormat}
               onOutputFormatChange={setOutputFormat}
+              mode={mode}
+              onModeChange={handleModeChange}
+              bananaTransparent={bananaTransparent}
+              onBananaTransparentChange={setBananaTransparent}
+              bananaSvgLayer={bananaSvgLayer}
+              onBananaSvgLayerChange={setBananaSvgLayer}
+              bananaBrandColor={bananaBrandColor}
+              onBananaBrandColorChange={setBananaBrandColor}
+              bananaBrandFont={bananaBrandFont}
+              onBananaBrandFontChange={setBananaBrandFont}
               compareMode={compareMode}
               onCompareModeChange={setCompareMode}
               modelB={modelB}
@@ -451,17 +493,25 @@ export default function Home() {
 
           {/* 状态行：本次参数的一次读数，替代原来的大标题副标 */}
           <div className="inst-state animate-fade-up [animation-delay:60ms]">
+            <span>{mode === "banana" ? "香蕉模式" : "标准模式"}</span>
+            <span className="sep" aria-hidden="true" />
             <span>模型 <b>{effectiveModel}</b></span>
             <span className="sep" aria-hidden="true" />
             <span>{SIZES.find((s) => s.value === selectedSize)?.label ?? selectedSize}</span>
             <span className="sep" aria-hidden="true" />
             <span>
-              {selectedQuality.toUpperCase()}
+              {mode === "banana" && bananaSvgLayer ? "1K" : selectedQuality.toUpperCase()}
             </span>
             <span className="sep" aria-hidden="true" />
             <span>{outputFormat === "gif" ? "GIF 动图" : "静图"}</span>
             <span className="sep" aria-hidden="true" />
-            <span>{compareMode ? "对比 · 每模型 1 张" : `${selectedN} 张`}</span>
+            <span>
+              {mode === "banana"
+                ? "1 张"
+                : compareMode
+                  ? "对比 · 每模型 1 张"
+                  : `${selectedN} 张`}
+            </span>
             <span className="sep" aria-hidden="true" />
             <span
               title={
@@ -519,6 +569,8 @@ export default function Home() {
               onPreviewRequest={(i) => setPreviewId(results[i]?.id ?? null)}
               onRemove={handleRemoveResult}
               onShowLog={setLogResult}
+              onUpscale={mode === "banana" ? (r) => void upscaleResult(r) : undefined}
+              onRepaint={mode === "banana" ? setRepaintTarget : undefined}
             />
           </div>
         </div>
@@ -532,6 +584,16 @@ export default function Home() {
           onIndexChange={(i) => setPreviewId(results[i]?.id ?? null)}
           onClose={() => setPreviewId(null)}
           appMode={canSaveToGallery}
+        />
+      )}
+
+      {repaintTarget && (
+        <RegionRepaintDialog
+          result={repaintTarget}
+          onClose={() => setRepaintTarget(null)}
+          onSubmit={(maskB64, instruction, note) =>
+            repaintRegion(repaintTarget, maskB64, instruction, note)
+          }
         />
       )}
 

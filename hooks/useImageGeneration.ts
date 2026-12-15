@@ -22,6 +22,8 @@ import { saveSettings } from "@/lib/user-settings";
 import { buildCacheKey } from "@/lib/cache-key";
 
 import { imageDimsFromB64 } from "@/lib/image-dims";
+import { bananaModelTier } from "@/lib/banana/models";
+import { imageHasAlphaFromB64 } from "@/lib/image-alpha";
 import { pixelSizeFor } from "@/lib/size-map";
 import { recordSizeOutcome, type SizeTier } from "@/lib/node-size-capability";
 import {
@@ -89,6 +91,19 @@ export interface UseImageGenerationOptions {
   /** 输出格式（static=静图 / gif=动图）；gif 时服务端会在提示词前注入动图指令 */
   outputFormat?: OutputFormat;
   /**
+   * 香蕉模式：改用 Gemini 原生 generateContent 通道（/api/banana/generate）。
+   * 分辨率走 quality（1k/2k/4k → 1K/2K/4K），画幅直接用 size。
+   */
+  bananaMode?: boolean;
+  /** 香蕉模式透明背景：下发 imageConfig.background="TRANSPARENT"（仅 Nano Banana 3 有效） */
+  bananaTransparent?: boolean;
+  /** 香蕉模式 SVG 图层：原生 SVG_LAYERING，返回 svg + png 两个 part（仅 Nano Banana 3 有效） */
+  bananaSvgLayer?: boolean;
+  /** 品牌规范主色（#RRGGBB）：拼进提示词前缀，让模型严格按色值上色 */
+  bananaBrandColor?: string;
+  /** 品牌规范字体名：拼进提示词前缀，重排文字样式时指定字体 */
+  bananaBrandFont?: string;
+  /**
    * 用户在参考图卡上点选的「本次要修改的主体」编号（1 起）。
    * 有值时上传**全部**参考图（否则没被 @ 到的那几张模型根本看不到），
    * 并把编号与主体告知服务端；缺省时服务端会尝试从提示词里的「图N」推断。
@@ -131,6 +146,15 @@ export interface UseImageGenerationResult {
   recoverInFlight: (entries: InFlightEntry[]) => number;
   /** 从任务列表移除一条（仅用于超时/终态残留） */
   dismissTask: (id: string) => void;
+  /** 4K 重绘：把某张香蕉结果当参考图重出 4K 高清版（原生 UPSCALE 不可用，见实现处说明） */
+  upscaleResult: (result: GenerateResult) => Promise<void>;
+  /** 局部重绘：上游原生蒙版（白色可改、黑色保留） */
+  repaintRegion: (
+    result: GenerateResult,
+    maskB64: string,
+    instruction: string,
+    note: string
+  ) => Promise<void>;
   setResults: React.Dispatch<React.SetStateAction<GenerateResult[]>>;
 }
 
@@ -248,21 +272,110 @@ async function toApiError(
   }
 }
 
+interface BananaStreamPayload {
+  images: Array<{ b64_json: string; mime: string }>;
+  request_id?: string;
+}
+
+/**
+ * 读 /api/banana/generate 的 ndjson 流：心跳行忽略，result/error 才是终态。
+ * 香蕉相关动作（生成 / 4K 重绘 / 局部重绘）共用同一份解析，避免三处各写一遍。
+ */
+async function readBananaStream(response: Response): Promise<BananaStreamPayload> {
+  const reader = response.body!.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  let payload: BananaStreamPayload | null = null;
+
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line) as {
+        type: string;
+        images?: BananaStreamPayload["images"];
+        request_id?: string;
+        error?: unknown;
+      };
+      if (msg.type === "heartbeat") continue;
+      if (msg.type === "result") {
+        payload = { images: msg.images ?? [], request_id: msg.request_id };
+        continue;
+      }
+      if (msg.type === "error") {
+        let body: unknown = msg.error;
+        if (typeof body === "string") {
+          try {
+            body = JSON.parse(body);
+          } catch {
+            // 非 JSON：parseErrorResponse 会把原串当 message
+          }
+        }
+        const parsed = parseErrorResponse({ error: body });
+        const raw = parsed.details ?? parsed.message;
+        throw new ApiError(
+          parsed.code,
+          raw && raw.length > 240 ? `${raw.slice(0, 240)}…` : raw
+        );
+      }
+    }
+  }
+
+  if (!payload || payload.images.length === 0) {
+    throw new ApiError("GEN_UPSTREAM_BAD_RESPONSE", "流式响应缺少结果");
+  }
+  return payload;
+}
+
 export function useImageGeneration(
   options: UseImageGenerationOptions
 ): UseImageGenerationResult {
   const {
     prompt, referenceImages, model, size, quality, n, compareMode, modelB,
     activeNodeId, activeNodeName, nodeB, refQuality, outputFormat,
+    bananaMode, bananaTransparent, bananaSvgLayer, bananaBrandColor, bananaBrandFont,
     primaryRefNumber, overrideNode, getChannelHint,
   } = options;
 
   // API 鉴权配置（响应式）：修改后下次 handleGenerate 自动使用最新值
-  const { apiKey: apiKeyFromCtx, baseUrl, proxyUrl } = useApiConfig();
+  const { apiKey: apiKeyFromCtx, baseUrl, proxyUrl, profiles } = useApiConfig();
   const apiKeyRef = useRef(apiKeyFromCtx);
   useEffect(() => {
     apiKeyRef.current = apiKeyFromCtx;
   }, [apiKeyFromCtx]);
+
+  /**
+   * 结果卡动作（4K 重绘 / 局部重绘）必须用**这张图生成时所用的节点**：
+   * 模型优先路由会把请求派到别的节点，用激活节点会打到没有该模型的线路，
+   * 甚至用另一个账号计费（AGENTS.md 明确禁止）。
+   */
+  const resolveSourceNode = useCallback(
+    (source: GenerateResult) => {
+      const profile = profiles.find((p) => p.id === source.nodeId);
+      if (profile) {
+        return {
+          id: profile.id,
+          name: profile.name,
+          baseUrl: profile.baseUrl,
+          apiKey: profile.apiKey,
+          proxyUrl: profile.proxyUrl ?? "",
+        };
+      }
+      return {
+        id: activeNodeId || "active",
+        name: activeNodeName || "当前节点",
+        baseUrl,
+        apiKey: apiKeyRef.current,
+        proxyUrl,
+      };
+    },
+    [profiles, activeNodeId, activeNodeName, baseUrl, proxyUrl]
+  );
 
   const [tasks, setTasks] = useState<GenTask[]>([]);
   /** 本批次是否已就「上游没按请求尺寸出图」告警过（避免 N 张图刷 N 条） */
@@ -274,6 +387,8 @@ export function useImageGeneration(
 
   // 每个任务一个 AbortController，支持单张级取消
   const abortMapRef = useRef<Map<string, AbortController>>(new Map());
+  /** 结果卡动作的防连点（同一张图同时只允许一个 4K/重绘请求） */
+  const actionBusyRef = useRef<Set<string>>(new Set());
 
   // 跟踪最新 results，供卸载时释放。
   // 卸载 effect 依赖数组为 []，若直接闭包捕获 results 会拿到首次渲染的空数组，
@@ -517,7 +632,11 @@ export function useImageGeneration(
       compareMode && ((!!modelB && modelB !== model) || crossNode);
     const compareGroup = isCompare ? batchId : undefined;
     // 对比模式固定 2 任务(每侧1张),非对比走原 n
-    const taskCount = isCompare ? 2 : n;
+    // 香蕉模式强制串行：中转并发槽很紧（实测 429 insufficient concurrency slots），
+    // 一次只跑一个任务，n>1 也不并发（排队逻辑见 P2b）
+    const taskCount = bananaMode ? 1 : isCompare ? 2 : n;
+    // SVG 图层固定 1K（viewBox 基准）：服务端与界面都要按实际档位说话
+    const effectiveQuality: Quality = bananaMode && bananaSvgLayer ? "1k" : quality;
 
     const nodeForTask = (i: number) =>
       isCompare && i === 1 && crossNode && nodeB ? nodeB : nodeA;
@@ -529,9 +648,13 @@ export function useImageGeneration(
         prompt: trimmedPrompt,
         model: m,
         size,
-        quality,
+        quality: effectiveQuality,
         nodeKey,
         referenceImages: uploadImages,
+        // 香蕉模式的透明/SVG/品牌开关会改变请求内容，必须参与去重
+        variant: bananaMode
+          ? `banana:${bananaTransparent ? 1 : 0}:${bananaSvgLayer ? 1 : 0}:${bananaBrandColor}:${bananaBrandFont}`
+          : undefined,
       });
 
     // 批次级 cacheKey（不含 n，每个任务恒 n=1）
@@ -557,7 +680,7 @@ export function useImageGeneration(
         prompt: trimmedPrompt,
         model: isCompare ? (i === 0 ? model : (modelB as string)) : model,
         size,
-        quality,
+        quality: effectiveQuality,
         status: "cancelled" as const,
         progress: 0,
         elapsedSec: 0,
@@ -597,7 +720,7 @@ export function useImageGeneration(
         prompt: trimmedPrompt,
         model: isCompare ? (i === 0 ? model : (modelB as string)) : model,
         size,
-        quality,
+        quality: effectiveQuality,
         status: "submitting" as const,
         progress: 0,
         elapsedSec: 0,
@@ -627,11 +750,167 @@ export function useImageGeneration(
       const completed: GenerateResult[] = [];
 
       /**
+       * 香蕉模式单任务：走 Gemini 原生 generateContent（/api/banana/generate）。
+       *
+       * 与标准链路的关键差别：
+       *  - 没有异步任务/轮询——原生端点同步出图，服务端用 ndjson 心跳保活；
+       *  - 不传 quality/size 给 OpenAI 兼容层，而是 quality→1K/2K/4K、size→aspectRatio；
+       *  - 参考图按界面顺序以 inlineData 上传，并在提示词前加编号图例（同标准链路，
+       *    否则模型只能按位置猜「图2」是哪张，实测会改错）。
+       */
+      const runBananaTask = async (
+        task: GenTask,
+        taskNode: NonNullable<GenTask["node"]>
+      ): Promise<void> => {
+        const controller = new AbortController();
+        abortMapRef.current.set(task.id, controller);
+        const startedAt = Date.now();
+        const startedAtSec = Math.floor(startedAt / 1000);
+
+        try {
+          const headers = buildApiHeaders({
+            apiKey: taskNode.apiKey,
+            baseUrl: taskNode.baseUrl,
+            proxyUrl: taskNode.proxyUrl,
+          });
+
+          const refs = await Promise.all(
+            refBlobs.map(async (blob) => ({
+              mime: blob.type || "image/png",
+              b64: await blobToBase64(blob),
+            }))
+          );
+
+          // 编号图例：与标准链路一致，告诉模型「第几张=图几」
+          const legend =
+            refs.length > 0
+              ? `参考图共${refs.length}张，按顺序编号：${uploadNumbers
+                  .map((n, i) => `第${i + 1}张=图${n}`)
+                  .join("，")}。提示词里的「图N」指第N张图。\n\n`
+              : "";
+
+          // 品牌规范：色值必须是十六进制（上游只认 #RRGGBB 这类写法），
+          // 字体按名字指定；单位靠提示词前缀，原生 API 没有字体字段。
+          const brandBits = [
+            bananaBrandColor && /^#[0-9a-f]{6}$/i.test(bananaBrandColor)
+              ? `主色 ${bananaBrandColor.toUpperCase()}`
+              : null,
+            bananaBrandFont?.trim() ? `字体 ${bananaBrandFont.trim()}` : null,
+          ].filter((x): x is string => Boolean(x));
+          const brandPrefix =
+            brandBits.length > 0
+              ? `品牌规范：${brandBits.join("；")}；所有元素与文字必须严格遵循该规范。\n\n`
+              : "";
+
+          const response = await fetch("/api/banana/generate", {
+            method: "POST",
+            headers: { ...headers, "Content-Type": "application/json" },
+            body: JSON.stringify({
+              model: task.model,
+              prompt: `${legend}${brandPrefix}${trimmedPrompt}`,
+              // 长度配额只算用户原文，图例/品牌前缀不占额度
+              promptLength: trimmedPrompt.length,
+              size,
+              // 矢量图按 1K 出图（viewBox 基准），避免 4K 矢量文本过大
+              quality: effectiveQuality,
+              transparent: Boolean(bananaTransparent) && !bananaSvgLayer,
+              task: bananaSvgLayer ? "svg" : undefined,
+              images: refs,
+            }),
+            signal: controller.signal,
+          });
+          if (!response.ok) {
+            throw await toApiError(response, "GEN_UPSTREAM_FAILED");
+          }
+
+          const payload = await readBananaStream(response);
+
+          // 同一次调用回多个 part（SVG 图层的 svg+png、模型自己给的“分层图”）
+          // 都当独立结果入列，并用 groupKey 收进同一个结果组；
+          // 只回一个 part 时 group 凑不齐，会自然退化成单张。
+          const hasSvgPart = payload.images.some((img) => img.mime.includes("svg"));
+          const groupKey =
+            payload.images.length > 1 ? `${task.id}-parts` : undefined;
+          const groupLabel = groupKey
+            ? hasSvgPart
+              ? "SVG 图层 · 矢量 + 预览"
+              : "同批输出 · 可能是分层图"
+            : undefined;
+          const made: GenerateResult[] = [];
+          for (let i = 0; i < payload.images.length; i += 1) {
+            const img = payload.images[i];
+            const blob = await base64ToBlob(img.b64_json, img.mime);
+            let result: GenerateResult = {
+              id: `gen-${Date.now()}-${task.slot}-${i}`,
+              b64_json: img.b64_json,
+              imageUrl: URL.createObjectURL(blob),
+              mime: img.mime,
+              prompt: trimmedPrompt,
+              model: task.model,
+              nodeName: taskNode.name,
+              nodeId: taskNode.id,
+              size,
+              createdAt: Date.now(),
+              requestId: payload.request_id,
+              startedAtSec,
+              groupKey,
+              groupLabel,
+            };
+
+            if (img.mime !== "image/svg+xml") {
+              const dims = await imageDimsFromB64(result.b64_json, result.mime);
+              if (dims) {
+                result = { ...result, actualWidth: dims.width, actualHeight: dims.height };
+              }
+            }
+            // 只有用户明确要透明时才检测（其余图没必要多解一次码）
+            if (bananaTransparent && !bananaSvgLayer) {
+              result = {
+                ...result,
+                hasAlpha: await imageHasAlphaFromB64(result.b64_json, result.mime),
+              };
+            }
+            made.push(result);
+          }
+
+          completed.push(...made);
+          markTerminal(task.id, { status: "success", result: made[0], progress: 1 });
+          setResults((prev) => [...made, ...prev]);
+        } catch (err) {
+          const isAbort =
+            (err instanceof DOMException && err.name === "AbortError") ||
+            (err instanceof Error && err.name === "AbortError");
+          if (isAbort) {
+            markTerminal(task.id, { status: "cancelled" });
+          } else {
+            const msg =
+              err instanceof ApiError
+                ? err.message
+                : err instanceof Error
+                  ? err.message
+                  : getErrorMessage("UNKNOWN");
+            const hint = getChannelHint?.(task.model, taskNode.id) ?? null;
+            const fullMsg = hint ? `${msg}（${hint}）` : msg;
+            markTerminal(task.id, { status: "failed", error: fullMsg });
+            setError(fullMsg);
+            setErrorCode(err instanceof ApiError ? err.code : "UNKNOWN");
+            toast.error(`第 ${task.slot + 1} 张生成失败`, { description: fullMsg });
+          }
+        } finally {
+          abortMapRef.current.delete(task.id);
+        }
+      };
+
+      /**
        * 单任务流程：POST + 轮询 → success/failed/cancelled（无结果缓存，每次都会真的请求上游）。
        * 内部全 catch，不向上 throw（allSettled 仅用于等待，状态已在内部更新）。
        */
       const runTask = async (task: GenTask): Promise<void> => {
         const taskNode = task.node ?? nodeA;
+        if (bananaMode) {
+          await runBananaTask(task, taskNode);
+          return;
+        }
         // 这里**不做结果缓存**：以前相同提示词 60 秒内再点「生成」会直接复用旧图，
         // 用户想重新出图却拿到同一张（且误以为是没生成）。防重复提交由批次级
         // in-flight 抢占负责（见上方 claimInFlight），不会重复扣费。
@@ -916,8 +1195,8 @@ export function useImageGeneration(
             prompt: trimmedPrompt,
             model,
             size,
-            quality,
-            n,
+            quality: effectiveQuality,
+            n: bananaMode ? 1 : n,
             modelB: isCompare ? modelB : undefined,
             nodeBName: isCompare && crossNode ? nodeB?.name : undefined,
           },
@@ -925,6 +1204,7 @@ export function useImageGeneration(
           // 历史回填时由 b64_json 重建，避免裂图
           results: batchResults.map((r) => ({ ...r, imageUrl: undefined })),
           createdAt: Date.now(),
+          mode: bananaMode ? "banana" : undefined,
         };
         // 写失败必须让用户知道：历史里存的是全尺寸图，配额满时写入会失败，
         // 以前静默吞掉，表现为「刚生成的这张不在历史里」
@@ -937,8 +1217,8 @@ export function useImageGeneration(
         saveSettings({
           defaultModel: model,
           defaultSize: size,
-          defaultQuality: quality,
-          defaultN: n,
+          defaultQuality: effectiveQuality,
+          defaultN: bananaMode ? 1 : n,
           refQuality,
           defaultOutputFormat: outputFormat ?? "static",
         });
@@ -960,6 +1240,11 @@ export function useImageGeneration(
     nodeB,
     refQuality,
     outputFormat,
+    bananaMode,
+    bananaTransparent,
+    bananaSvgLayer,
+    bananaBrandColor,
+    bananaBrandFont,
     primaryRefNumber,
     overrideNode,
     getChannelHint,
@@ -968,6 +1253,293 @@ export function useImageGeneration(
     updateTask,
     markTerminal,
   ]);
+
+  /**
+   * 4K 重绘（结果卡动作）。
+   *
+   * 上游原生 `imageConfig.task="UPSCALE"` 在该中转恒 400（2K/4K/带 BASE_IMAGE
+   * 参考类型都试过，2026-12 实测），所以不做「无损放大」的假承诺：
+   * 用原图当参考图 + imageSize=4K 重出一张高清版（实测 5440×3060、37s），
+   * 提示词固定为「保持构图内容一致、只提升清晰度」，UI 上也如实叫「4K 重绘」。
+   */
+  const upscaleResult = useCallback(
+    async (source: GenerateResult) => {
+      const guardKey = `upscale:${source.id}`;
+      if (actionBusyRef.current.has(guardKey)) return;
+      actionBusyRef.current.add(guardKey);
+      try {
+      if (bananaModelTier(source.model) !== "full") {
+        toast.error("当前模型不支持 4K 重绘", {
+          description: "只有 Nano Banana 3 支持",
+        });
+        return;
+      }
+
+      const taskId = genId("task");
+      const startedAt = Date.now();
+      const startedAtSec = Math.floor(startedAt / 1000);
+      const node = resolveSourceNode(source);
+      const task: GenTask = {
+        id: taskId,
+        batchId: genId("batch"),
+        slot: 0,
+        prompt: source.prompt,
+        model: source.model,
+        size: source.size,
+        quality: "4k",
+        status: "submitting",
+        progress: 0,
+        elapsedSec: 0,
+        createdAt: startedAt,
+        node,
+      };
+      setTasks((prev) => [...prev, task]);
+
+      const controller = new AbortController();
+      abortMapRef.current.set(taskId, controller);
+      try {
+        const headers = buildApiHeaders({
+          apiKey: node.apiKey,
+          baseUrl: node.baseUrl,
+          proxyUrl: node.proxyUrl,
+        });
+        const response = await fetch("/api/banana/generate", {
+          method: "POST",
+          headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model: source.model,
+            prompt:
+              "将这张图重绘为 4K 超高清版本：构图、内容、颜色与风格必须与原图完全一致，只提升分辨率与细节清晰度。",
+            size: "auto",
+            quality: "4k",
+            transparent: false,
+            images: [{ mime: source.mime, b64: source.b64_json }],
+          }),
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          throw await toApiError(response, "GEN_UPSTREAM_FAILED");
+        }
+        const payload = await readBananaStream(response);
+        const img = payload.images[0];
+        const blob = await base64ToBlob(img.b64_json, img.mime);
+        let result: GenerateResult = {
+          id: `gen-${Date.now()}-4k`,
+          b64_json: img.b64_json,
+          imageUrl: URL.createObjectURL(blob),
+          mime: img.mime,
+          prompt: source.prompt,
+          model: source.model,
+          nodeName: node.name,
+          nodeId: node.id,
+          size: source.size,
+          createdAt: Date.now(),
+          requestId: payload.request_id,
+          startedAtSec,
+        };
+        const dims = await imageDimsFromB64(result.b64_json, result.mime);
+        if (dims) {
+          result = { ...result, actualWidth: dims.width, actualHeight: dims.height };
+        }
+
+        setResults((prev) => [result, ...prev]);
+        markTerminal(taskId, { status: "success", result, progress: 1 });
+        toast.success("4K 重绘完成", {
+          description: dims ? `${dims.width}×${dims.height}` : undefined,
+        });
+
+        addHistory({
+          id: genId("hist"),
+          params: {
+            prompt: source.prompt,
+            model: source.model,
+            size: source.size,
+            quality: "4k",
+            n: 1,
+          },
+          results: [{ ...result, imageUrl: undefined }],
+          createdAt: Date.now(),
+          mode: "banana",
+        }).catch((err) => {
+          console.warn("[history] 4K 重绘写入失败:", err);
+          toast.error(getErrorMessage("HISTORY_WRITE_FAILED"), {
+            description: "浏览器存储空间不足时会出现；淘汰旧记录后会自动重试",
+          });
+        });
+      } catch (err) {
+        const isAbort =
+          (err instanceof DOMException && err.name === "AbortError") ||
+          (err instanceof Error && err.name === "AbortError");
+        if (isAbort) {
+          markTerminal(taskId, { status: "cancelled" });
+          return;
+        }
+        const msg =
+          err instanceof ApiError
+            ? err.message
+            : err instanceof Error
+              ? err.message
+              : getErrorMessage("UNKNOWN");
+        markTerminal(taskId, { status: "failed", error: msg });
+        toast.error("4K 重绘失败", { description: msg });
+      } finally {
+        abortMapRef.current.delete(taskId);
+      }
+      } finally {
+        actionBusyRef.current.delete(guardKey);
+      }
+    },
+    [resolveSourceNode, markTerminal]
+  );
+
+  /**
+   * 局部重绘（结果卡动作）：走上游原生蒙版。
+   *
+   * 实测原生 generateContent 认 `imageMetadata.referenceType="MASK"` 的第二张图，
+   * 白色区域会被改、黑色区域保持原样（左红右蓝 + 右半白蒙版对照：右变绿、左不变）。
+   * 蒙版由对话框按源图尺寸渲染好（画笔/矩形），这里只负责发请求，不做客户端合成。
+   */
+  const repaintRegion = useCallback(
+    async (source: GenerateResult, maskB64: string, instruction: string, note: string) => {
+      const guardKey = `repaint:${source.id}`;
+      if (actionBusyRef.current.has(guardKey)) return;
+      actionBusyRef.current.add(guardKey);
+      try {
+      if (bananaModelTier(source.model) !== "full") {
+        toast.error("当前模型不支持局部重绘", {
+          description: "只有 Nano Banana 3 支持",
+        });
+        return;
+      }
+      const text = instruction.trim();
+      if (!text) {
+        toast.error("先写一句要改什么");
+        return;
+      }
+
+      // 用长边判档：2K 的 3:4 是 1536×2048，只看宽会把 2K 误判成 1K
+      const maxDim = Math.max(source.actualWidth ?? 0, source.actualHeight ?? 0);
+      const paintQuality: Quality =
+        maxDim >= 3000 ? "4k" : maxDim >= 1900 ? "2k" : "1k";
+
+      const taskId = genId("task");
+      const startedAt = Date.now();
+      const startedAtSec = Math.floor(startedAt / 1000);
+      const node = resolveSourceNode(source);
+      const task: GenTask = {
+        id: taskId,
+        batchId: genId("batch"),
+        slot: 0,
+        prompt: source.prompt,
+        model: source.model,
+        size: source.size,
+        quality: paintQuality,
+        status: "submitting",
+        progress: 0,
+        elapsedSec: 0,
+        createdAt: startedAt,
+        node,
+      };
+      setTasks((prev) => [...prev, task]);
+
+      const controller = new AbortController();
+      abortMapRef.current.set(taskId, controller);
+      try {
+        const headers = buildApiHeaders({
+          apiKey: node.apiKey,
+          baseUrl: node.baseUrl,
+          proxyUrl: node.proxyUrl,
+        });
+        const response = await fetch("/api/banana/generate", {
+          method: "POST",
+          headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model: source.model,
+            prompt: text,
+            size: "auto",
+            quality: paintQuality,
+            transparent: false,
+            images: [{ mime: source.mime, b64: source.b64_json }],
+            mask: { mime: "image/png", b64: maskB64 },
+          }),
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          throw await toApiError(response, "GEN_UPSTREAM_FAILED");
+        }
+        const payload = await readBananaStream(response);
+        const img = payload.images[0];
+
+        const blob = await base64ToBlob(img.b64_json, img.mime);
+        let result: GenerateResult = {
+          id: `gen-${Date.now()}-repaint`,
+          b64_json: img.b64_json,
+          imageUrl: URL.createObjectURL(blob),
+          mime: img.mime,
+          prompt: source.prompt,
+          model: source.model,
+          nodeName: node.name,
+          nodeId: node.id,
+          size: source.size,
+          createdAt: Date.now(),
+          requestId: payload.request_id,
+          startedAtSec,
+        };
+        // 写回真实尺寸：卡片要显示，下一次重绘也要靠它推档位
+        const dims = await imageDimsFromB64(result.b64_json, result.mime);
+        if (dims) {
+          result = { ...result, actualWidth: dims.width, actualHeight: dims.height };
+        }
+
+        setResults((prev) => [result, ...prev]);
+        markTerminal(taskId, { status: "success", result, progress: 1 });
+        toast.success("局部重绘完成", {
+          description: `${note}已替换`,
+        });
+
+        addHistory({
+          id: genId("hist"),
+          params: {
+            prompt: source.prompt,
+            model: source.model,
+            size: source.size,
+            quality: paintQuality,
+            n: 1,
+          },
+          results: [{ ...result, imageUrl: undefined }],
+          createdAt: Date.now(),
+          mode: "banana",
+        }).catch((err) => {
+          console.warn("[history] 局部重绘写入失败:", err);
+          toast.error(getErrorMessage("HISTORY_WRITE_FAILED"), {
+            description: "浏览器存储空间不足时会出现；淘汰旧记录后会自动重试",
+          });
+        });
+      } catch (err) {
+        const isAbort =
+          (err instanceof DOMException && err.name === "AbortError") ||
+          (err instanceof Error && err.name === "AbortError");
+        if (isAbort) {
+          markTerminal(taskId, { status: "cancelled" });
+          return;
+        }
+        const msg =
+          err instanceof ApiError
+            ? err.message
+            : err instanceof Error
+              ? err.message
+              : getErrorMessage("UNKNOWN");
+        markTerminal(taskId, { status: "failed", error: msg });
+        toast.error("局部重绘失败", { description: msg });
+      } finally {
+        abortMapRef.current.delete(taskId);
+      }
+      } finally {
+        actionBusyRef.current.delete(guardKey);
+      }
+    },
+    [resolveSourceNode, markTerminal]
+  );
 
   // 释放所有 blob: URL（在 results 替换/清空前）
   const revokeAllBlobUrls = (list: GenerateResult[]) => {
@@ -1003,6 +1575,8 @@ export function useImageGeneration(
     resumeTask,
     recoverInFlight,
     dismissTask,
+    upscaleResult,
+    repaintRegion,
     setResults: revokeAwareSetResults(revokeAllBlobUrls, setResults),
   };
 }
@@ -1146,4 +1720,9 @@ async function base64ToBlob(b64: string, mime: string): Promise<Blob> {
     bytes[i] = binary.charCodeAt(i);
   }
   return new Blob([bytes], { type: mime });
+}
+
+/** Blob → 纯 base64（香蕉原生端点要 inlineData.data，不能带 data: 前缀） */
+async function blobToBase64(blob: Blob): Promise<string> {
+  return arrayBufferToBase64(await blob.arrayBuffer());
 }

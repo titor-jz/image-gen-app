@@ -17,6 +17,8 @@ interface CacheKeyInput {
   referenceImages: ReferenceImage[];
   /** 节点标识（baseURL）：同提示词同模型在不同节点间不共享缓存 */
   nodeKey?: string;
+  /** 同一组参数的变体（如香蕉模式的透明/SVG/品牌色开关）：参与去重，避免误判重复 */
+  variant?: string;
 }
 
 export async function buildCacheKey(input: CacheKeyInput): Promise<string> {
@@ -33,6 +35,7 @@ export async function buildCacheKey(input: CacheKeyInput): Promise<string> {
     input.size,
     input.quality,
     input.nodeKey ?? "",
+    input.variant ?? "",
     imageHashes.join("|"),
   ].join("\u0001");
   return hashString(composite);

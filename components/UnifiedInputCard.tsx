@@ -2,7 +2,7 @@
 
 import { useState, useRef, useCallback, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { X, Image as ImageIcon, Eraser, AtSign, Server, Wand2, Loader2, RotateCcw } from "lucide-react";
+import { X, Image as ImageIcon, Eraser, AtSign, Server, Wand2, Loader2, RotateCcw, Palette } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { SelectChip } from "@/components/SelectChip";
@@ -12,10 +12,16 @@ import { ACCEPTED_TYPES, validateAndCompress, toVerifiedDataUrl, type RefQuality
 import { useNodeBModels } from "@/hooks/useNodeBModels";
 import { useAutoGrowTextarea } from "@/hooks/useAutoGrowTextarea";
 import { TaskList } from "@/components/TaskList";
-import type { AspectRatio, GenTask, ModelInfo, OutputFormat } from "@/lib/types";
+import { ColorPicker } from "@/components/ColorPicker";
+import type { AspectRatio, GenerateMode, GenTask, ModelInfo, OutputFormat } from "@/lib/types";
 import type { ApiProfile } from "@/lib/api-config-context";
 import { capabilitySummary, type NodeSizeCapability } from "@/lib/node-size-capability";
 import { upstreamSizeFor } from "@/lib/size-map";
+import {
+  BANANA_FEATURES,
+  bananaModelTier,
+  isBananaImageModel,
+} from "@/lib/banana/models";
 
 export interface ReferenceImage {
   id: string;
@@ -31,6 +37,20 @@ export type { RefQuality } from "@/lib/reference-image";
 interface UnifiedInputCardProps {
   prompt: string;
   onPromptChange: (v: string) => void;
+  /** 工作模式：标准 / 香蕉（只面向 Gemini 图像模型） */
+  mode: GenerateMode;
+  onModeChange: (m: GenerateMode) => void;
+  /** 香蕉模式透明背景（下发 imageConfig.background=TRANSPARENT，仅 Nano Banana 3 生效） */
+  bananaTransparent?: boolean;
+  onBananaTransparentChange?: (v: boolean) => void;
+  /** 香蕉模式 SVG 图层（原生 SVG_LAYERING，返回 svg + png 两个结果） */
+  bananaSvgLayer?: boolean;
+  onBananaSvgLayerChange?: (v: boolean) => void;
+  /** 品牌规范：主色 #RRGGBB 与字体名，拼进提示词前缀（仅香蕉模式） */
+  bananaBrandColor?: string;
+  onBananaBrandColorChange?: (v: string) => void;
+  bananaBrandFont?: string;
+  onBananaBrandFontChange?: (v: string) => void;
   referenceImages: ReferenceImage[];
   /** 输出格式（static=静图 / gif=动图）；gif 时仅列出支持动图的模型，且服务端注入动图指令 */
   outputFormat: OutputFormat;
@@ -118,6 +138,12 @@ export const OUTPUT_FORMATS: { value: OutputFormat; label: string }[] = [
   { value: "svg", label: "SVG 矢量图" },
 ];
 
+/** 工作模式选项：香蕉模式把模型目录收窄到 Gemini 图像模型 */
+export const MODE_OPTIONS: { value: GenerateMode; label: string }[] = [
+  { value: "standard", label: "标准" },
+  { value: "banana", label: "香蕉" },
+];
+
 /** SVG 导出为 2.6 全家族能力（基础版/flare 实测均出真矢量），≥2.6 即可 */
 function supportsSvg(modelId: string): boolean {
   const m = /gpt-image-(\d+)(?:\.(\d+))?/i.exec(modelId);
@@ -151,8 +177,28 @@ export const COUNTS: { value: string; label: string }[] = [
 
 const MAX_COUNT = 8;
 
+/** 品牌字体的常用候选（只是输入建议，仍可手填任意字体名；上游按名字理解，不保证精确匹配） */
+const BRAND_FONT_PRESETS = [
+  "Noto Sans SC",
+  "Noto Serif SC",
+  "Source Han Sans SC",
+  "思源黑体",
+  "思源宋体",
+  "Alibaba PuHuiTi",
+  "HarmonyOS Sans",
+  "OPPO Sans",
+  "Inter",
+  "Playfair Display",
+  "Poppins",
+  "Montserrat",
+];
+
 export function UnifiedInputCard({
-  prompt, onPromptChange, referenceImages, onReferenceImagesChange,
+  prompt, onPromptChange, mode, onModeChange, referenceImages, onReferenceImagesChange,
+  bananaTransparent, onBananaTransparentChange,
+  bananaSvgLayer, onBananaSvgLayerChange,
+  bananaBrandColor, onBananaBrandColorChange,
+  bananaBrandFont, onBananaBrandFontChange,
   primaryRefId, onPrimaryRefChange,
   models, modelsLoading, modelsError, onReloadModels, selectedModel, onModelChange, selectedSize, onSizeChange,
   selectedQuality, onQualityChange, selectedN, onNChange,
@@ -172,6 +218,7 @@ export function UnifiedInputCard({
   const [imgError, setImgError] = useState<string | null>(null);
   /** 创作须知展开态（写什么/长度/禁止内容） */
   const [showGuide, setShowGuide] = useState(false);
+  const [brandColorOpen, setBrandColorOpen] = useState(false);
   const [showMentions, setShowMentions] = useState(false);
   const [mentionQuery, setMentionQuery] = useState("");
   const [mentionPos, setMentionPos] = useState(0);
@@ -198,18 +245,33 @@ export function UnifiedInputCard({
   // SVG 需 ≥2.6（全家族实测）；静图不限。无匹配型号时回退全量（避免死下拉）
   const requiredCapable =
     outputFormat === "gif" ? supportsAnimation : outputFormat === "svg" ? supportsSvg : null;
-  const capableModels = requiredCapable ? models.filter((m) => requiredCapable(m.id)) : models;
-  const selectableModels = capableModels.length > 0 ? capableModels : models;
+  // 香蕉模式先把目录收窄到 Gemini 图像模型，再套格式能力过滤
+  const modeModels = mode === "banana" ? models.filter((m) => isBananaImageModel(m.id)) : models;
+  const capableModels = requiredCapable ? modeModels.filter((m) => requiredCapable(m.id)) : modeModels;
+  const selectableModels =
+    capableModels.length > 0 ? capableModels : mode === "banana" ? modeModels : models;
   const capableModelB = requiredCapable ? modelBOptions.filter((m) => requiredCapable(m.id)) : modelBOptions;
   const selectableModelB = capableModelB.length > 0 ? capableModelB : modelBOptions;
+  // 当前模型的香蕉能力层级：full = Nano Banana 3（新能力仅这一层有）
+  const bananaTier = bananaModelTier(selectedModel);
 
-  // 切换格式后当前模型不支持时，自动切到第一个支持的型号
+  // 切换格式 / 切到香蕉模式后当前模型不适用时，自动切到第一个可用的型号
   useEffect(() => {
-    if (!requiredCapable) return;
+    if (mode !== "banana" && !requiredCapable) return;
     if (selectableModels.some((m) => m.id === selectedModel)) return;
     if (modelsLoading && models.length === 0) return;
-    if (selectableModels.length) onModelChange(selectableModels[0].id);
-  }, [requiredCapable, selectableModels, selectedModel, onModelChange, modelsLoading, models.length]);
+    // 香蕉模式优先落到 Nano Banana 3（完整能力层），再退回目录里的第一个
+    const preferred =
+      mode === "banana"
+        ? selectableModels.find((m) => bananaModelTier(m.id) === "full") ?? selectableModels[0]
+        : selectableModels[0];
+    if (preferred) onModelChange(preferred.id);
+  }, [mode, requiredCapable, selectableModels, selectedModel, onModelChange, modelsLoading, models.length]);
+
+  // 香蕉模式只做静图：GIF/SVG 是 gpt-image 的能力，带过去会让格式与模型互相打架
+  useEffect(() => {
+    if (mode === "banana" && outputFormat !== "static") onOutputFormatChange("static");
+  }, [mode, outputFormat, onOutputFormatChange]);
 
   // 弹窗打开时锚定到 textarea 下方；滚动/缩放窗口时跟随。
   // 初始定位/复位经 rAF 异步执行，避免在 effect 体内同步 setState（级联渲染）
@@ -347,6 +409,9 @@ export function UnifiedInputCard({
   // 走 upstreamSizeFor 而不是在这里拼：GIF 强制 1024×1024、auto 等规则都在 lib/size-map.ts，
   // 两处各写一份就会各说各话（之前这里硬编码过 "1024×1024"）。
   const requestSizeLabel = (() => {
+    // 香蕉走原生 imageConfig.imageSize：像素由上游按画幅比例算，
+    // 这里套 gpt-image 的像素表只会显示一个不存在的尺寸
+    if (mode === "banana") return "分辨率由质量档决定";
     const raw = upstreamSizeFor(selectedSize, selectedQuality, outputFormat);
     return /^\d+x\d+$/.test(raw) ? raw.replace("x", "×") : "尺寸由模型定";
   })();
@@ -575,23 +640,70 @@ export function UnifiedInputCard({
         {/* ── 2 · 参数 ── */}
         <div className="border-t border-border/70 p-5 lg:border-t-0 lg:border-l">
           <div className="flex flex-col gap-3.5">
+            {/* 模式：标准 / 香蕉。香蕉只面向 Gemini 图像模型，新能力仅 Nano Banana 3 */}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inst-label w-9 shrink-0">模式</span>
+              <div className="flex overflow-hidden rounded-[2px] border border-border/80">
+                {MODE_OPTIONS.map((option) => {
+                  const active = mode === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      onClick={() => onModeChange(option.value)}
+                      aria-pressed={active}
+                      className={`px-3 py-0.5 text-[11px] tracking-wide transition-colors ${
+                        active
+                          ? "bg-[color:var(--inst-accent)] text-white"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+              {mode === "banana" && (
+                <>
+                  <span className="inst-label min-w-0 truncate text-muted-foreground">
+                    仅 Gemini 图像模型
+                  </span>
+                  {process.env.NODE_ENV !== "production" && (
+                    <a
+                      href="/banana-probe"
+                      className="inst-label ml-auto shrink-0 underline decoration-dotted underline-offset-2 hover:text-foreground"
+                    >
+                      能力探测 →
+                    </a>
+                  )}
+                </>
+              )}
+            </div>
+
             {/* 张数：四个刻度位，当前值点亮仪器橙 */}
             <div className="flex items-center gap-3">
               <span className="inst-label w-9 shrink-0">张数</span>
               <div className="flex gap-2">
                 {COUNTS.map((c) => {
                   const n = Number(c.value) as 1 | 2 | 3 | 4;
-                  const on = !compareMode && selectedN === n;
+                  const countDisabled = compareMode || mode === "banana";
+                  const on = !countDisabled && selectedN === n;
                   return (
                     <button
                       key={c.value}
                       type="button"
                       className="inst-dot"
                       data-on={on}
-                      disabled={compareMode}
+                      disabled={countDisabled}
                       onClick={() => onNChange(n)}
                       aria-pressed={on}
-                      title={compareMode ? "对比模式下每个模型固定 1 张" : `${n} 张`}
+                      title={
+                        mode === "banana"
+                          ? "香蕉模式每次只生成 1 张"
+                          : compareMode
+                            ? "对比模式下每个模型固定 1 张"
+                            : `${n} 张`
+                      }
                     >
                       {c.value}
                     </button>
@@ -618,7 +730,13 @@ export function UnifiedInputCard({
                 {requestSizeLabel}
               </span>
               <span className="inst-label shrink-0">质量</span>
-              <SelectChip value={selectedQuality} onChange={onQualityChange} options={QUALITIES} />
+              <SelectChip
+                value={selectedQuality}
+                onChange={onQualityChange}
+                options={QUALITIES}
+                disabled={mode === "banana" && bananaSvgLayer}
+                disabledTitle="SVG 图层固定按 1K 画布基准生成"
+              />
               {/* 能力用文字概括，不用勾/叉：下拉里的勾会和「当前选中项」的勾混淆。
                   分辨率是包含关系，「可用至 X」本身就表达了更低档也可用。 */}
               {capSummary && (
@@ -666,7 +784,9 @@ export function UnifiedInputCard({
               )}
             </div>
 
-            {/* 输出格式：动图仅 2.6 系支持，选中后模型下拉只留可动图的型号 */}
+            {/* 输出格式：动图仅 2.6 系支持，选中后模型下拉只留可动图的型号。
+                香蕉模式只做静图（GIF/SVG 是 gpt-image 的能力），整行隐藏 */}
+            {mode !== "banana" && (
             <div className="flex items-center gap-3">
               <span className="inst-label w-9 shrink-0">格式</span>
               <SelectChip value={outputFormat} onChange={onOutputFormatChange} options={OUTPUT_FORMATS} />
@@ -687,6 +807,7 @@ export function UnifiedInputCard({
                 </span>
               )}
             </div>
+            )}
 
             {/* 模型 */}
             <div className="flex items-center gap-3">
@@ -697,10 +818,177 @@ export function UnifiedInputCard({
                   value={selectedModel}
                   onChange={onModelChange}
                   options={selectableModels.map((m) => ({ value: m.id, label: m.name }))}
-                  displayLabel={modelsLoading && models.length === 0 ? "模型加载中…" : undefined}
+                  displayLabel={
+                    modelsLoading && models.length === 0
+                      ? "模型加载中…"
+                      : mode === "banana" && selectableModels.length === 0
+                      ? "无 Gemini 图像模型"
+                      : undefined
+                  }
                 />
               </div>
             </div>
+
+            {/* 香蕉能力：旧 Gemini / imagen 只做基础生图，新能力只认 Nano Banana 3 */}
+            {mode === "banana" && (
+              <div className="self-start pl-12 space-y-1.5">
+                {selectableModels.length === 0 && !modelsLoading ? (
+                  <p className="text-xs text-destructive">
+                    当前节点的模型列表里没有 Gemini 图像模型：先去{" "}
+                    <a className="underline" href="/banana-probe">
+                      能力探测
+                    </a>{" "}
+                    看节点有没有开这些模型，或在设置里补模型 id。
+                  </p>
+                ) : (
+                  <>
+                    <p className="text-[11px] text-muted-foreground">
+                      {bananaTier === "full"
+                        ? "Nano Banana 3 · 新能力层（透明 / 4K 重绘 / SVG 图层 / 局部重绘）"
+                        : "基础生图层 · 透明、4K 重绘、SVG 图层、局部重绘仅 Nano Banana 3 支持"}
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {BANANA_FEATURES.map((feature) => (
+                        <span
+                          key={feature.id}
+                          title={
+                            bananaTier === "full"
+                              ? feature.hint
+                              : "仅 Nano Banana 3 支持"
+                          }
+                          className={`rounded-full border px-2 py-[1px] text-[11px] ${
+                            bananaTier === "full"
+                              ? "border-border text-[color:var(--inst-accent)]"
+                              : "border-border/70 text-muted-foreground/60"
+                          }`}
+                        >
+                          {feature.label}
+                        </span>
+                      ))}
+                    </div>
+                    {/* 透明背景 / SVG 图层：两条原生支线，只有 Nano Banana 3 认 */}
+                    {bananaTier === "full" && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {onBananaTransparentChange && (
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={Boolean(bananaTransparent)}
+                            onClick={() => {
+                              const next = !bananaTransparent;
+                              onBananaTransparentChange(next);
+                              // 与 SVG 图层互斥：上游组合下发只回位图，打开一个就关掉另一个
+                              if (next) onBananaSvgLayerChange?.(false);
+                            }}
+                            title="透明背景：下发 imageConfig.background=TRANSPARENT，输出带 alpha 的 PNG。实测 4K 透明约 50s，比不透明慢"
+                            className={`rounded-full border px-2.5 py-[1px] text-[11px] transition-colors ${
+                              bananaTransparent
+                                ? "border-[color:var(--inst-accent)] text-[color:var(--inst-accent)]"
+                                : "border-border text-muted-foreground hover:text-foreground"
+                            }`}
+                          >
+                            透明背景 {bananaTransparent ? "开" : "关"}
+                          </button>
+                        )}
+                        {onBananaSvgLayerChange && (
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={Boolean(bananaSvgLayer)}
+                            onClick={() => {
+                              const next = !bananaSvgLayer;
+                              onBananaSvgLayerChange(next);
+                              // 与透明背景互斥：SVG 图层模式下上游不认透明背景
+                              if (next) onBananaTransparentChange?.(false);
+                            }}
+                            title="SVG 图层：下发原生 imageConfig.task=SVG_LAYERING，一次返回可编辑 SVG + PNG 预览（实测 50~66s、SVG 6~12MB）。与透明背景互斥"
+                            className={`rounded-full border px-2.5 py-[1px] text-[11px] transition-colors ${
+                              bananaSvgLayer
+                                ? "border-[color:var(--inst-accent)] text-[color:var(--inst-accent)]"
+                                : "border-border text-muted-foreground hover:text-foreground"
+                            }`}
+                          >
+                            SVG 图层 {bananaSvgLayer ? "开" : "关"}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {/* 品牌规范：色值/字体写进提示词前缀（原生 API 没有这两个字段），
+                        留空不注入，避免污染普通生图 */}
+                    {bananaTier === "full" && (onBananaBrandColorChange || onBananaBrandFontChange) && (
+                      <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                        {onBananaBrandColorChange && (
+                          <>
+                            <label className="inline-flex items-center gap-1">
+                              主色
+                              <input
+                                value={bananaBrandColor ?? ""}
+                                onChange={(e) => onBananaBrandColorChange(e.target.value)}
+                                placeholder="#BB800C"
+                                title="十六进制品牌主色，例如 #BB800C；格式不对不会下发"
+                                className="w-24 rounded border border-border bg-transparent px-1.5 py-[1px] font-mono text-[11px] text-foreground outline-none focus:border-[color:var(--inst-accent)]"
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => setBrandColorOpen((v) => !v)}
+                              aria-label="打开取色器"
+                              aria-expanded={brandColorOpen}
+                              title="打开取色器"
+                              className="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-border transition-transform hover:scale-110"
+                              style={{
+                                backgroundColor: /^#[0-9a-f]{6}$/i.test(bananaBrandColor ?? "")
+                                  ? bananaBrandColor
+                                  : undefined,
+                              }}
+                            >
+                              {/* 没设色值时显示调色盘图标，避免一个白色小方块看起来像坏掉的色块 */}
+                              {!/^#[0-9a-f]{6}$/i.test(bananaBrandColor ?? "") && (
+                                <Palette className="h-3 w-3 text-muted-foreground" />
+                              )}
+                            </button>
+                          </>
+                        )}
+                        {bananaBrandColor &&
+                          !/^#[0-9a-f]{6}$/i.test(bananaBrandColor) && (
+                            <span className="text-[10px] text-destructive">
+                              色值需 #RRGGBB，否则不会下发
+                            </span>
+                          )}
+                        {onBananaBrandFontChange && (
+                          <label className="inline-flex items-center gap-1">
+                            字体
+                            <input
+                              value={bananaBrandFont ?? ""}
+                              onChange={(e) => onBananaBrandFontChange(e.target.value)}
+                              placeholder="Noto Sans SC"
+                              list="banana-brand-fonts"
+                              title="品牌字体名：模型重排图中文字时会按这个名字指定字体"
+                              className="w-32 rounded border border-border bg-transparent px-1.5 py-[1px] text-[11px] text-foreground outline-none focus:border-[color:var(--inst-accent)]"
+                            />
+                            {/* 常用字体候选：只是建议，仍可手填任意字体名 */}
+                            <datalist id="banana-brand-fonts">
+                              {BRAND_FONT_PRESETS.map((font) => (
+                                <option key={font} value={font} />
+                              ))}
+                            </datalist>
+                          </label>
+                        )}
+                      </div>
+                      {brandColorOpen && onBananaBrandColorChange && (
+                        <ColorPicker
+                          value={bananaBrandColor ?? ""}
+                          onChange={onBananaBrandColorChange}
+                          onClose={() => setBrandColorOpen(false)}
+                        />
+                      )}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
 
             {/* 模型自动路由：页头 chip 是「激活节点」，实际生成会换节点，必须先说清 */}
             {routingHint && (
@@ -729,10 +1017,12 @@ export function UnifiedInputCard({
               <span className="inst-label w-9 shrink-0">对比</span>
               <button
                 type="button"
-                className="inst-toggle"
+                className={`inst-toggle ${mode === "banana" ? "cursor-not-allowed opacity-40" : ""}`}
                 data-on={compareMode}
                 onClick={() => onCompareModeChange(!compareMode)}
                 aria-pressed={compareMode}
+                disabled={mode === "banana"}
+                title={mode === "banana" ? "香蕉模式只对 Gemini 模型，不做跨模型对比" : undefined}
               >
                 <i className="pip" />
                 {compareMode ? "已开启" : "关闭"}
@@ -794,7 +1084,7 @@ export function UnifiedInputCard({
               {compareMode ? "2 张（对比）" : `${selectedN} 张`}
             </div>
             <div className="mt-0.5 inst-mono text-[12px] text-muted-foreground">
-              {selectedQuality.toUpperCase()} · {sizeLabel}
+              {mode === "banana" && bananaSvgLayer ? "1K" : selectedQuality.toUpperCase()} · {sizeLabel}
             </div>
           </div>
 

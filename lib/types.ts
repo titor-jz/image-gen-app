@@ -23,6 +23,8 @@ export interface GenerateResult {
   imageUrl?: string;
   /** image mime type */
   mime: string;
+  /** PNG/WebP 里真的有透明像素（解码后采样检测）：结果卡与查看器铺棋盘格 */
+  hasAlpha?: boolean;
   /** 上游实际返回的像素尺寸（解码后测得；用于识破「请求 4K 实际给 1K」） */
   actualWidth?: number;
   actualHeight?: number;
@@ -46,6 +48,13 @@ export interface GenerateResult {
   startedAtSec?: number;
   /** 对比组标识:同值表示这组图是一次多模型对比产生的,用于并排分组展示。单模型生成留空 */
   compareGroup?: string;
+  /**
+   * 同批输出标识：一次调用返回多份结果时（如香蕉 SVG 图层的 svg + png）
+   * 打同一个 key，网格里并排成一组；与 compareGroup 的「对比」语义分开。
+   */
+  groupKey?: string;
+  /** 同批分组的横幅文案（如「SVG 图层 · 矢量 + 预览」） */
+  groupLabel?: string;
 }
 
 export interface HistoryRecord {
@@ -53,10 +62,15 @@ export interface HistoryRecord {
   params: GenerateParams;
   results: GenerateResult[];
   createdAt: number;
+  /** 产生该记录的模式；老记录没有该字段（按 standard 处理） */
+  mode?: GenerateMode;
 }
 
 /** 输出格式：static=静图（默认）；gif=动图（仅 flare/sunburst）；svg=矢量图（≥2.6 全家族） */
 export type OutputFormat = "static" | "gif" | "svg";
+
+/** 工作模式：standard=通用模型；banana=只面向 Gemini 图像模型（Nano Banana） */
+export type GenerateMode = "standard" | "banana";
 
 export interface AppSettings {
   apiKey: string;
@@ -70,6 +84,8 @@ export interface AppSettings {
   refQuality?: "auto" | "hd" | "original";
   /** 输出格式偏好，未配置时按 static 处理 */
   defaultOutputFormat?: OutputFormat;
+  /** 上次使用的工作模式，未配置时按 standard 处理 */
+  mode?: GenerateMode;
 }
 
 /**

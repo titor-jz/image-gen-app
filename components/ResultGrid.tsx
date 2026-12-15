@@ -29,6 +29,10 @@ interface ResultGridProps {
   onRemove?: (result: GenerateResult) => void;
   /** 查看中转站日志（费用/令牌/请求 ID）；不传则卡片上不显示入口 */
   onShowLog?: (result: GenerateResult) => void;
+  /** 4K 重绘（仅香蕉模式传入）；不传则卡片上不显示入口 */
+  onUpscale?: (result: GenerateResult) => void;
+  /** 局部重绘（仅香蕉模式全能力层传入） */
+  onRepaint?: (result: GenerateResult) => void;
 }
 
 export function ResultGrid({
@@ -37,6 +41,8 @@ export function ResultGrid({
   onPreviewRequest,
   onRemove,
   onShowLog,
+  onUpscale,
+  onRepaint,
 }: ResultGridProps) {
   // 仅 Capacitor 壳内显示「保存到相册」（effect 后置检测，避免 hydration 不一致）
   const [canSaveToGallery, setCanSaveToGallery] = useState(false);
@@ -127,41 +133,51 @@ export function ResultGrid({
             style={singleMaxW ? { maxWidth: singleMaxW } : undefined}
           >
         {renderItems.map((item) => {
-          if (item.type === "compare") {
-            // 对比组:占整行两列,顶部横幅标 A vs B
+          if (item.type === "compare" || item.type === "group") {
+            // 对比组 / 同批输出组：占整行两列，顶部横幅说明组内关系
+            const groupLabel =
+              item.type === "group"
+                ? item.label
+                : item.a.model === item.b.model && item.a.nodeName && item.b.nodeName
+                  ? `线路对比 · ${item.a.nodeName} vs ${item.b.nodeName}`
+                  : `模型对比 · ${item.a.model} vs ${item.b.model}`;
+            const groupKey = item.type === "group" ? item.key : item.a.compareGroup;
+            const cards =
+              item.type === "group"
+                ? item.items
+                : [
+                    { result: item.a, index: item.indexA },
+                    { result: item.b, index: item.indexB },
+                  ];
             return (
               <div
-                key={item.a.compareGroup}
+                key={groupKey}
                 className="col-span-full space-y-1 animate-fade-up"
               >
-                <div className="text-xs text-muted-foreground px-1">
-                  {item.a.model === item.b.model && item.a.nodeName && item.b.nodeName
-                    ? `线路对比 · ${item.a.nodeName} vs ${item.b.nodeName}`
-                    : `模型对比 · ${item.a.model} vs ${item.b.model}`}
-                </div>
-                <div className="grid grid-cols-2 items-start gap-3">
-                  <ResultCard
-                    result={item.a}
-                    index={item.indexA}
-                    onExpand={handleExpand}
-                    onDownload={handleDownload}
-                    onRemove={onRemove}
-                    onShowLog={onShowLog}
-                    onSaveToGallery={handleSaveToGallery}
-                    appMode={canSaveToGallery}
-                    getImageSrc={getImageSrc}
-                  />
-                  <ResultCard
-                    result={item.b}
-                    index={item.indexB}
-                    onExpand={handleExpand}
-                    onDownload={handleDownload}
-                    onRemove={onRemove}
-                    onShowLog={onShowLog}
-                    onSaveToGallery={handleSaveToGallery}
-                    appMode={canSaveToGallery}
-                    getImageSrc={getImageSrc}
-                  />
+                <div className="text-xs text-muted-foreground px-1">{groupLabel}</div>
+                <div
+                  className={
+                    cards.length >= 3
+                      ? "grid grid-cols-2 items-start gap-3 sm:grid-cols-3"
+                      : "grid grid-cols-2 items-start gap-3"
+                  }
+                >
+                  {cards.map(({ result, index }) => (
+                    <ResultCard
+                      key={result.id}
+                      result={result}
+                      index={index}
+                      onExpand={handleExpand}
+                      onDownload={handleDownload}
+                      onRemove={onRemove}
+                      onShowLog={onShowLog}
+                      onUpscale={onUpscale}
+                      onRepaint={onRepaint}
+                      onSaveToGallery={handleSaveToGallery}
+                      appMode={canSaveToGallery}
+                      getImageSrc={getImageSrc}
+                    />
+                  ))}
                 </div>
               </div>
             );
@@ -175,6 +191,8 @@ export function ResultGrid({
               onDownload={handleDownload}
               onRemove={onRemove}
               onShowLog={onShowLog}
+              onUpscale={onUpscale}
+              onRepaint={onRepaint}
               onSaveToGallery={handleSaveToGallery}
               appMode={canSaveToGallery}
               getImageSrc={getImageSrc}

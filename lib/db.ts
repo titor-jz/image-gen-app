@@ -2,7 +2,7 @@ import { openDB, type IDBPDatabase } from "idb";
 import type { HistoryRecord, GenerateResult, GenTask } from "./types";
 
 const DB_NAME = "image-gen-db";
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const HISTORY_STORE = "history";
 const CACHE_STORE = "prompt_cache";
 const IN_FLIGHT_STORE = "in_flight";
@@ -67,7 +67,7 @@ async function getDB(): Promise<IDBPDatabase> {
   if (dbInstance) return dbInstance;
 
   dbInstance = await openDB(DB_NAME, DB_VERSION, {
-    upgrade(db, oldVersion) {
+    upgrade(db, oldVersion, _newVersion, transaction) {
       if (oldVersion < 1) {
         const store = db.createObjectStore(HISTORY_STORE, {
           keyPath: "id",
@@ -82,6 +82,13 @@ async function getDB(): Promise<IDBPDatabase> {
         const store = db.createObjectStore(IN_FLIGHT_STORE, { keyPath: "id" });
         store.createIndex("promptHash", "promptHash");
         store.createIndex("status", "status");
+      }
+      if (oldVersion < 4) {
+        // 香蕉记录单条可达几十 MB，按模式单独限条数：
+        // 复合索引让「按模式数条数 / 按创建时间取最旧」不必反序列化整条记录
+        // （openKeyCursor 只取主键）。没有 mode 的老记录不进这个索引，不受影响。
+        const store = transaction.objectStore(HISTORY_STORE);
+        store.createIndex("byModeCreated", ["mode", "createdAt"]);
       }
     },
   });
@@ -100,6 +107,14 @@ async function getDB(): Promise<IDBPDatabase> {
  */
 export const MAX_HISTORY_RECORDS = 100;
 
+/** 香蕉模式历史单独上限：单条体积是标准模式的数倍到数十倍 */
+export const MAX_BANANA_HISTORY_RECORDS = 20;
+
+/** 复合索引 ["mode","createdAt"] 的键是数组：字符串查询永远 0 条，必须用数组区间 */
+function bananaKeyRange(): IDBKeyRange {
+  return IDBKeyRange.bound(["banana", 0], ["banana", Number.MAX_SAFE_INTEGER]);
+}
+
 export async function addHistory(record: HistoryRecord): Promise<void> {
   const db = await getDB();
   try {
@@ -115,6 +130,32 @@ export async function addHistory(record: HistoryRecord): Promise<void> {
   // 不能每次写入都做（count 是 O(1) 级别的元数据查询）。
   const total = await db.count(HISTORY_STORE);
   if (total > MAX_HISTORY_RECORDS) await dropOldestHistory(db, 0);
+
+  if (record.mode === "banana") {
+    const bananaCount = await db.countFromIndex(
+      HISTORY_STORE,
+      "byModeCreated",
+      bananaKeyRange()
+    );
+    if (bananaCount > MAX_BANANA_HISTORY_RECORDS) {
+      await dropOldestBananaHistory(db);
+    }
+  }
+}
+
+/** 只删香蕉记录里最旧的（主键游标，不读图片 base64） */
+async function dropOldestBananaHistory(db: IDBPDatabase<unknown>): Promise<void> {
+  const tx = db.transaction(HISTORY_STORE, "readwrite");
+  const index = tx.store.index("byModeCreated");
+  const total = await index.count(bananaKeyRange());
+  let excess = total - MAX_BANANA_HISTORY_RECORDS;
+  let cursor = await index.openKeyCursor(bananaKeyRange());
+  while (cursor && excess > 0) {
+    await tx.store.delete(cursor.primaryKey);
+    excess -= 1;
+    cursor = await cursor.continue();
+  }
+  await tx.done;
 }
 
 /**
@@ -385,4 +426,3 @@ export async function markStaleInFlight(
   await tx.done;
   return updated;
 }
-

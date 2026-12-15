@@ -74,10 +74,31 @@ interface RequestOptions {
   body?: FormData | string | ArrayBuffer;
   proxyUrl?: string;
   timeoutMs: number;
+  /** 调用方中断（客户端取消 / 请求被中止）：与超时信号任一触发即 abort */
+  signal?: AbortSignal;
+}
+
+/** 合并超时信号与调用方信号；运行时不支持 AbortSignal.any 时手动转发 */
+function combineSignals(timeoutMs: number, external?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  if (!external) return timeout;
+  const anyFn = (AbortSignal as unknown as {
+    any?: (signals: AbortSignal[]) => AbortSignal;
+  }).any;
+  if (typeof anyFn === "function") return anyFn([timeout, external]);
+  const ctrl = new AbortController();
+  const abort = () => ctrl.abort();
+  if (timeout.aborted || external.aborted) {
+    ctrl.abort();
+    return ctrl.signal;
+  }
+  timeout.addEventListener("abort", abort, { once: true });
+  external.addEventListener("abort", abort, { once: true });
+  return ctrl.signal;
 }
 
 async function doRequest(urlStr: string, opts: RequestOptions): Promise<HttpResult> {
-  const signal = AbortSignal.timeout(opts.timeoutMs);
+  const signal = combineSignals(opts.timeoutMs, opts.signal);
 
   if (!IS_WORKERS) {
     const { Agent, ProxyAgent, fetch: undiciFetch } = await loadUndici();
@@ -208,7 +229,8 @@ export function httpJsonPost(
   body: unknown,
   extraHeaders: Record<string, string> = {},
   proxyUrl?: string,
-  timeoutMs?: number
+  timeoutMs?: number,
+  signal?: AbortSignal
 ): Promise<HttpResult> {
   return doRequest(urlStr, {
     method: "POST",
@@ -219,5 +241,6 @@ export function httpJsonPost(
     body: JSON.stringify(body),
     proxyUrl,
     timeoutMs: timeoutMs ?? GEN_TIMEOUT_MS,
+    signal,
   });
 }

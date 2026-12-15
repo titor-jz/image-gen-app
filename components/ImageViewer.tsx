@@ -12,13 +12,14 @@
  * 仪器面板那套 CSS 变量在这里取不到，颜色一律写死（深色遮罩 + 白字）。
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   ChevronLeft,
   ChevronRight,
   Download,
   FolderDown,
+  Layers,
   Receipt,
   X,
   ZoomIn,
@@ -26,8 +27,17 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FadeInImage } from "@/components/ResultCard";
+import { CHECKERBOARD_STYLE } from "@/lib/image-alpha";
 import { RelayLogDialog } from "@/components/RelayLogDialog";
 import { downloadResult, getResultImageSrc, saveResultToGallery } from "@/lib/image-actions";
+import { toast } from "sonner";
+import {
+  buildSvgLayerOnly,
+  buildSvgWithHidden,
+  downloadSvgText,
+  parseSvgLayers,
+  type SvgLayer,
+} from "@/lib/svg-layers";
 import type { GenerateResult } from "@/lib/types";
 
 /** 横向滑动超过多少像素算切换 */
@@ -67,10 +77,74 @@ export function ImageViewer({
   const [offset, setOffset] = useState<{ x: number; y: number } | null>(null);
   /** 日志详情弹窗：查的是中转站记账，与查看器本身的缩放/切换互不影响 */
   const [logOpen, setLogOpen] = useState(false);
+  /**
+   * SVG 图层侧栏：只对 `image/svg+xml` 结果生效。
+   * 上游没有拆层 API，这里按根节点直接子元素（优先 <g>）列层，勾选只影响查看器渲染。
+   */
+  const [svgState, setSvgState] = useState<{
+    id: string;
+    text: string;
+    layers: SvgLayer[];
+  } | null>(null);
+  const [hiddenState, setHiddenState] = useState<{ id: string; ids: string[] } | null>(null);
+  const [layerPanelOpen, setLayerPanelOpen] = useState(false);
   const start = useRef<{ x: number; y: number } | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
 
   const zoom = zoomState && result && zoomState.id === result.id ? zoomState.value : 1;
+
+  const hiddenIds =
+    hiddenState && result && hiddenState.id === result.id ? hiddenState.ids : [];
+  const hiddenKey = hiddenIds.join("|");
+  const layers =
+    svgState && result && svgState.id === result.id ? svgState.layers : [];
+
+  // 载入 SVG 文本（blob URL / data URL 都能 text()），解析出图层清单
+  useEffect(() => {
+    // 依赖当前这张 result，而不是整个 results 数组：批量出图时每张完成
+    // 都会换数组引用，旧写法会把十几 MB 的 SVG 反复重拉
+    const r = result;
+    if (!r || !r.mime.includes("svg")) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- 切到非 SVG 时清掉上一张的图层，避免串图
+      setSvgState(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const text = await (await fetch(getResultImageSrc(r))).text();
+        const parsed = parseSvgLayers(text);
+        if (!cancelled) setSvgState({ id: r.id, text, layers: parsed });
+      } catch {
+        if (!cancelled) setSvgState({ id: r.id, text: "", layers: [] });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [result]);
+
+  // 隐藏图层后的显示用 Blob URL（避免把十几 MB 的 SVG 再编码成 data URL）
+  const hiddenSvgUrl = useMemo(() => {
+    const ids = hiddenKey.split("|").filter(Boolean);
+    if (!result || !svgState || svgState.id !== result.id || ids.length === 0) return null;
+    try {
+      return URL.createObjectURL(
+        new Blob([buildSvgWithHidden(svgState.text, new Set(ids))], {
+          type: "image/svg+xml",
+        })
+      );
+    } catch {
+      return null;
+    }
+  }, [svgState, hiddenKey, result]);
+
+  useEffect(
+    () => () => {
+      if (hiddenSvgUrl) URL.revokeObjectURL(hiddenSvgUrl);
+    },
+    [hiddenSvgUrl]
+  );
 
   const zoomTo = useCallback(
     (next: number) => {
@@ -155,6 +229,15 @@ export function ImageViewer({
     if (index < results.length - 1) onIndexChange(index + 1);
   };
 
+  const toggleLayer = (id: string) => {
+    if (!result) return;
+    setHiddenState((prev) => {
+      const cur = prev && prev.id === result.id ? prev.ids : [];
+      const ids = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+      return { id: result.id, ids };
+    });
+  };
+
   // 自然尺寸：优先用生成时记录的实际像素，缺失时等图片解码回报
   const natural =
     dimsState && dimsState.id === result.id
@@ -230,6 +313,20 @@ export function ImageViewer({
           {info}
         </span>
 
+        {layers.length > 0 && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setLayerPanelOpen((v) => !v)}
+            className="press h-8 shrink-0 px-2 text-white hover:bg-white/10"
+            aria-label="图层"
+            title="图层显隐 / 单层下载"
+          >
+            <Layers className="h-4 w-4" />
+            <span className="ml-1.5 hidden sm:inline">图层 {layers.length}</span>
+          </Button>
+        )}
+
         <div className="ml-auto flex shrink-0 items-center gap-0.5 rounded-[3px] bg-white/10 p-0.5">
           <Button
             variant="ghost"
@@ -289,6 +386,60 @@ export function ImageViewer({
         </Button>
       </div>
 
+      {/* SVG 图层侧栏：勾选显隐，逐层另存（上调用的 SVG 内含位图/矢量层） */}
+      {layerPanelOpen && layers.length > 0 && (
+        <div className="absolute right-2 top-[52px] z-20 w-64 rounded-lg border border-white/15 bg-[#0b0f17]/95 p-2 text-white shadow-xl backdrop-blur">
+          <div className="flex items-center justify-between px-1 pb-1 text-[12px] text-white/70">
+            <span>图层 {layers.length}</span>
+            <button
+              type="button"
+              onClick={() => result && setHiddenState({ id: result.id, ids: [] })}
+              className="rounded px-1 text-[11px] text-white/60 transition-colors hover:text-white"
+            >
+              全部显示
+            </button>
+          </div>
+          <ul className="max-h-[50vh] space-y-0.5 overflow-auto">
+            {layers.map((layer) => {
+              const hidden = hiddenIds.includes(layer.id);
+              return (
+                <li
+                  key={layer.id}
+                  className="flex items-center gap-2 rounded px-1 py-1 hover:bg-white/10"
+                >
+                  <input
+                    type="checkbox"
+                    checked={!hidden}
+                    onChange={() => toggleLayer(layer.id)}
+                    aria-label={`显示图层 ${layer.label}`}
+                    className="h-3.5 w-3.5 accent-white"
+                  />
+                  <span className="min-w-0 flex-1 truncate text-[12px]">{layer.label}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const only = buildSvgLayerOnly(svgState?.text ?? "", layer.id);
+                      if (only) {
+                        downloadSvgText(only, `${result.id}-${layer.label}`);
+                      } else {
+                        toast.error("这层导不出来", {
+                          description: "上游 SVG 结构里没有可单独拆出的图层节点",
+                        });
+                      }
+                    }}
+                    className="shrink-0 text-white/60 transition-colors hover:text-white"
+                    aria-label={`下载图层 ${layer.label}`}
+                    title="下载该层"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
       {/* 图片区：1x 居中，放大后容器内滚动平移 */}
       <div
         ref={stageRef}
@@ -328,23 +479,18 @@ export function ImageViewer({
             // key 让每张图换一个实例：FadeInImage 的 failed/loaded 不随 src 复位，
             // 复用同一实例时「某张加载失败后，滑到后面的每张都显示加载失败占位」
             // （旧 FullscreenPreview 就踩过这个坑，见 docs/review-2026-09/REVIEW-round2.md M3）
-            key={result.id}
-            src={getResultImageSrc(result)}
+            key={`${result.id}-${hiddenKey}`}
+            src={hiddenSvgUrl ?? getResultImageSrc(result)}
             alt={result.prompt}
             onNatural={(w, h) => setDimsState({ id: result.id, w, h })}
             className="select-none object-contain"
-            style={
-              width && height
-                ? {
-                    width,
-                    height,
-                    transform: offset
-                      ? `translate(${offset.x * 0.6}px, ${offset.y * 0.6}px)`
-                      : undefined,
-                    opacity: offset && offset.y > 0 ? Math.max(0.4, 1 - offset.y / 300) : 1,
-                  }
-                : undefined
-            }
+            style={{
+              ...(width && height ? { width, height } : undefined),
+              transform: offset ? `translate(${offset.x * 0.6}px, ${offset.y * 0.6}px)` : undefined,
+              opacity: offset && offset.y > 0 ? Math.max(0.4, 1 - offset.y / 300) : 1,
+              // 透明图给查看器也铺棋盘格，否则黑色遮罩上「透明=黑」
+              ...(result.hasAlpha ? CHECKERBOARD_STYLE : undefined),
+            }}
           />
         </div>
       </div>
