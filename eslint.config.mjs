@@ -14,6 +14,11 @@ const eslintConfig = defineConfig([
     // OpenNext/Cloudflare 构建产物
     ".open-next/**",
     "next-env.d.ts",
+    // 仅本地资产：不入库，也不作为 lint 对象
+    ".cf-browser-profile/**",
+    "design-demos/**",
+    "docs/archify/**",
+    "public/shots-tmp/**",
     // scripts/ 下的构建脚本运行在 Node CommonJS 上下文，
     // 必须使用 require()，ESM 规则 @typescript-eslint/no-require-imports 不适用
     "scripts/**",

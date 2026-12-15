@@ -50,11 +50,8 @@ next-env.d.ts
 # codegraph index
 .codegraph/
 
-# test files
-test-*.js
-test-*.json
+# test artifacts
 test-output.png
-generate-*.js
 
 # generated images (legacy)
 /public/generated/
@@ -78,3 +75,11 @@ android/keystore.properties
 
 # CDP 自动化浏览器实例（含 DNSHe/Cloudflare 登录态，绝不入库）
 .cf-browser-profile/
+
+# 仅本地资产（绝不入库、不删除）
+design-demos/
+docs/archify/
+public/shots-tmp/
+/scaled_*.png
+/tmp-*.png
+.zcodeignore
