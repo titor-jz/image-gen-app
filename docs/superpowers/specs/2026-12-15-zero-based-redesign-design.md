@@ -488,8 +488,8 @@ export function runBananaGeneration(input: GenerateInput, ctx: GenerationContext
 ### 7.1 夹具与测量口径
 - 所有测量使用同一台机器、同一 Node/Chromium 版本、关闭节流与扩展、独立临时浏览器 profile（**不得使用 `.cf-browser-profile`**）。上游一律本地 mock、零延迟，结果只反映应用自有开销；模型推理时间、外网 RTT、平台冷启动只记录在报告备注，不计入性能判定。
 - 固定夹具由 `tools/perf/fixtures.ts` 在运行时确定性生成，不入库大文件：
-  - **H1 历史小夹具**：20 条标准记录 × 4 张 1024×1024 PNG（伪随机噪声保证不可压缩，每张约 1.4MB、base64 约 1.9MB，旧库合计约 150MB），另 1 条 banana 记录含 1 张 SVG + 2 张 PNG。
-  - **H2 历史上限夹具**：100 条标准记录 × 4 张（旧 base64 总量约 750MB）+ 20 条 banana 记录。用于新实现的内存/读取字节/虚拟列表验收；旧实现若 60s 未完成或标签页崩溃，如实记录「超时/崩溃（>60s）」作为下界。
+  - **H1 历史小夹具**：20 条标准记录 × 4 张 1024×1024 PNG（伪随机灰度噪声保证不可压缩；新版夹具实现实测 H1 旧库 base64 约 112MB，低于原估算 150MB，已在基线 JSON 注记），另 1 条 banana 记录含 1 张 SVG + 2 张 PNG。
+  - **H2 历史上限夹具**：100 条标准记录 × 4 张（旧 base64 总量实测约 616MB）+ 20 条 banana 记录。用于新实现的内存/读取字节/虚拟列表验收；旧实现若 60s 未完成或标签页崩溃，如实记录「超时/崩溃（>60s）」作为下界。
   - **R1 参考图夹具**：4 张 4096×4096 原始 PNG（每张约 4MB）+ 4 张触发 auto 档压缩的大图。
   - **G1 结果夹具**：4 组 × 5 张 = 20 个 1024 PNG 结果。
   - **S1 服务端夹具**：4 张共 4MB 参考图的 multipart `/api/generate` 请求；**S2** 16MB PNG 内容下载；**S3** 50 次顺序代理请求（同一 `proxyUrl`，mock 代理/上游）。
@@ -500,7 +500,7 @@ export function runBananaGeneration(input: GenerateInput, ctx: GenerationContext
 
 | 编号 | 指标（应用自有开销） | 夹具 | 新实现硬 SLO | 100× 锚点 |
 |---|---|---|---|---|
-| P-01 | 历史抽屉打开到可交互（首屏行已绘制，缩略图可异步补齐） | H1 | p95 ≤ 150ms | 是（旧基线需 ≥15s，否则按实测比值判定） |
+| P-01 | 历史抽屉打开到可交互（首屏行已绘制，缩略图可异步补齐） | H1 | p95 ≤ 150ms 且相对旧基线实测值 ≥5× | 否（旧基线实测 756.6ms，无法达到 100×；见基线 JSON 与本表下方说明） |
 | P-02 | 历史抽屉打开（上限容量）；本次打开从 IndexedDB 读取的字节数；JS heap 增量 | H2 | p95 ≤ 200ms；读取 ≤ 1MB；heap 增量 ≤ 40MB | 是（读取字节：旧读全部 base64 ≥500MB，新 ≤1MB，≥500×） |
 | P-03 | 历史继续滚动一页（20 条元数据 + 20 缩略图） | H2 | p95 ≤ 60ms；不触发全量 `getAll` | 否 |
 | P-04 | 键入一个字符（G1 已渲染、无任务）input→React commit | G1 | p95 ≤ 4ms；ResultGrid 重渲染次数 = 0 | 否 |
@@ -513,7 +513,7 @@ export function runBananaGeneration(input: GenerateInput, ctx: GenerationContext
 | P-11 | `/api/task/:id/content` 下载 S2（16MB）：首字节；峰值额外内存 | S2 | 首字节 ≤ 50ms；峰值 ≤ 2MB；无 base64；超过 `maxResponseBytes`（默认 16MB）中止 | 否 |
 | P-12 | 代理连接复用：S3 50 次顺序请求的 `ProxyAgent` 构造次数；8 个不同 `proxyUrl` 的缓存上限与淘汰关闭 | S3 | 构造次数 = 1（仅首次），其后 0；缓存 ≤ 8 且淘汰即 `close()`；dispose 关闭全部 | 是（旧：每请求 1 个，50 次构造且泄漏） |
 
-- **100× 验收口径**：所有 P 行都达到硬 SLO，且所有「100× 锚点=是」的行在同夹具实测中达到 ≥100× 或旧实现超时/崩溃并记录下界。未列入表的路径不纳入 100× 声明；模型推理时间明确排除。任何一项不达标即未完成。
+- **100× 验收口径**：所有 P 行都达到硬 SLO，且所有「100× 锚点=是」的行（P-02 读取字节、P-12 ProxyAgent 构造次数）在同夹具实测中达到 ≥100× 或旧实现超时/崩溃并记录下界。P-01 旧基线实测 756.6ms（H1 旧实现打开 3 次样本），达不到 100× 锚点假设的 ≥15s，降级为「p95 ≤ 150ms 且 ≥5× 实测比值」，不得在报告里宣称 P-01 为 100×。未列入表的路径不纳入 100× 声明；模型推理时间明确排除。任何一项不达标即未完成。
 
 ### 7.3 CI 结构性门槛（不依赖机器速度）
 以下断言用 fake timers、注入依赖与 spy 实现，在 CI 中硬失败：
@@ -534,22 +534,22 @@ export function runBananaGeneration(input: GenerateInput, ctx: GenerationContext
 
 ### 8.1 计数规则与工具
 - 新增 `tools/loc.mjs`：用 TypeScript scanner 统计 `app/`、`components/`、`hooks/`、`lib/` 下 `.ts/.tsx`（排除 `*.test.*`、`*.spec.*`、`*.d.ts`）的**含代码 token 的物理行**。空行、只含注释的行不计；字符串、模板字符串与 JSX 文本计入；行尾注释不改变该行计数。输出分模块/分文件 JSON 与 Markdown 摘要，并校验单文件上限。
-- **基线冻结**：工具落地后立即在 WIP 快照（`wip/pre-redesign-2026-12-15`）上运行一次，结果写 `docs/reports/loc-baseline.json` 作为唯一可比基线。若与 §2.1 的 11,319 有出入，以工具结果为准并在此处记录新数字，削减比例按工具结果重算（预算绝对值不变）。
+- **基线冻结**：工具落地后立即在 WIP 快照（`wip/pre-redesign-2026-12-15`）上运行一次，结果写 `docs/reports/loc-baseline.json` 作为唯一可比基线。工具实测 2026-12-15：**88 个文件、11,769 code 行**（app 2,423 / components 4,525 / hooks 1,867 / lib 2,954），比 §2.1 的 11,319 多 450 行（+3.98%，原先 components 少计 451 行、app 多计 1 行造成）；预算绝对值保持 ≤3,200 不变，削减比例按下表以工具结果重算（-72.8%）。
 - 计数只含产品运行时代码：测试（`tests/**` 及同目录测试文件）、`tools/**`、`scripts/**`、CSS、配置、生成的图标与文档一律不计。迁移代码、兼容适配与错误表都计入预算，不能藏到被排除目录。
 
 ### 8.2 预算表
 
 | 模块 | 基线 code 行 | 预算 code 行 | 相对基线 |
 |---|---:|---:|---:|
-| `app/`（页面、layout、error、banana-probe、catch-all API 入口） | 2,424 | ≤ 200 | -91.7% |
-| `components/`（含全部 UI 原语，不再生成 shadcn 副本） | 4,074 | ≤ 1,150 | -71.8% |
+| `app/`（页面、layout、error、banana-probe、catch-all API 入口） | 2,423 | ≤ 200 | -91.7% |
+| `components/`（含全部 UI 原语，不再生成 shadcn 副本） | 4,525 | ≤ 1,150 | -74.6% |
 | `hooks/`（只留 React 薄绑定） | 1,867 | ≤ 100 | -94.6% |
 | `lib/core/`（规则、提示词、香蕉、错误、schema） | 新 | ≤ 350 | — |
 | `lib/server/`（路由、guard、http、upstream、generate、optimize、models、relay、probe） | 新 | ≤ 800 | — |
 | `lib/client/`（db、storage、state、engine、images、svg、relay） | 新 | ≤ 600 | — |
 | `lib/` 小计 | 2,954 | ≤ 1,750 | -40.8% |
-| **合计** | **11,319** | **≤ 3,200** | **-71.7%** |
-| 拉伸目标（报告，不单独硬卡） | — | ≤ 2,800 | -75.3% |
+| **合计** | **11,769** | **≤ 3,200** | **-72.8%** |
+| 拉伸目标（报告，不单独硬卡） | — | ≤ 2,800 | -76.2% |
 
 - **单文件上限**：任何产品 `.ts/.tsx` 文件 ≤ 350 code 行（测试不计）。超过即拆分，避免旧版 1,353 行单文件重现。
 - 预算不包含测试；因此测试可以充分大，不能用“省测试”换预算。UI 原语直接使用 `@base-ui/react` 或手写极小封装，禁止把库源码/生成物拷进仓库充数。
