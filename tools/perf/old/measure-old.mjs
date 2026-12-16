@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { writeFile, rm, mkdtemp } from "node:fs/promises";
+import { writeFile, readFile, rm, mkdtemp } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { registerHooks } from "node:module";
@@ -19,6 +19,10 @@ import { buildHistoryFixture, buildG1Results, generatePng, pngBase64, PERF_DIMS 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "../../..");
 const OUT = path.resolve(ROOT, process.argv.includes("--out") ? process.argv[process.argv.indexOf("--out") + 1] : "docs/reports/perf/2026-12-15-baseline.json");
+// Optional developer convenience for the fix round: re-run only named browser scenarios
+// while preserving the already measured metrics from the existing report.
+const ONLY = (() => { const i = process.argv.indexOf("--only"); return i >= 0 && process.argv[i + 1] ? new Set(process.argv[i + 1].split(",")) : null; })();
+const want = (id) => !ONLY || ONLY.has(id);
 const IDS = ["P-01", "P-02", "P-03", "P-04", "P-05", "P-06", "P-07", "P-08", "P-09", "P-10", "P-11", "P-12"];
 const TITLES = {
   "P-01": "历史抽屉打开到首屏可交互 (H1)",
@@ -56,7 +60,7 @@ function withTimeout(p, ms, label) {
 }
 
 function startMock() {
-  const state = { asyncStatus: 200, syncDelayMs: 0, contentBytes: 0, generation: 0 };
+  const state = { asyncStatus: 200, syncDelayMs: 0, contentBytes: 0, generation: 0, pendingTasks: false };
   const requests = [];
   let taskSeq = 0;
   const tiny = pngBase64(2, 2, 77);
@@ -103,7 +107,7 @@ function startMock() {
         }
         if (/\/images\/tasks\/[^/]+$/.test(p)) {
           res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({ data: { status: "FAILURE", fail_reason: "mock terminal" } }));
+          res.end(JSON.stringify({ data: state.pendingTasks ? { status: "PENDING" } : { status: "FAILURE", fail_reason: "mock terminal" } }));
           return;
         }
         res.writeHead(404, { "content-type": "application/json" });
@@ -331,10 +335,13 @@ async function openSeededPage(browser, mock, appUrl, records, timeoutMs) {
       return req;
     };
     window.__perfGenerateFetchAt = 0; window.__perfGenerateFetchCount = 0;
+    window.__perfBananaFetchAt = 0; window.__perfTaskFetches = [];
     const origFetch = window.fetch.bind(window);
     window.fetch = function (input, init) {
       const u = typeof input === "string" ? input : (input && input.url) || "";
       if (u.includes("/api/generate")) { window.__perfGenerateFetchAt = performance.now(); window.__perfGenerateFetchCount += 1; }
+      if (u.includes("/api/banana/generate")) window.__perfBananaFetchAt = performance.now();
+      if (u.includes("/api/task/") && !u.includes("/content")) window.__perfTaskFetches.push(performance.now());
       return origFetch(input, init);
     };
   }, { settings: oldSettings(), profile: oldProfile(mock) });
@@ -488,6 +495,80 @@ async function measureP04(browser, mock, appUrl) {
   } finally { await context.close(); }
 }
 
+// P-05: after seeded G1 is visible, submit five old-UI batches (4 tasks each) against a
+// pending mock. The poll loop calls onProgress/setState and immediately fetches /api/task.
+// Sample: that fetch-wrapper entry -> MutationObserver sees the task elapsed label become Ns.
+async function measureP05(browser, mock, appUrl) {
+  const results = await buildG1Results();
+  const rec = { id: "perf-g1-record", createdAt: Date.UTC(2026, 11, 15, 9), mode: "standard", params: { prompt: "Perf fixture G1", model: "gpt-image-2", size: "1:1", quality: "1k", n: 4 }, results };
+  const { context, page } = await openSeededPage(browser, mock, appUrl, [rec], 30000);
+  try {
+    await page.evaluate(() => document.querySelector('button[aria-label="历史记录"]').click());
+    const item = page.getByText("Perf fixture G1", { exact: true }).first();
+    await item.waitFor({ timeout: 15000 });
+    await item.click();
+    await page.waitForFunction(() => document.body.innerText.includes("输出图库") && document.querySelectorAll('img[src^="data:"]').length >= 20, null, { timeout: 30000 });
+    await delay(500);
+    await page.evaluate(() => {
+      window.__perfP05 = { events: [], observer: null };
+      const numericLabels = () => {
+        let n = 0;
+        for (const cancel of document.querySelectorAll('button[aria-label^="取消第"]')) {
+          const row = cancel.parentElement;
+          if (!row) continue;
+          if (Array.from(row.querySelectorAll("span")).some((s) => /^\d+s$/.test((s.textContent || "").trim()))) n += 1;
+        }
+        return n;
+      };
+      const obs = new MutationObserver(() => {
+        const c = numericLabels();
+        const last = window.__perfP05.events[window.__perfP05.events.length - 1];
+        if (!last || last.elapsedLabelCount !== c) window.__perfP05.events.push({ at: performance.now(), elapsedLabelCount: c });
+      });
+      obs.observe(document.body, { subtree: true, childList: true, characterData: true });
+      window.__perfP05.observer = obs;
+    });
+    mock.state.pendingTasks = true;
+    for (let i = 0; i < 5; i += 1) {
+      await page.locator("textarea").first().fill("perf P05 batch " + (i + 1));
+      await page.evaluate(() => {
+        const b = Array.from(document.querySelectorAll("button")).find((x) => (x.textContent || "").trim() === "生成");
+        if (!b) throw new Error("no generate button for P05");
+        if (b.disabled) throw new Error("generate button disabled for P05");
+        b.click();
+      });
+      await page.waitForFunction((n) => document.querySelectorAll('button[aria-label^="取消第"]').length >= n, 4 * (i + 1), { timeout: 15000 });
+    }
+    await page.waitForFunction(() => window.__perfP05.events.some((e) => e.elapsedLabelCount >= 20), null, { timeout: 20000 }).catch(async () => {
+      const seen = await page.evaluate(() => ({ count: document.querySelectorAll('button[aria-label^="取消第"]').length, events: window.__perfP05.events.slice(-10) }));
+      throw new Error("P-05 no 20-label progress event: " + JSON.stringify(seen));
+    });
+    const data = await page.evaluate(() => {
+      window.__perfP05.observer.disconnect();
+      const starts = window.__perfTaskFetches || [];
+      const events = window.__perfP05.events.filter((e) => e.elapsedLabelCount > 0).map((e) => {
+        let start = null;
+        for (const s of starts) { if (s <= e.at) start = s; else break; }
+        return { at: e.at, elapsedLabelCount: e.elapsedLabelCount, start, ms: start === null ? null : e.at - start };
+      }).filter((e) => e.ms !== null && e.ms >= 0 && e.ms < 10000);
+      return { events, starts: starts.length, runningRows: document.querySelectorAll('button[aria-label^="取消第"]').length };
+    });
+    const samples = data.events.map((e) => e.ms);
+    if (!samples.length) throw new Error("P-05 no elapsed label transition paired to task fetch: " + JSON.stringify(data).slice(0, 500));
+    metric("P-05", {
+      status: "measured", value: p95(samples), unit: "ms", p95Ms: p95(samples), samplesMs: samples.map(round),
+      fixture: "G1", concurrentTasks: data.runningRows, batchCount: 5, taskFetchStarts: data.starts, observedLabelUpdates: samples.length,
+      labelEvents: data.events.map((e) => ({ count: e.elapsedLabelCount, ms: round(e.ms) })),
+      note: "5 batches x 4 tasks via old UI with seeded G1 visible (20 results). Mock returns PENDING for all task polls. After onProgress/setTasks, pollTaskResult immediately calls fetch('/api/task/<id>'); sample = page performance.now from that fetch wrapper entry until MutationObserver sees the task elapsed label become numeric (Ns), paired by timestamp to the latest preceding task fetch start. p95 is over observed elapsed-label mutation samples (samplesMs). MutationObserver coalesces simultaneous updates into one callback, so observed samples can be fewer than the 20 concurrent tasks and 20 task fetch starts that were recorded. Includes the old TaskList state commit but excludes the preceding timer wait and network response; not a React Profiler render count (ResultGrid/task-row rerender counts were not instrumented in old build)."
+    });
+  } catch (e) {
+    metrics["P-05"] = { id: "P-05", title: TITLES["P-05"], status: "not_measured", value: null, unit: "ms", note: "P-05 browser scenario did not complete: " + cleanError(e).slice(0, 500) };
+  } finally {
+    mock.state.pendingTasks = false;
+    await context.close();
+  }
+}
+
 async function measureP06(browser, mock, appUrl) {
   let context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   try {
@@ -546,6 +627,234 @@ async function measureP06(browser, mock, appUrl) {
   } finally { await context.close(); }
 }
 
+// P-07: old RegionRepaintDialog with a 4096x4096 banana record. 24 pointermoves are
+// dispatched one at a time after a real pointerdown; each sample ends when the old
+// synchronous state commit/effect finishes its canvas stroke. Submit is timed through
+// the old renderMaskPngB64 4096 canvas toDataURL until fetch('/api/banana/generate').
+async function measureP07(browser, mock, appUrl) {
+  const prompt = "Perf fixture P07";
+  const rec = {
+    id: "perf-p07-record", createdAt: Date.UTC(2026, 11, 15, 10), mode: "banana",
+    params: { prompt, model: "gemini-nano-banana-3", size: "1:1", quality: "4k", n: 1 },
+    results: [{ id: "perf-p07-result", b64_json: pngBase64(4096, 4096, 707), mime: "image/png", prompt,
+      model: "gemini-nano-banana-3", size: "1:1", createdAt: Date.UTC(2026, 11, 15, 10), actualWidth: 4096, actualHeight: 4096 }]
+  };
+  const { context, page } = await openSeededPage(browser, mock, appUrl, [rec], 30000);
+  let pointerSamples = [], pointerSyncSamples = [];
+  try {
+    await page.evaluate(() => document.querySelector('button[aria-label="历史记录"]').click());
+    const item = page.getByText(prompt, { exact: true }).first();
+    await item.waitFor({ timeout: 15000 });
+    await item.click();
+    await page.waitForFunction(() => !!document.querySelector('button[aria-label="局部重绘"]'), null, { timeout: 30000 });
+    await page.evaluate(() => document.querySelector('button[aria-label="局部重绘"]').click());
+    await page.waitForSelector("#repaint-instruction", { timeout: 15000 });
+    await page.waitForFunction(() => {
+      const ta = document.querySelector("#repaint-instruction");
+      const scope = ta && ta.closest("div.fixed");
+      const img = scope && scope.querySelector("img");
+      const c = scope && scope.querySelector("canvas");
+      if (!img || !c) return false;
+      const r = c.getBoundingClientRect();
+      return img.complete && img.naturalWidth === 4096 && r.width > 0 && r.height > 0;
+    }, null, { timeout: 30000 });
+    await page.evaluate(() => {
+      window.__perfP07 = { strokeAt: 0, strokeCount: 0 };
+      const orig = CanvasRenderingContext2D.prototype.stroke;
+      CanvasRenderingContext2D.prototype.stroke = function (...args) {
+        const r = orig.apply(this, args);
+        window.__perfP07.strokeAt = performance.now();
+        window.__perfP07.strokeCount += 1;
+        return r;
+      };
+    });
+    const geom = await page.evaluate(() => {
+      const c = document.querySelector("#repaint-instruction").closest("div.fixed").querySelector("canvas");
+      const r = c.getBoundingClientRect();
+      return { left: r.left, top: r.top, width: r.width, height: r.height };
+    });
+    await page.mouse.move(geom.left + geom.width * 0.3, geom.top + geom.height * 0.3);
+    await page.mouse.down();
+    await page.waitForFunction(() => document.body.innerText.includes("已涂抹 1 笔"), null, { timeout: 5000 });
+    await delay(100);
+    const pdata = await page.evaluate(async () => {
+      const c = document.querySelector("#repaint-instruction").closest("div.fixed").querySelector("canvas");
+      const r = c.getBoundingClientRect();
+      const out = [], syncOut = [];
+      for (let i = 1; i <= 24; i += 1) {
+        const x = r.left + r.width * (0.3 + i * 0.006);
+        const y = r.top + r.height * (0.3 + i * 0.01);
+        const before = window.__perfP07.strokeCount;
+        const t0 = performance.now();
+        c.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, pointerType: "mouse", isPrimary: true, buttons: 1 }));
+        syncOut.push(performance.now() - t0);
+        const until = performance.now();
+        while (window.__perfP07.strokeCount === before && performance.now() - until < 1000) await new Promise((res) => setTimeout(res, 0));
+        if (window.__perfP07.strokeCount === before) throw new Error("pointermove did not trigger canvas draw at step " + i);
+        out.push(window.__perfP07.strokeAt - t0);
+      }
+      return { out, syncOut, strokes: window.__perfP07.strokeCount };
+    });
+    pointerSamples = pdata.out; pointerSyncSamples = pdata.syncOut;
+    await page.mouse.up();
+    await page.locator("#repaint-instruction").fill("make this area blue");
+    await page.waitForFunction(() => {
+      const b = Array.from(document.querySelectorAll("button")).find((x) => (x.textContent || "").trim() === "开始重绘");
+      return !!b && !b.disabled;
+    }, null, { timeout: 5000 });
+    const submit = await withTimeout(page.evaluate(() => new Promise((resolve, reject) => {
+      const orig = HTMLCanvasElement.prototype.toDataURL;
+      window.__perfP07.toDataUrlMs = null;
+      window.__perfP07.maskDims = null;
+      HTMLCanvasElement.prototype.toDataURL = function (...args) {
+        const t = performance.now();
+        const out = orig.apply(this, args);
+        window.__perfP07.toDataUrlMs = performance.now() - t;
+        window.__perfP07.maskDims = this.width + "x" + this.height;
+        return out;
+      };
+      window.__perfBananaFetchAt = 0;
+      const b = Array.from(document.querySelectorAll("button")).find((x) => (x.textContent || "").trim() === "开始重绘");
+      if (!b || b.disabled) { reject(new Error("no enabled 开始重绘 button")); return; }
+      const t0 = performance.now();
+      b.click();
+      const started = performance.now();
+      const timer = setInterval(() => {
+        if (window.__perfBananaFetchAt) {
+          clearInterval(timer);
+          resolve({ submitMs: window.__perfBananaFetchAt - t0, toDataUrlMs: window.__perfP07.toDataUrlMs, maskDims: window.__perfP07.maskDims });
+        } else if (performance.now() - started > 30000) {
+          clearInterval(timer);
+          reject(new Error("P07 submit timeout >30000ms"));
+        }
+      }, 0);
+    })), 40000, "P07 submit deadline");
+    const pointerP95 = p95(pointerSamples);
+    metric("P-07", {
+      status: "measured", value: pointerP95, unit: "ms",
+      pointermoveP95Ms: pointerP95,
+      pointermoveDispatchP95Ms: p95(pointerSyncSamples),
+      pointermoveSamplesMs: pointerSamples.map(round),
+      pointermoveDispatchSamplesMs: pointerSyncSamples.map(round),
+      submitMs: round(submit.submitMs), maskToDataUrlMs: round(submit.toDataUrlMs), maskDims: submit.maskDims,
+      sourceDims: "4096x4096", pointermoveCount: 24, strokesSeen: pdata.strokes,
+      note: "Old banana-mode RegionRepaintDialog from a seeded 4096x4096 PNG record. After a real Playwright pointerdown (brush stroke), 24 synthetic pointermove events were dispatched one at a time. pointermoveP95Ms is dispatch start -> immediately after the old React state commit/effect redraw calls CanvasRenderingContext2D.stroke (instrumented; includes the old per-move canvas width reset + full redraw). pointermoveDispatchP95Ms is only the synchronous dispatchEvent return and excludes deferred React work. Each move awaited its draw before the next. Old code calls setState on every move and has no rAF coalescing (code inspection); this run does not claim rAF-batched event handling. submitMs is in-page 开始重绘 button click -> window.fetch('/api/banana/generate') wrapper entry, including the synchronous old renderMaskPngB64 4096x4096 canvas draw + toDataURL (maskToDataUrlMs, maskDims recorded); one submit trial. The request was left in-flight and context closed after timestamp."
+    });
+  } catch (e) {
+    const errMsg = String(e && e.message || e);
+    const isTimeout = errMsg.includes("P07 submit timeout") || errMsg.includes("P07 submit deadline");
+    metrics["P-07"] = isTimeout
+      ? { id: "P-07", title: TITLES["P-07"], status: "timeout", value: 30000, unit: "ms", lowerBoundMs: 30000, pointermoveSamplesMs: pointerSamples.map(round), note: "开始重绘 click 后 30000ms 内未到 fetch('/api/banana/generate')；以 30000ms 为下界。旧 renderMaskPngB64 的 4096 toDataURL 未返回。pointermove samples: " + pointerSamples.length }
+      : { id: "P-07", title: TITLES["P-07"], status: "not_measured", value: null, unit: "ms", note: "P-07 browser scenario did not complete: " + cleanError(e).slice(0, 500) };
+  } finally { await context.close(); }
+}
+
+function buildSvgLayerFixture() {
+  const head = '<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">';
+  const tail = "</svg>";
+  const bases = [];
+  for (let i = 0; i < 40; i += 1) {
+    bases.push('<g id="layer-' + (i + 1) + '"><rect x="' + ((i * 53) % 1024) + '" y="' + ((i * 29) % 1024) + '" width="120" height="120" fill="hsl(' + (i * 9) + ' 70% 50%)"/><text x="16" y="' + (32 + i * 2) + '" font-size="18">Layer ' + (i + 1) + '</text></g>');
+  }
+  const fixed = head.length + tail.length + bases.join("").length + 40 * 7;
+  const per = Math.max(0, Math.floor((1024 * 1024 - fixed) / 40));
+  const pad = "x".repeat(per);
+  const layers = bases.map((b) => b.slice(0, -4) + "<!--" + pad + "--></g>");
+  return head + layers.join("") + tail;
+}
+
+// P-08: old ImageViewer with a ~1MB, 40 direct-<g> SVG. After the initial parse, 5 hide
+// toggles are measured click -> new blob image loaded/decode -> 2 rAF, then 全部显示 resets.
+// Counters wrap DOMParser, fetch, URL.createObjectURL and revokeObjectURL only after initial parse.
+async function measureP08(browser, mock, appUrl) {
+  const prompt = "Perf fixture P08";
+  const svg = buildSvgLayerFixture();
+  const svgBytes = Buffer.byteLength(svg);
+  const rec = {
+    id: "perf-p08-record", createdAt: Date.UTC(2026, 11, 15, 11), mode: "banana",
+    params: { prompt, model: "gemini-nano-banana-3", size: "1:1", quality: "4k", n: 1 },
+    results: [{ id: "perf-p08-result", b64_json: Buffer.from(svg, "utf8").toString("base64"), mime: "image/svg+xml", prompt,
+      model: "gemini-nano-banana-3", size: "1:1", createdAt: Date.UTC(2026, 11, 15, 11), actualWidth: 1024, actualHeight: 1024 }]
+  };
+  const { context, page } = await openSeededPage(browser, mock, appUrl, [rec], 30000);
+  try {
+    await page.evaluate(() => document.querySelector('button[aria-label="历史记录"]').click());
+    const item = page.getByText(prompt, { exact: true }).first();
+    await item.waitFor({ timeout: 15000 });
+    await item.click();
+    await page.waitForFunction(() => document.querySelectorAll(".result-card").length === 1, null, { timeout: 30000 });
+    await page.evaluate(() => document.querySelector(".result-card").click());
+    const dlg = '[role="dialog"][aria-label="图片预览"]';
+    await page.waitForSelector(dlg, { timeout: 10000 });
+    await page.waitForFunction(() => !!document.querySelector('[role="dialog"][aria-label="图片预览"] button[aria-label="图层"]'), null, { timeout: 60000 });
+    await page.evaluate(() => document.querySelector('[role="dialog"][aria-label="图片预览"] button[aria-label="图层"]').click());
+    await page.waitForFunction(() => document.querySelectorAll('[role="dialog"][aria-label="图片预览"] input[type="checkbox"]').length === 40, null, { timeout: 10000 });
+    await delay(500);
+    await page.evaluate(() => {
+      window.__perfP08 = { parse: 0, create: 0, revoke: 0, fetch: 0 };
+      const op = DOMParser.prototype.parseFromString;
+      DOMParser.prototype.parseFromString = function (...args) { window.__perfP08.parse += 1; return op.apply(this, args); };
+      const oc = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = function (...args) { window.__perfP08.create += 1; return oc(...args); };
+      const or = URL.revokeObjectURL.bind(URL);
+      URL.revokeObjectURL = function (...args) { window.__perfP08.revoke += 1; return or(...args); };
+      const of = window.fetch.bind(window);
+      window.fetch = function (...args) { window.__perfP08.fetch += 1; return of(...args); };
+    });
+    const measured = await withTimeout(page.evaluate(async (trialCount) => {
+      const dialog = document.querySelector('[role="dialog"][aria-label="图片预览"]');
+      if (!dialog) throw new Error("no ImageViewer dialog");
+      const imgEl = () => dialog.querySelector("img");
+      const checkboxEl = () => dialog.querySelector('input[type="checkbox"][aria-label^="显示图层 "]');
+      const snap = () => ({ ...window.__perfP08 });
+      const diff = (a, b) => ({ parse: b.parse - a.parse, create: b.create - a.create, revoke: b.revoke - a.revoke, fetch: b.fetch - a.fetch });
+      const wait = async (fn, msg, ms) => { const start = performance.now(); while (!fn()) { if (performance.now() - start > (ms || 10000)) throw new Error("P08 timeout: " + msg); await new Promise((r) => setTimeout(r, 5)); } };
+      const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const decode = async (im) => { try { await Promise.race([im.decode(), new Promise((r) => setTimeout(r, 2000))]); } catch {} };
+      await wait(() => checkboxEl() && checkboxEl().checked && imgEl() && imgEl().complete && imgEl().naturalWidth > 0, "initial svg image");
+      const originalSrc = imgEl().src;
+      const out = [];
+      for (let i = 0; i < trialCount; i += 1) {
+        await wait(() => checkboxEl() && checkboxEl().checked && imgEl() && imgEl().src === originalSrc && imgEl().complete && imgEl().naturalWidth > 0, "restored state");
+        const before = snap();
+        const oldSrc = imgEl().src;
+        const t0 = performance.now();
+        checkboxEl().click();
+        await wait(() => { const im = imgEl(); return im && im.src !== oldSrc && im.complete && im.naturalWidth > 0; }, "hidden layer image load");
+        const hiddenImg = imgEl();
+        await decode(hiddenImg);
+        await frames();
+        const ms = performance.now() - t0;
+        const afterHide = snap();
+        const resetBtn = Array.from(dialog.querySelectorAll("button")).find((b) => (b.textContent || "").trim() === "全部显示");
+        if (!resetBtn) throw new Error("P08 no 全部显示 button");
+        resetBtn.click();
+        await wait(() => checkboxEl() && checkboxEl().checked && imgEl() && imgEl().src === originalSrc && imgEl().complete && imgEl().naturalWidth > 0, "reset to original svg");
+        await decode(imgEl());
+        await frames();
+        const afterReset = snap();
+        out.push({ ms, hide: diff(before, afterHide), reset: diff(afterHide, afterReset), hiddenSrcKind: hiddenImg.src.slice(0, 5) });
+      }
+      return { out, checkboxes: dialog.querySelectorAll('input[type="checkbox"]').length, layerLabels: Array.from(dialog.querySelectorAll('input[type="checkbox"]')).slice(0, 4).map((c) => c.getAttribute("aria-label")) };
+    }, 5), 120000, "P08 toggle trials");
+    const trials = measured.out;
+    const samples = trials.map((t) => t.ms);
+    const parseCycle = Math.max(...trials.map((t) => t.hide.parse + t.reset.parse));
+    const networkCycle = Math.max(...trials.map((t) => t.hide.fetch + t.reset.fetch));
+    const createsHide = Math.max(...trials.map((t) => t.hide.create));
+    const revokesReset = Math.min(...trials.map((t) => t.reset.revoke));
+    metric("P-08", {
+      status: "measured", value: p95(samples), unit: "ms", p95Ms: p95(samples), samplesMs: samples.map(round),
+      layerCount: 40, svgBytes, checkboxes: measured.checkboxes, layerLabels: measured.layerLabels,
+      parseCount: parseCycle, networkRequests: networkCycle, objectUrlCreates: createsHide, objectUrlRevokes: revokesReset,
+      perTrial: trials.map((t) => ({ ms: round(t.ms), hide: t.hide, reset: t.reset, hiddenSrcKind: t.hiddenSrcKind })),
+      note: "Seeded a ~1MB SVG with 40 direct <g id=layer-N> children (1MB reached by an XML comment filler inside each layer; actual svgBytes recorded); opened ImageViewer from one banana record, clicked 图层 and waited for 40 checkboxes. Counters were installed only after the initial parse/fetch. Five trials: checkbox.click() to hide layer-1 -> wait for new src load + naturalWidth>0 -> img.decode() -> 2 rAF; then 全部显示 reset (untimed) restoring original. p95 across hide timings includes load/decode and 2 rAF but excludes the initial parse/fetch and excludes untimed reset. Counters cover hide+reset: parseCount = max parsings per hide+reset cycle; networkRequests = max fetch calls per cycle; objectUrlCreates = max creates per hide; objectUrlRevokes = min revokes observed on reset."
+    });
+  } catch (e) {
+    metrics["P-08"] = { id: "P-08", title: TITLES["P-08"], status: "not_measured", value: null, unit: "ms", note: "P-08 browser scenario did not complete: " + cleanError(e).slice(0, 500) };
+  } finally { await context.close(); }
+}
+
 function environment() {
   let commit = null; try { commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim(); } catch {}
   return { node: process.version, platform: process.platform, arch: process.arch, cpu: (os.cpus()[0] || {}).model, cpuCount: os.cpus().length, totalMemoryBytes: os.totalmem(), chromeChannelUsed: globalThis.__perfBrowserChannel || null, commit };
@@ -553,16 +862,22 @@ function environment() {
 
 async function run() {
   await import("node:fs/promises").then((fs) => fs.mkdir(path.dirname(OUT), { recursive: true }));
+  if (ONLY) {
+    const prev = JSON.parse(await readFile(OUT, "utf8"));
+    if (!prev.metrics) throw new Error("--only requires a previous report with metrics: " + OUT);
+    for (const id of IDS) if (prev.metrics[id]) metrics[id] = prev.metrics[id];
+    console.log("ONLY " + [...ONLY].join(",") + " (preserving other metrics from " + OUT + ")");
+  }
   let mock = await startMock();
   let next = null, browser = null;
   try {
-    try { await measureP12(mock); } catch (e) { metric("P-12", { status: "not_measured", value: null, unit: "ProxyAgent constructions", note: "P-12 harness failed: " + cleanError(e).slice(0, 400) }); }
+    if (want("P-12")) { try { await measureP12(mock); } catch (e) { metric("P-12", { status: "not_measured", value: null, unit: "ProxyAgent constructions", note: "P-12 harness failed: " + cleanError(e).slice(0, 400) }); } }
     const port = await getFreePort();
     next = await startNext(port);
     const appUrl = next.appUrl;
-    try { await measureP09(mock, appUrl); } catch (e) { metric("P-09", { status: "not_measured", value: null, unit: "ms", note: "P-09 harness failed: " + cleanError(e).slice(0, 400) }); }
-    try { await measureP10(mock, appUrl); } catch (e) { metric("P-10", { status: "not_measured", value: null, unit: "ms", note: "P-10 harness failed: " + cleanError(e).slice(0, 400) }); }
-    try { await measureP11(mock, appUrl); } catch (e) { metric("P-11", { status: "not_measured", value: null, unit: "ms", note: "P-11 harness failed: " + cleanError(e).slice(0, 400) }); }
+    if (want("P-09")) { try { await measureP09(mock, appUrl); } catch (e) { metric("P-09", { status: "not_measured", value: null, unit: "ms", note: "P-09 harness failed: " + cleanError(e).slice(0, 400) }); } }
+    if (want("P-10")) { try { await measureP10(mock, appUrl); } catch (e) { metric("P-10", { status: "not_measured", value: null, unit: "ms", note: "P-10 harness failed: " + cleanError(e).slice(0, 400) }); } }
+    if (want("P-11")) { try { await measureP11(mock, appUrl); } catch (e) { metric("P-11", { status: "not_measured", value: null, unit: "ms", note: "P-11 harness failed: " + cleanError(e).slice(0, 400) }); } }
 
     try { browser = await chromium.launch({ channel: "chrome", headless: true, args: ["--enable-precise-memory-info"] }); globalThis.__perfBrowserChannel = "chrome"; }
     catch (e1) {
@@ -570,15 +885,13 @@ async function run() {
       catch (e2) { warnings.push("browser launch failed: " + cleanError(e1).slice(0, 200) + " / " + cleanError(e2).slice(0, 200)); }
     }
     if (browser) {
-      try { await measureP01(browser, mock, appUrl); } catch (e) { metric("P-01", { status: "not_measured", value: null, unit: "ms", note: "P-01 harness failed: " + cleanError(e).slice(0, 400) }); }
-      try { await measureH2(browser, mock, appUrl); } catch (e) { metric("P-02", { status: "not_measured", value: null, unit: "ms", note: "H2 harness failed: " + cleanError(e).slice(0, 400) }); metric("P-03", { status: "not_measured", value: null, unit: "ms", note: "H2 harness failed before P-03 measurement" }); }
-      try { await measureP04(browser, mock, appUrl); } catch (e) { metric("P-04", { status: "not_measured", value: null, unit: "ms", note: "P-04 harness failed: " + cleanError(e).slice(0, 400) }); }
-      try { await measureP06(browser, mock, appUrl); } catch (e) { metric("P-06", { status: "not_measured", value: null, unit: "ms", note: "P-06 harness failed: " + cleanError(e).slice(0, 400) }); }
-    }
-    // Unattempted browser paths are explicitly honest: the first harness pass did not automate
-    // RegionRepaintDialog/SVG-layer/concurrent-task state, and no value is fabricated for them.
-    for (const id of ["P-05", "P-07", "P-08"]) {
-      if (metrics[id].status === "not_measured") metrics[id].note = "Not measured in Task 2 first baseline pass: this browser scenario was not instrumented in the old WIP UI (progress update, RegionRepaintDialog masking, SVG layer switch need dedicated UI-driving harness). status=not_measured; no numeric bound claimed.";
+      if (want("P-01")) { try { await measureP01(browser, mock, appUrl); } catch (e) { metric("P-01", { status: "not_measured", value: null, unit: "ms", note: "P-01 harness failed: " + cleanError(e).slice(0, 400) }); } }
+      if (want("P-02") || want("P-03")) { try { await measureH2(browser, mock, appUrl); } catch (e) { metric("P-02", { status: "not_measured", value: null, unit: "ms", note: "H2 harness failed: " + cleanError(e).slice(0, 400) }); metric("P-03", { status: "not_measured", value: null, unit: "ms", note: "H2 harness failed before P-03 measurement" }); } }
+      if (want("P-04")) { try { await measureP04(browser, mock, appUrl); } catch (e) { metric("P-04", { status: "not_measured", value: null, unit: "ms", note: "P-04 harness failed: " + cleanError(e).slice(0, 400) }); } }
+      if (want("P-05")) { try { await measureP05(browser, mock, appUrl); } catch (e) { metric("P-05", { status: "not_measured", value: null, unit: "ms", note: "P-05 harness failed: " + cleanError(e).slice(0, 400) }); } }
+      if (want("P-06")) { try { await measureP06(browser, mock, appUrl); } catch (e) { metric("P-06", { status: "not_measured", value: null, unit: "ms", note: "P-06 harness failed: " + cleanError(e).slice(0, 400) }); } }
+      if (want("P-07")) { try { await measureP07(browser, mock, appUrl); } catch (e) { metric("P-07", { status: "not_measured", value: null, unit: "ms", note: "P-07 harness failed: " + cleanError(e).slice(0, 400) }); } }
+      if (want("P-08")) { try { await measureP08(browser, mock, appUrl); } catch (e) { metric("P-08", { status: "not_measured", value: null, unit: "ms", note: "P-08 harness failed: " + cleanError(e).slice(0, 400) }); } }
     }
   } finally {
     if (browser) await browser.close().catch(() => {});
@@ -599,7 +912,11 @@ async function run() {
       "H1/H2/G1 由 tools/perf/fixtures.ts 运行时确定性生成并直接写入旧 image-gen-db v4 的 history（重复图片共享同一结构克隆值；未提交大文件）。H1=21 条，H2=120 条，G1=4组×5=20。",
       "p95 使用 nearest-rank（小样本时可能等于最大值）；除记录样本外不声称统计稳健。旧基线只作下界比较，不与新实现同一运行混测。",
       "旧 getAll 读取字节由 wrapped IDBObjectStore.getAll success 结果中 b64_json.length 求和（base64 字符串 ASCII 字符/字节数），decodedBytesEstimate 仅为近似 3/4；heap 增量用 performance.memory 单次快照，不是 GC 后精确值。",
-      "P-01 测量从页内 click 到 dialog 包含首屏文本并等两个 rAF；未等缩略图 decode 完成。P-04 测量原生 setter + InputEvent 的同步 React commit 时间；ResultGrid 重渲染计数未 instrumentation。",
+      "P-01 测量从页内 click 到 dialog 包含首屏文本并等两个 rAF；未等缩略图 decode 完成。",
+      "P-04 测量原生 setter + InputEvent 的同步 React commit 时间；ResultGrid 重渲染计数未 instrumentation。",
+      "P-05 在已打开 G1（20 张）的旧 UI 连续提交 5 批×4 张（提示词各异），mock task 轮询始终返回 PENDING。计时从 onProgress→setTasks 之后紧接的 fetch(\"/api/task/<id>\") wrapper 入口，到 MutationObserver 看到任务耗时标签成为数字（Ns）；事件按时间戳配对到此前最近一次 task fetch 入口。同时变化会被 MutationObserver 合并为一个回调，样本数见 samplesMs；不是 React Profiler 渲染计数。",
+      "P-07 从已 seed 的 4096×4096 banana PNG 打开旧 RegionRepaintDialog，真实 pointerdown 后逐个 dispatch 24 个合成 pointermove；t0 为 dispatch 开始，终点为旧 setState/effect 重绘调到 instrumented CanvasRenderingContext2D.stroke。另单独记录同步 dispatchEvent 返回时间。提交从按钮 click 到 fetch(\"/api/banana/generate\") wrapper 入口，包含旧 renderMaskPngB64 的 4096 canvas 同步 toDataURL，仅 1 次提交。",
+      "P-08 用约 1MB、40 个直接 <g> 子节点的 SVG record（XML 注释 filler 补足大小，实际 svgBytes 见 metric），在旧 ImageViewer 打开 图层。初始解析完成后才安装 DOMParser/URL.createObjectURL/revoke/fetch 计数；5 轮 hide toggle：checkbox.click() → 新 blob src load+decode → 2 rAF 计时，再点 全部显示 复位（不计时）；parse/network/create/revoke 按每轮 hide+reset 统计。",
       "P-06 用的 R1 是 fixtures.generatePng(4096,4096) 灰度噪声 PNG（~16.8MB/张，高于 Spec ~4MB 描述），并等 auto 压缩完成后再量 click→fetch；时间包含页内 fetch wrapper 的极小开销。",
       "旧实现无分页，P-03 以 H2 全量打开耗时为下界（isLowerBound=true）。H2 seed/reload/打开上限 60s，超时只记 lowerBoundMs=60000 并标 timeout；不伪造完成时间。",
       "P-12 通过 node:module registerHooks 替换 undici ProxyAgent 为计数 subclass，50 次顺序 httpRequest(same loopback proxyUrl)；旧源码每请求 new ProxyAgent，无缓存。"
@@ -607,8 +924,8 @@ async function run() {
     thresholds: requireThresholds(),
     metrics: Object.fromEntries(recorded.map((r) => [r.id, r])),
     limitations: [
-      "P-05、P-07、P-08 未在旧 UI 中自动化：status=not_measured，无数值结论。",
-      "P-01 旧基线未达到 ≥15s 的 anchor 旧侧下限，最终是否达到 100× 需 Task 3 后的 final.json 复核。",
+      "P-05 的 p95 基于 MutationObserver 观察到的任务耗时标签变化样本（samplesMs）；同时变化会被合并，少于 20 个并发任务。事件按时间戳配到此前最近一次 /api/task fetch wrapper。旧构建没有 React Profiler 重渲染计数，未伪造 ResultGrid/taskRowRenders=0。P-07 的 pointermove p95 为 24 次逐次 dispatch→旧 setState/effect 重绘到 CanvasRenderingContext2D.stroke 的耗时（含事件循环等待），不是同步 dispatchEvent 耗时；submit 仅 1 次样本，旧实现无 rAF 合并。P-08 的 ~1MB 由每层 XML 注释 filler 补足，不是视觉复杂度逼真的 40 层；p95 是 5 次 hide click→load/decode→2rAF，初始 parse 和 reset 不计入 ms。",
+      "P-01 anchor 为旧/新 p95 比值 ≥5×（Spec §8.2 与 ledger 裁定），不是 100×；也没有旧侧 ≥15s 前置。旧基线 756.6ms 的 5× 对应新 p95 ≤151.32ms，150ms SLO 更紧；anchor 由 tools/perf/run.mjs --ci 检查。",
       "P-02 readBytes 计 base64 字符串字节；decodedBytesEstimate 是换算值。P-04 ResultGrid 重渲染未计；P-10 abort 旧实现无法取消，只记 5000ms 下界；P-11 额外内存未测。",
       "P-06 的 R1 灰度噪声 PNG 每张 ~16.8MB，远大于 Spec 的 ~4MB 描述；时间只含 click→fetch。"
     ],
@@ -622,7 +939,7 @@ async function run() {
 
 function requireThresholds() {
   return {
-    "P-01": { anchor: true, slo: "p95 <= 150ms" },
+    "P-01": { anchor: true, slo: "p95 <= 150ms", anchorRule: "old baseline p95 / new p95 >= 5" },
     "P-02": { anchor: true, slo: "p95 <= 200ms; read <= 1MB; heap <= 40MB" },
     "P-03": { anchor: false, slo: "p95 <= 60ms" },
     "P-04": { anchor: false, slo: "p95 <= 4ms; ResultGrid rerenders 0" },

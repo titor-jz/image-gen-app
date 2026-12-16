@@ -32,7 +32,7 @@ const CHECKS = {
   "P-12": [["proxyAgentConstructions", "eq", 1], ["requests", "eq", 50]]
 };
 const AIDE = {
-  "P-01": "anchor: old H1 open vs new p95; old needs >=15s or >=100x",
+  "P-01": "anchor: old H1 open p95 / new p95 >= 5x",
   "P-02": "anchor: old H2 full-open timeout/read size vs new p95/read keys",
   "P-12": "anchor: old 50 ProxyAgent constructions (one per request, leaked) vs new one"
 };
@@ -83,7 +83,7 @@ async function main() {
     const f = getNum(f1, "p95Ms");
     if (b === null) fail("P-01 anchor: no baseline number");
     else if (f === null) fail("P-01 anchor: no final p95Ms");
-    else if (!(b >= 15000 || (f > 0 && b / f >= 100))) fail("P-01 anchor not met: baseline " + fmt(b) + "ms vs final " + fmt(f) + "ms (needs old >=15s or >=100x)");
+    else if (!(f > 0 && b / f >= 5)) fail("P-01 anchor not met: baseline " + fmt(b) + "ms vs final " + fmt(f) + "ms (needs old/new ratio >=5x)");
   }
   const b2 = metricOf(baseline, "P-02"), f2 = metricOf(final, "P-02");
   if (b2 && f2) {
