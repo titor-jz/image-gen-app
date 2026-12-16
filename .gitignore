@@ -12,6 +12,7 @@
 
 # testing
 /coverage
+# tests/** stays tracked: test files are source, never ignored
 
 # next.js
 /.next/
