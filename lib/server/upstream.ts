@@ -1,6 +1,6 @@
 import { relayRootOf } from "../core/banana";
 import { ApiError } from "../core/errors";
-import { validateGenerateRules } from "../core/rules";
+import { MAX_REFERENCE_IMAGES, validateGenerateRules } from "../core/rules";
 import { parseGenerateMeta } from "../core/schema";
 import type {
   GenerateImageInput,
@@ -219,6 +219,37 @@ function cleanMime(file: File): string {
   return file.type.trim().toLowerCase();
 }
 
+const ALLOWED_IMAGE_MIMES: ReadonlySet<string> = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+]);
+
+/** SVG+参考图、张数上限之后的单图检查；保持 §4.2.4 的固定校验顺序。 */
+function assertImageContents(meta: GenerateMeta, images: GenerateImageInput[]): void {
+  if (meta.mode !== "banana" && meta.outputFormat === "svg" && images.length > 0) {
+    throw badFormat("SVG 仅支持纯文生图，不能带参考图");
+  }
+  if (images.length > MAX_REFERENCE_IMAGES) {
+    throw badFormat(`参考图最多 ${MAX_REFERENCE_IMAGES} 张`);
+  }
+  for (let index = 0; index < images.length; index += 1) {
+    const image = images[index];
+    if (!ALLOWED_IMAGE_MIMES.has(image.mime)) {
+      throw badFormat(`第 ${index + 1} 张参考图格式不支持，仅支持 PNG、JPEG、WebP 或 GIF`);
+    }
+    if (image.bytes.length === 0) throw badFormat(`第 ${index + 1} 张参考图为空文件`);
+  }
+}
+
+function assertMaskContent(mask: GenerateMaskInput): void {
+  if (!ALLOWED_IMAGE_MIMES.has(mask.mime)) {
+    throw badFormat("蒙版格式不支持，仅支持 PNG、JPEG、WebP 或 GIF");
+  }
+  if (mask.bytes.length === 0) throw badFormat("蒙版为空文件");
+}
+
 async function toImageInputs(files: File[]): Promise<GenerateImageInput[]> {
   const images: GenerateImageInput[] = [];
   for (let index = 0; index < files.length; index += 1) {
@@ -291,8 +322,12 @@ async function parseMetaLayout(fields: FieldMap): Promise<GenerateInput> {
   const images = await toImageInputs(imageFiles);
   const parsedMeta = parseGenerateMeta(input);
   const meta = compatibleMeta(parsedMeta, images.length);
+  assertImageContents(meta, images);
   validateGenerateRules(meta, images.length, mask !== undefined);
-  if (mask) return { meta, images, mask };
+  if (mask) {
+    assertMaskContent(mask);
+    return { meta, images, mask };
+  }
   return { meta, images };
 }
 
@@ -323,6 +358,7 @@ async function parseLegacyLayout(fields: FieldMap): Promise<GenerateInput> {
     primaryRef,
     asyncMode: trimmed("asyncMode", "auto"),
   });
+  assertImageContents(meta, images);
   validateGenerateRules(meta, images.length, false);
   return { meta, images };
 }

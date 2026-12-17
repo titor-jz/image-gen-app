@@ -492,6 +492,94 @@ describe("readMultipartGenerate: new meta layout", () => {
     expect(Array.from(input.mask?.bytes ?? [])).toEqual([9, 9]);
   });
 
+  it("accepts the allowed reference MIME types case-insensitively", async () => {
+    for (const mime of ["IMAGE/PNG", "Image/JPEG", "image/WEBP", "IMAGE/GIF"]) {
+      const form = newMetaForm(baseMeta(), 0);
+      form.append("image", imageFile("image_1.bin", [1], mime));
+      const input = await readMultipartGenerate(formRequest(form), {});
+      expect(input.images[0].mime).toBe(mime.toLowerCase());
+    }
+  });
+
+  it("rejects unsupported reference MIME types in the new layout", async () => {
+    for (const mime of ["text/plain", "image/jpg", "image/svg+xml", "image/png; charset=binary"]) {
+      const form = newMetaForm(baseMeta(), 0);
+      form.append("image", imageFile("bad.bin", [1], mime));
+      const error = await rejectionFrom(readMultipartGenerate(formRequest(form), {}));
+      expect(error.code).toBe("REQ_BAD_FORMAT");
+      expect(error.details).toBe("第 1 张参考图格式不支持，仅支持 PNG、JPEG、WebP 或 GIF");
+    }
+  });
+
+  it("rejects a zero-byte reference image in the new layout", async () => {
+    const form = newMetaForm(baseMeta(), 0);
+    form.append("image", imageFile("empty.png", [], "image/png"));
+    const error = await rejectionFrom(readMultipartGenerate(formRequest(form), {}));
+    expect(error.code).toBe("REQ_BAD_FORMAT");
+    expect(error.details).toBe("第 1 张参考图为空文件");
+  });
+
+  it("accepts a non-empty PNG mask and normalizes its MIME", async () => {
+    const form = newMetaForm(baseMeta({ mode: "banana", model: "nano-banana-3" }), 1);
+    form.append("mask", imageFile("mask.png", [7, 8, 9], "IMAGE/PNG"));
+    const input = await readMultipartGenerate(formRequest(form), {});
+    expect(input.mask?.mime).toBe("image/png");
+    expect(Array.from(input.mask?.bytes ?? [])).toEqual([7, 8, 9]);
+  });
+
+  it("rejects mask files with unsupported MIME types or no bytes", async () => {
+    for (const mime of ["text/plain", "image/jpg", "image/svg+xml", "image/png; charset=binary"]) {
+      const form = newMetaForm(baseMeta({ mode: "banana", model: "nano-banana-3" }), 1);
+      form.append("mask", imageFile("mask.bin", [9], mime));
+      const error = await rejectionFrom(readMultipartGenerate(formRequest(form), {}));
+      expect(error.code).toBe("REQ_BAD_FORMAT");
+      expect(error.details).toBe("蒙版格式不支持，仅支持 PNG、JPEG、WebP 或 GIF");
+    }
+    const empty = newMetaForm(baseMeta({ mode: "banana", model: "nano-banana-3" }), 1);
+    empty.append("mask", imageFile("mask.png", [], "image/png"));
+    const error = await rejectionFrom(readMultipartGenerate(formRequest(empty), {}));
+    expect(error.code).toBe("REQ_BAD_FORMAT");
+    expect(error.details).toBe("蒙版为空文件");
+  });
+
+  it("keeps the spec validation order for combined invalid image contents", async () => {
+    const invalidImage = (): File => imageFile("bad.txt", [1], "text/plain");
+    const withInvalid = (meta: Record<string, unknown>): FormData => {
+      const form = newMetaForm(meta, 0);
+      form.append("image", invalidImage());
+      return form;
+    };
+
+    const blank = withInvalid(baseMeta({ prompt: "   " }));
+    const blankError = await rejectionFrom(readMultipartGenerate(formRequest(blank), {}));
+    expect(blankError.code).toBe("REQ_MISSING_PROMPT");
+
+    const tooLong = withInvalid(baseMeta({ prompt: "x".repeat(2001) }));
+    const longError = await rejectionFrom(readMultipartGenerate(formRequest(tooLong), {}));
+    expect(longError.code).toBe("REQ_PROMPT_TOO_LONG");
+
+    const svg = withInvalid(baseMeta({ model: "gpt-image-2.6", outputFormat: "svg" }));
+    const svgError = await rejectionFrom(readMultipartGenerate(formRequest(svg), {}));
+    expect(svgError.details).toBe("SVG 仅支持纯文生图，不能带参考图");
+
+    const tooMany = newMetaForm(baseMeta(), 8);
+    tooMany.append("image", invalidImage());
+    const countError = await rejectionFrom(readMultipartGenerate(formRequest(tooMany), {}));
+    expect(countError.details).toBe("参考图最多 8 张");
+
+    const imageBeforeMask = withInvalid(baseMeta());
+    imageBeforeMask.append("mask", imageFile("mask.png"));
+    const imageError = await rejectionFrom(readMultipartGenerate(formRequest(imageBeforeMask), {}));
+    expect(imageError.details).toBe("第 1 张参考图格式不支持，仅支持 PNG、JPEG、WebP 或 GIF");
+
+    const maskRuleBeforeMime = newMetaForm(baseMeta(), 1);
+    maskRuleBeforeMime.append("mask", imageFile("mask.bin", [9], "text/plain"));
+    const maskRuleError = await rejectionFrom(
+      readMultipartGenerate(formRequest(maskRuleBeforeMime), {}),
+    );
+    expect(maskRuleError.details).toBe("蒙版仅支持香蕉模式，且需要恰好 1 张参考图");
+  });
+
   it("keeps legacy subset refLabels when their count matches and clears mismatch without error", async () => {
     const subset = newMetaForm(baseMeta({ refLabels: [2, 4], primaryRef: 4 }), 2);
     const ok = await readMultipartGenerate(formRequest(subset), {});
@@ -778,6 +866,22 @@ describe("readMultipartGenerate: legacy flat layout", () => {
     const nineErr = await rejectionFrom(readMultipartGenerate(formRequest(nine), {}));
     expect(nineErr.code).toBe("REQ_BAD_FORMAT");
     expect(nineErr.details).toBe("参考图最多 8 张");
+  });
+
+  it("rejects unsupported and empty reference images in the legacy layout", async () => {
+    for (const mime of ["text/plain", "image/jpg", "image/svg+xml"]) {
+      const form = legacyForm();
+      form.append("images", imageFile("bad.bin", [1], mime));
+      const error = await rejectionFrom(readMultipartGenerate(formRequest(form), {}));
+      expect(error.code).toBe("REQ_BAD_FORMAT");
+      expect(error.details).toBe("第 1 张参考图格式不支持，仅支持 PNG、JPEG、WebP 或 GIF");
+    }
+
+    const empty = legacyForm();
+    empty.append("images", imageFile("empty.png", [], "image/png"));
+    const error = await rejectionFrom(readMultipartGenerate(formRequest(empty), {}));
+    expect(error.code).toBe("REQ_BAD_FORMAT");
+    expect(error.details).toBe("第 1 张参考图为空文件");
   });
 });
 
