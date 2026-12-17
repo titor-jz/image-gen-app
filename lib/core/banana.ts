@@ -45,17 +45,21 @@ export function relayRootOf(baseURL: string): string {
 /**
  * Gemini 原生端点：{root}/v1beta/models/{model}:generateContent。
  *
- * baseURL 已经是 /v1beta 时不能再拼一次；若模型 id 带发布者前缀
- * （如 google/gemini-3-pro），整段 encode 成 %2F 后放进单个 {model} 路径参数。
+ * baseURL 已经是 /v1beta 时不能再拼一次；模型 id 的斜杠是路径分隔符
+ * （如 google/gemini-3-pro），逐段 encode，保留 `/`。
  */
 export function bananaNativeUrl(baseURL: string, model: string): string {
   parseBaseUrl(baseURL);
   const root = relayRootOf(baseURL).replace(/\/v1beta$/i, "");
-  const modelPath = model.trim().replace(/^models\//, "");
-  if (!modelPath) {
+  const rawModelPath = model.trim().replace(/^models\//, "");
+  if (!rawModelPath) {
     throw new ApiError("REQ_BAD_FORMAT", "缺少模型名");
   }
-  return `${root}/v1beta/models/${encodeURIComponent(modelPath)}:generateContent`;
+  const modelPath = rawModelPath
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+  return `${root}/v1beta/models/${modelPath}:generateContent`;
 }
 
 export interface BananaPayloadInput {

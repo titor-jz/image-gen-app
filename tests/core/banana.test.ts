@@ -34,9 +34,18 @@ function payload(overrides: Partial<BananaInput> = {}): BananaPayload {
 }
 
 describe("banana: URL construction", () => {
-  it("[ENG-16] encodes the whole model name as one path segment", () => {
+  it("[ENG-16] keeps slash segments and encodes each model path segment", () => {
     expect(bananaNativeUrl("https://x.com/v1", "google/gemini-3-pro")).toBe(
-      "https://x.com/v1beta/models/google%2Fgemini-3-pro:generateContent"
+      "https://x.com/v1beta/models/google/gemini-3-pro:generateContent"
+    );
+  });
+
+  it("encodes spaces and percent signs per segment without escaping slashes", () => {
+    expect(bananaNativeUrl("https://x.com/v1", "google/gemini 3% pro")).toBe(
+      "https://x.com/v1beta/models/google/gemini%203%25%20pro:generateContent"
+    );
+    expect(bananaNativeUrl("https://x.com/v1", "models/google/gemini-3-pro")).toBe(
+      "https://x.com/v1beta/models/google/gemini-3-pro:generateContent"
     );
   });
 
