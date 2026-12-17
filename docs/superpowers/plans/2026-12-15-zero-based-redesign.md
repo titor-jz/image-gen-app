@@ -243,7 +243,7 @@ it("[SRV-17] replaces obsolete optimizer check script with passing vitest cases"
   expect(sanitizeOptimizedPrompt("```text\n优化后的提示词\n```")).toBe("优化后的提示词");
 });
 ```
-`tests/core/banana.test.ts` 断言 `[ENG-16]` 客户端不再拼统一前缀的契约前置（导出函数只接受 raw prompt）、`bananaNativeUrl("https://x.com/v1", "google/gemini-3-pro")` 为 `https://x.com/v1beta/models/google%2Fgemini-3-pro:generateContent`、`/v1beta` 不重复、查询串被拒绝；`buildBananaPayload` 对 SVG 图层强制 `imageSize:"1K"`、无 `background`、`task:"SVG_LAYERING"`；透明仅非 SVG 且 `background:"TRANSPARENT"`；`auto` 不下发 `aspectRatio`，白名单外不下发；mask part 带 `imageMetadata:{referenceType:"MASK"}`；refs 顺序与 base64 原样保留。
+`tests/core/banana.test.ts` 断言 `[ENG-16]` 客户端不再拼统一前缀的契约前置（导出函数只接受 raw prompt）、`bananaNativeUrl("https://x.com/v1", "google/gemini-3-pro")` 为 `https://x.com/v1beta/models/google/gemini-3-pro:generateContent`（模型路径按 `/` 分段逐段 encode，保留 `/` 分隔符，与 Spec §4.2.4 和旧 `lib/banana/native.ts` 一致）、`/v1beta` 不重复、查询串被拒绝；`buildBananaPayload` 对 SVG 图层强制 `imageSize:"1K"`、无 `background`、`task:"SVG_LAYERING"`；透明仅非 SVG 且 `background:"TRANSPARENT"`；`auto` 不下发 `aspectRatio`，白名单外不下发；mask part 带 `imageMetadata:{referenceType:"MASK"}`；refs 顺序与 base64 原样保留。
 - [ ] **Step 2: 运行失败** `npx vitest run tests/core/optimize.test.ts tests/core/banana.test.ts` → 预期模块不存在。
 - [ ] **Step 3: 实现** 从 `lib/prompt-optimizer.ts` 迁移 `planOptimize`（去掉 variant）、`buildOptimizeMessages`（avoid 仅通过固定模板进入用户上下文、截断 2000）、`sanitizeOptimizedPrompt`；从旧优化路由迁移 pickChatModel/重试判定表（400/404/422 换模型）。`lib/core/banana.ts` 实现统一 URL 构造（`relayUrl` 逻辑待 Task 9 提供 `relayRootOf` 时改为 import，本任务先在该文件内实现 URL 根剥离并导出 `relayRootOf(baseURL)` 供任务 9 复用，避免双实现）与 payload 构造。删除旧 `scripts/check-prompt-optimizer.mts`（`check-prompt-enhancer.mts` 已在 Task 3 删除）。
 - [ ] **Step 4: 运行通过** `npx vitest run tests/core` 全绿。
