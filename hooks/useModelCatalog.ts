@@ -68,6 +68,16 @@ async function fetchNodeModels(profile: ApiProfile): Promise<ModelInfo[]> {
     signal: AbortSignal.timeout(PER_NODE_TIMEOUT_MS),
   });
   const data = await res.json().catch(() => null);
+  // 新服务端错误统一走 `{ error: { code, message } }` 信封：非 2xx 或 error 信封必须
+  // 作为节点失败抛出，让上层沿用 fallback 目录 / hasError 的既有行为（不能当空成功）。
+  if (!res.ok) {
+    const message = data?.error?.message || data?.error?.code || `模型列表请求失败（HTTP ${res.status}）`;
+    throw new Error(String(message));
+  }
+  if (data?.error) {
+    const message = data.error.message || data.error.code || "模型列表请求失败";
+    throw new Error(String(message));
+  }
   const list = data?.models;
   if (!Array.isArray(list) || list.length === 0) return [];
   return list
