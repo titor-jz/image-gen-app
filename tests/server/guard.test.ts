@@ -207,6 +207,22 @@ describe("resolveSafeHost / guarded lookup", () => {
     await expect(resolveSafeHost("api.example.com", production, async () => addresses)).resolves.toEqual(addresses);
   });
 
+  it("resolveSafeHost accepts an optional AbortSignal and skips DNS when already aborted", async () => {
+    const resolve = vi.fn<DnsResolver>(publicResolver);
+    const aborted = new AbortController();
+    aborted.abort(new Error("aborted before DNS"));
+    await expect(resolveSafeHost("api.example.com", production, resolve, aborted.signal))
+      .rejects.toThrow("aborted before DNS");
+    expect(resolve).not.toHaveBeenCalled();
+
+    await expect(resolveSafeHost(
+      "api.example.com",
+      production,
+      publicResolver,
+      new AbortController().signal,
+    )).resolves.toEqual([{ address: "93.184.216.34", family: 4 }]);
+  });
+
   it("createGuardedLookup validates on every connection and reports the address/family", async () => {
     const lookup = createGuardedLookup(production, publicResolver);
     const result = await new Promise<{ err: Error | null; address?: string; family?: number }>((resolve) => {

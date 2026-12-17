@@ -8,6 +8,7 @@ import {
   type HttpClient,
   type HttpRequestInit,
 } from "@/lib/server/http";
+import type { DnsResolver } from "@/lib/server/guard";
 import { createMockUpstream, type MockUpstream } from "../helpers/mockUpstream";
 
 const env = { NODE_ENV: "production", SSRF_ALLOW_LOOPBACK: "1" };
@@ -37,6 +38,41 @@ function bytesToText(bytes: Uint8Array): string {
 
 function baseInit(overrides: Partial<HttpRequestInit> = {}): HttpRequestInit {
   return { method: "GET", timeoutMs: 5_000, ...overrides };
+}
+
+interface TrackedSettlement<T> {
+  settled: boolean;
+  value?: T;
+  error?: unknown;
+}
+
+function trackSettlement<T>(promise: Promise<T>): TrackedSettlement<T> {
+  const tracked: TrackedSettlement<T> = { settled: false };
+  promise.then(
+    (value) => { tracked.settled = true; tracked.value = value; },
+    (error: unknown) => { tracked.settled = true; tracked.error = error; },
+  );
+  return tracked;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+async function flushMicrotasks(): Promise<void> {
+  for (let i = 0; i < 20; i += 1) await Promise.resolve();
+}
+
+function beginRequest(
+  c: HttpClient,
+  operation: "request" | "stream",
+  url: string,
+  init: HttpRequestInit,
+): Promise<unknown> {
+  return operation === "request" ? c.request(url, init) : c.stream(url, init);
 }
 
 function fakeFetchFromHandler(handler: (url: string, init: RequestInit) => Promise<Response> | Response) {
@@ -108,6 +144,108 @@ describe("[SRV-14] timeout, abort and timer cleanup (fake timers)", () => {
     expect(error).toBeInstanceOf(HttpError);
     expect(error.code).toBe("TIMEOUT");
     expect(vi.getTimerCount()).toBe(0);
+    await c.close();
+  });
+
+  for (const operation of ["request", "stream"] as const) {
+    for (const lateDns of ["resolve", "reject"] as const) {
+      it(`[SRV-14] ${operation}() timeout bounds a pending DNS lookup; late DNS ${lateDns} is still TIMEOUT (fake timers)`, async () => {
+        vi.useFakeTimers();
+        const dnsStarted = deferred<undefined>();
+        const dns = deferred<Array<{ address: string; family: 4 }>>();
+        const resolver: DnsResolver = () => {
+          dnsStarted.resolve(undefined);
+          return dns.promise;
+        };
+        const fetchMock = vi.fn(async () => new Response("should not be called"));
+        const c = createHttpClient(env, {
+          fetch: fetchMock as unknown as typeof fetch,
+          resolveHost: resolver,
+        });
+        const startedAt = Date.now();
+        const tracked = trackSettlement(beginRequest(
+          c,
+          operation,
+          "https://dns-stall.example.com/timeout",
+          baseInit({ timeoutMs: 100 }),
+        ));
+        await dnsStarted.promise;
+        await vi.advanceTimersByTimeAsync(100);
+        await flushMicrotasks();
+
+        expect(tracked.settled).toBe(true);
+        expect(tracked.error).toBeInstanceOf(HttpError);
+        expect((tracked.error as HttpError).code).toBe("TIMEOUT");
+        expect(vi.getTimerCount()).toBe(0);
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(Date.now() - startedAt).toBeLessThan(150);
+
+        if (lateDns === "resolve") {
+          dns.resolve([{ address: "93.184.216.34", family: 4 }]);
+        } else {
+          dns.reject(new Error("late DNS failure"));
+        }
+        await flushMicrotasks();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(fetchMock).not.toHaveBeenCalled();
+        await c.close();
+      });
+    }
+
+    it(`[SRV-14] ${operation}() external abort during pending DNS rejects promptly as ABORTED and cleans its timer (fake timers)`, async () => {
+      vi.useFakeTimers();
+      const dnsStarted = deferred<undefined>();
+      const resolver: DnsResolver = () => {
+        dnsStarted.resolve(undefined);
+        return new Promise(() => undefined);
+      };
+      const fetchMock = vi.fn(async () => new Response("should not be called"));
+      const c = createHttpClient(env, {
+        fetch: fetchMock as unknown as typeof fetch,
+        resolveHost: resolver,
+      });
+      const controller = new AbortController();
+      const tracked = trackSettlement(beginRequest(
+        c,
+        operation,
+        "https://dns-abort.example.com/wait",
+        baseInit({ timeoutMs: 60_000, signal: controller.signal }),
+      ));
+      await dnsStarted.promise;
+      controller.abort();
+      await flushMicrotasks();
+
+      expect(tracked.settled).toBe(true);
+      expect(tracked.error).toBeInstanceOf(HttpError);
+      expect((tracked.error as HttpError).code).toBe("ABORTED");
+      expect(vi.getTimerCount()).toBe(0);
+      expect(fetchMock).not.toHaveBeenCalled();
+      await c.close();
+    });
+  }
+
+  it("[SRV-14] timeout settles near the real deadline while DNS is pending and ignores a later DNS rejection", async () => {
+    const lateDns = deferred<never>();
+    const fetchMock = vi.fn(async () => new Response("should not be called"));
+    const c = createHttpClient(env, {
+      fetch: fetchMock as unknown as typeof fetch,
+      resolveHost: () => {
+        setTimeout(() => lateDns.reject(new Error("late DNS rejection")), 120);
+        return lateDns.promise;
+      },
+    });
+    const startedAt = Date.now();
+    const error = await c.request(
+      "https://dns-real-timer.example.com/timeout",
+      baseInit({ timeoutMs: 25 }),
+    ).catch((e) => e);
+    const elapsed = Date.now() - startedAt;
+
+    expect(error).toBeInstanceOf(HttpError);
+    expect(error.code).toBe("TIMEOUT");
+    expect(elapsed).toBeLessThan(100);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, 140));
     await c.close();
   });
 });

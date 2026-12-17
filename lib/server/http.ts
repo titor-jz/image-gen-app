@@ -117,13 +117,24 @@ interface CallState {
 }
 
 function classifyError(error: unknown, state: CallState): HttpError {
-  if (error instanceof HttpError) return error;
+  // 超时/取消可能在 DNS 尚未返回时发生；此时底层错误可能仍是迟到的 NETWORK。
+  // 调用状态优先于底层错误类型，才能保证截止时间与取消语义。
   if (state.timedOut) return new HttpError("TIMEOUT", "请求超时", { cause: error });
-  if (state.callerAborted || (error instanceof Error && error.name === "AbortError")) {
+  if (state.callerAborted) return new HttpError("ABORTED", "请求已取消", { cause: error });
+  if (error instanceof HttpError) return error;
+  if (error instanceof Error && error.name === "AbortError") {
     return new HttpError("ABORTED", "请求已取消", { cause: error });
   }
   const message = error instanceof Error ? error.message : String(error);
   return new HttpError("NETWORK", `网络请求失败: ${message}`, { cause: error });
+}
+
+function abortReason(signal: AbortSignal): Error {
+  const reason: unknown = signal.reason;
+  if (reason instanceof Error) return reason;
+  const error = new Error(reason === undefined ? "请求已取消" : String(reason));
+  error.name = "AbortError";
+  return error;
 }
 
 function headersToRecord(headers: Headers): Record<string, string> {
@@ -283,7 +294,12 @@ export function createHttpClient(env: Env, deps: HttpDeps = {}): HttpClient {
     return true;
   }
 
-  async function guardHop(rawUrl: string, proxyUrl?: string): Promise<void> {
+  async function guardHop(
+    rawUrl: string,
+    proxyUrl?: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (signal?.aborted) throw abortReason(signal);
     const urlProblem = upstreamUrlError(rawUrl, env);
     if (urlProblem) throw new HttpError("NETWORK", urlProblem);
     if (isWorkersRuntime()) return; // Workers 只用字面校验，proxyUrl 直接被忽略
@@ -294,11 +310,12 @@ export function createHttpClient(env: Env, deps: HttpDeps = {}): HttpClient {
     if (!needsDnsResolution()) return;
     try {
       const target = new URL(rawUrl);
-      await resolveSafeHost(target.hostname, env, deps.resolveHost);
+      await resolveSafeHost(target.hostname, env, deps.resolveHost, signal);
       if (proxyUrl) {
-        await resolveSafeHost(new URL(proxyUrl).hostname, env, deps.resolveHost);
+        await resolveSafeHost(new URL(proxyUrl).hostname, env, deps.resolveHost, signal);
       }
     } catch (error) {
+      if (signal?.aborted) throw abortReason(signal);
       throw new HttpError(
         "NETWORK",
         error instanceof Error ? error.message : String(error),
@@ -385,7 +402,7 @@ export function createHttpClient(env: Env, deps: HttpDeps = {}): HttpClient {
     let redirects = 0;
 
     for (;;) {
-      await guardHop(currentUrl, init.proxyUrl);
+      await guardHop(currentUrl, init.proxyUrl, signal);
       const response = await doFetch(currentUrl, {
         method,
         headers,

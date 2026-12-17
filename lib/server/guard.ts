@@ -219,6 +219,49 @@ async function nodeDnsResolver(
   return addresses;
 }
 
+function abortReason(signal: AbortSignal): Error {
+  const reason: unknown = signal.reason;
+  if (reason instanceof Error) return reason;
+  const error = new Error(reason === undefined ? "The operation was aborted." : String(reason));
+  error.name = "AbortError";
+  return error;
+}
+
+// Node 的 dns.promises API 不接受 AbortSignal。这里把解析 Promise 与信号竞速，
+// 超时/取消时立即失败；底层 Promise 仍挂着处理器，所以迟到的 rejection 不会变成
+// unhandledRejection。
+function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    void promise.then(() => undefined, () => undefined);
+    return Promise.reject(abortReason(signal));
+  }
+  return new Promise<T>((resolvePromise, rejectPromise) => {
+    let settled = false;
+    const onAbort = (): void => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", onAbort);
+      rejectPromise(abortReason(signal));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener("abort", onAbort);
+        resolvePromise(value);
+      },
+      (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener("abort", onAbort);
+        rejectPromise(error);
+      },
+    );
+  });
+}
+
 /**
  * 校验主机名并返回它的全部地址（A + AAAA）。
  * 只要解析结果中混入任何一个被禁止的地址就整体拒绝。
@@ -227,7 +270,9 @@ export async function resolveSafeHost(
   hostname: string,
   env: Env,
   resolve?: DnsResolver,
+  signal?: AbortSignal,
 ): Promise<Array<{ address: string; family: 4 | 6 }>> {
+  if (signal?.aborted) throw abortReason(signal);
   if (typeof hostname !== "string") throw new Error("主机名不能为空");
   let host = hostname.trim().toLowerCase();
   if (host === "") throw new Error("主机名不能为空");
@@ -280,12 +325,14 @@ export async function resolveSafeHost(
 
   let resolved: Array<{ address: string; family: 4 | 6 }>;
   try {
-    resolved = await resolve(host);
+    resolved = await raceWithAbort(resolve(host), signal);
   } catch (error) {
+    if (signal?.aborted) throw abortReason(signal);
     throw new Error(
       `DNS 解析失败: ${host}: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
+  if (signal?.aborted) throw abortReason(signal);
   if (!Array.isArray(resolved) || resolved.length === 0) {
     throw new Error(`DNS 解析结果为空: ${host}`);
   }
