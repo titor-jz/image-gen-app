@@ -1,9 +1,9 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { useTheme } from "next-themes"
 import { Toaster as Sonner, type ToasterProps } from "sonner"
 import { CircleCheckIcon, InfoIcon, TriangleAlertIcon, OctagonXIcon, Loader2Icon } from "lucide-react"
+import { resolveToasterTheme, useTheme } from "@/lib/client/theme"
 
 // 位置响应式：小屏（手机）底部居中更易触达，桌面保持右下角。
 // 初始值与 SSR 一致（bottom-right），挂载后按视口宽度切换。
@@ -22,12 +22,12 @@ function useResponsivePosition(): ToasterProps["position"] {
 }
 
 const Toaster = ({ ...props }: ToasterProps) => {
-  const { theme = "system" } = useTheme()
+  const { theme } = useTheme()
   const position = useResponsivePosition()
 
   return (
     <Sonner
-      theme={theme as ToasterProps["theme"]}
+      theme={resolveToasterTheme(theme)}
       position={props.position ?? position}
       className="toaster group"
       icons={{
