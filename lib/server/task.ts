@@ -6,7 +6,7 @@ import { sniffImageMime } from "../core/rules";
 import { envInt } from "./env";
 import { DEFAULT_MAX_RESPONSE_BYTES, HttpError } from "./http";
 import type { HttpStreamResponse } from "./http";
-import { relayRequestIdFromHeaders, resolveUpstream, upstreamUrl } from "./upstream";
+import { resolveUpstream, upstreamUrl } from "./upstream";
 import type { RouteContext } from "./upstream";
 
 export type TaskStatus = "PENDING" | "SUCCESS" | "FAILED";
@@ -125,7 +125,6 @@ export async function handleTaskPoll(
     throw new ApiError("TASK_BAD_RESPONSE");
   }
   const parsed = parseTaskStatus(payload);
-  const requestId = relayRequestIdFromHeaders(response.headers);
   return jsonResponse({
     task_id: taskId,
     status: parsed.status,
@@ -135,7 +134,6 @@ export async function handleTaskPoll(
         : null,
     fail_reason:
       parsed.status === "FAILED" ? parsed.failReason || "未知原因" : null,
-    ...(requestId ? { request_id: requestId } : {}),
   });
 }
 
@@ -156,18 +154,6 @@ function headerValue(headers: Record<string, string>, name: string): string | un
     if (key.toLowerCase() === wanted) return value;
   }
   return undefined;
-}
-
-function concatBytes(chunks: Uint8Array[]): Uint8Array {
-  let length = 0;
-  for (const chunk of chunks) length += chunk.byteLength;
-  const merged = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    merged.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return merged;
 }
 
 /**
@@ -228,22 +214,29 @@ export async function handleTaskContent(
   }
 
   const reader = upstreamResponse.body.getReader();
-  const head: Uint8Array[] = [];
+  const sniffBuffer = new Uint8Array(SNIFF_BYTES);
+  let sniffLength = 0;
+  let leftover: Uint8Array | null = null;
   let total = 0;
   let finished = false;
   try {
-    while (total < SNIFF_BYTES) {
+    while (sniffLength < SNIFF_BYTES) {
       const next = await reader.read();
       if (next.done) {
         finished = true;
         break;
       }
       if (!next.value || next.value.byteLength === 0) continue;
-      total += next.value.byteLength;
+      const chunk = next.value;
+      total += chunk.byteLength;
       if (total > maxBytes) {
         throw new ApiError("TASK_DOWNLOAD_FAILED", `图片超过 ${maxBytes} 字节上限`);
       }
-      head.push(next.value);
+      // 只为嗅探复制前 512B；大块的其余字节保留视图，后续原样转发，避免大块复制。
+      const take = Math.min(SNIFF_BYTES - sniffLength, chunk.byteLength);
+      sniffBuffer.set(chunk.subarray(0, take), sniffLength);
+      sniffLength += take;
+      if (take < chunk.byteLength) leftover = chunk.subarray(take);
     }
   } catch (error) {
     cleanup();
@@ -257,7 +250,7 @@ export async function handleTaskContent(
   }
 
   const sniffed = sniffImageMime(
-    concatBytes(head).subarray(0, SNIFF_BYTES),
+    sniffBuffer.subarray(0, sniffLength),
     headerValue(upstreamResponse.headers, "content-type"),
   );
   if (!sniffed) {
@@ -273,7 +266,7 @@ export async function handleTaskContent(
 
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      for (const chunk of head) controller.enqueue(chunk);
+      if (sniffLength > 0) controller.enqueue(sniffBuffer.subarray(0, sniffLength));
       if (finished) {
         cleanup();
         controller.close();
@@ -281,6 +274,12 @@ export async function handleTaskContent(
     },
     async pull(controller) {
       try {
+        if (leftover) {
+          const chunk = leftover;
+          leftover = null;
+          controller.enqueue(chunk);
+          return;
+        }
         const next = await reader.read();
         if (next.done) {
           cleanup();

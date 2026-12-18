@@ -170,13 +170,9 @@ describe("handleTaskPoll", () => {
     expect(init.timeoutMs).toBeGreaterThan(0);
   });
 
-  it("[SRV-12] returns an encoded fixed image_url and carries request_id from the poll response", async () => {
+  it("[SRV-12] returns an encoded fixed image_url", async () => {
     const { http } = stubHttp({
-      request: okJson(
-        { data: { status: "COMPLETED" } },
-        200,
-        { "x-oneapi-request-id": "req-poll-1" },
-      ),
+      request: okJson({ data: { status: "COMPLETED" } }),
     });
     const res = await handleTaskPoll(pollRequest("t:1"), "t:1", ctxFor(http));
     expect(await res.json()).toEqual({
@@ -184,8 +180,26 @@ describe("handleTaskPoll", () => {
       status: "SUCCESS",
       image_url: "/api/task/t%3A1/content",
       fail_reason: null,
-      request_id: "req-poll-1",
     });
+  });
+
+  it("never emits request_id from the poll response headers", async () => {
+    const { http } = stubHttp({
+      request: okJson(
+        { data: { status: "IN_PROGRESS" } },
+        200,
+        { "x-oneapi-request-id": "req-poll-1" },
+      ),
+    });
+    const res = await handleTaskPoll(pollRequest(), "t1", ctxFor(http));
+    const body = await res.json();
+    expect(body).toEqual({
+      task_id: "t1",
+      status: "PENDING",
+      image_url: null,
+      fail_reason: null,
+    });
+    expect(body).not.toHaveProperty("request_id");
   });
 
   it("maps FAILED statuses and falls back to 未知原因 when fail_reason is absent", async () => {
@@ -309,6 +323,25 @@ describe("handleTaskContent", () => {
     source.close();
     const second = await reader.read();
     expect(second.value).toEqual(tail);
+    expect((await reader.read()).done).toBe(true);
+  });
+
+  it("only buffers the first 512 bytes for sniffing from a large chunk", async () => {
+    const source = controllableBody();
+    const large = pngHead(2048);
+    source.push(large);
+    source.close();
+    const { http } = stubHttp({
+      stream: async () => ({ status: 200, headers: {}, body: source.body }),
+    });
+
+    const res = await handleTaskContent(contentRequest(), "t1", ctxFor(http));
+    expect(res.headers.get("content-type")).toBe("image/png");
+    const reader = res.body!.getReader();
+    const first = await reader.read();
+    expect(first.value?.byteLength).toBe(512);
+    const rest = await reader.read();
+    expect(rest.value).toEqual(large.subarray(512));
     expect((await reader.read()).done).toBe(true);
   });
 
