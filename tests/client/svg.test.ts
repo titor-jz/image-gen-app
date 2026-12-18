@@ -249,26 +249,43 @@ describe("serializeSvgWithHidden / getSvgLayerPreview", () => {
     expect(all).toContain("<defs");
   });
 
-  it("caches serialization by hidden-set key and only re-serializes when the set changes", () => {
+  it("caches hidden-set serialization as a two-entry LRU and evicts the least recent set", () => {
     const doc = parseSvg(svg);
     const spy = vi.spyOn(XMLSerializer.prototype, "serializeToString");
     const a1 = serializeSvgWithHidden(doc, new Set(["a"]));
-    const a2 = serializeSvgWithHidden(doc, new Set(["a"]));
-    expect(a2).toBe(a1);
+    expect(serializeSvgWithHidden(doc, new Set(["a"]))).toBe(a1);
     expect(spy).toHaveBeenCalledTimes(1);
     const b = serializeSvgWithHidden(doc, new Set(["b"]));
-    expect(spy).toHaveBeenCalledTimes(2);
     expect(b).not.toContain("beta-layer");
-    const ab = serializeSvgWithHidden(doc, new Set(["a", "b"]));
-    const ba = serializeSvgWithHidden(doc, new Set(["b", "a"]));
-    expect(ba).toBe(ab);
-    expect(spy).toHaveBeenCalledTimes(3);
     expect(serializeSvgWithHidden(doc, new Set(["a"]))).toBe(a1);
+    expect(spy).toHaveBeenCalledTimes(2);
+    serializeSvgWithHidden(doc, new Set(["c"]));
     expect(spy).toHaveBeenCalledTimes(3);
-    const empty = serializeSvgWithHidden(doc, new Set());
-    const unknown = serializeSvgWithHidden(doc, new Set(["not-a-layer"]));
-    expect(unknown).toBe(empty);
+    serializeSvgWithHidden(doc, new Set(["b"]));
     expect(spy).toHaveBeenCalledTimes(4);
+    expect(serializeSvgWithHidden(doc, new Set(["a"]))).toBe(a1);
+    expect(spy).toHaveBeenCalledTimes(5);
+    const ab = serializeSvgWithHidden(doc, new Set(["a", "b"]));
+    expect(serializeSvgWithHidden(doc, new Set(["b", "a"]))).toBe(ab);
+    expect(spy).toHaveBeenCalledTimes(6);
+    const empty = serializeSvgWithHidden(doc, new Set());
+    expect(serializeSvgWithHidden(doc, new Set(["not-a-layer"]))).toBe(empty);
+    expect(spy).toHaveBeenCalledTimes(7);
+  });
+
+  it("toggling hidden layers and the preview path never reparses the document", () => {
+    const spy = vi.spyOn(DOMParser.prototype, "parseFromString");
+    const doc = parseSvg(svg);
+    expect(spy).toHaveBeenCalledTimes(1);
+    const hiddenA = serializeSvgWithHidden(doc, new Set(["a"]));
+    const hiddenB = serializeSvgWithHidden(doc, new Set(["b"]));
+    expect(getSvgLayerPreview(doc, new Set(["c"])).text).not.toContain("gamma-layer");
+    expect(serializeSvgWithHidden(doc, new Set(["a"]))).toBe(hiddenA);
+    expect(serializeSvgWithHidden(doc, new Set(["b"]))).toBe(hiddenB);
+    expect(spy).toHaveBeenCalledTimes(1);
+    const blob = renderSvgBlob(hiddenB);
+    expect(blob.type).toBe("image/svg+xml");
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 
   it("getSvgLayerPreview returns cached text plus the layer list", () => {
@@ -323,6 +340,54 @@ describe("sanitizeSvg", () => {
     expect(out).toContain("url(#g)");
     expect(out).toContain('href="#g"');
     expect(out).toContain("xmlns:xlink");
+  });
+
+  it("fails closed on CSS escape obfuscation in style blocks and attributes", () => {
+    const escapedUrl = "u\\72l(https://evil.example/escaped.svg#p)";
+    const out = sanitizeSvg(
+      makeSvg(
+        '<style>@\\69mport "https://evil.example/a.css"; .a{fill:red}</style>' +
+          "<style>.b{fill:" + escapedUrl + "}</style>" +
+          '<rect id="a" style="fill:' + escapedUrl + '"/>' +
+          '<rect id="b" fill="' + escapedUrl + '"/>'
+      )
+    );
+    expect(out).not.toMatch(/evil\.example|@import|@\\69/i);
+    expect(out).not.toContain("\\72l");
+    expect(out).not.toContain(".a{fill:red}");
+    expect(out).not.toContain("style=");
+  });
+
+  it("normalizes comment-obfuscated CSS before stripping @import and filtering url()", () => {
+    const out = sanitizeSvg(
+      makeSvg(
+        '<style>@im/**/port "https://evil.example/a.css"; .safe{fill:red}</style>' +
+          '<rect id="a" style="fill:url/**/(https://evil.example/x.svg#p)"/>' +
+          '<rect id="b" style="fill:u/**/rl(https://evil.example/y.svg#p)"/>'
+      )
+    );
+    expect(out).not.toMatch(/evil\.example|@import|@im/i);
+    expect(out).toContain(".safe{fill:red}");
+    expect(out).toContain("fill:none");
+  });
+
+  it("strips SMIL animation elements that could rewrite URLs or event attributes", () => {
+    const out = sanitizeSvg(
+      makeSvg(
+        '<a id="link" href="#ok"><text>go</text>' +
+          '<animate attributeName="href" values="https://evil.example/page" dur="1s"/>' +
+          '<set attributeName="onclick" to="alert(1)"/></a>' +
+          '<rect width="2" height="2">' +
+          '<animateTransform attributeName="transform" type="rotate" from="0" to="90"/>' +
+          '<animateMotion path="M0 0 L10 10"/>' +
+          '<animateColor attributeName="fill" from="red" to="blue"/>' +
+          '<discard begin="1s"/>' +
+          "</rect>"
+      )
+    );
+    expect(out).not.toMatch(/<animate|<set|<discard/i);
+    expect(out).not.toMatch(/evil\.example|attributeName|onclick/i);
+    expect(out).toContain('href="#ok"');
   });
 
   it("strips DOCTYPE/entity declarations and is idempotent", () => {
@@ -386,6 +451,28 @@ describe("renderSvgBlob and parseSvgCached", () => {
     const safe = serializeSvgWithHidden(doc, new Set());
     const again = renderSvgBlob(safe);
     expect(await again.text()).toBe(safe);
+  });
+
+  it("bounds the recently sanitized output shortcut and reparses after eviction", () => {
+    const doc = parseSvg(
+      makeSvg(
+        '<defs><linearGradient id="g"/></defs><g id="a"><text>alpha-layer</text></g>' +
+          '<g id="b"><text>beta-layer</text></g><g id="c"><text>gamma-layer</text></g>'
+      )
+    );
+    const ids = doc.layers.map((layer) => layer.id);
+    const outputs: string[] = [];
+    for (let mask = 0; mask < 8; mask += 1) {
+      const hidden = new Set(ids.filter((_, index) => (mask & (1 << index)) !== 0));
+      outputs.push(serializeSvgWithHidden(doc, hidden));
+    }
+    const spy = vi.spyOn(DOMParser.prototype, "parseFromString");
+    const oldest = renderSvgBlob(outputs[0]);
+    expect(oldest.type).toBe("image/svg+xml");
+    expect(spy).toHaveBeenCalledTimes(1);
+    const newest = renderSvgBlob(outputs[outputs.length - 1]);
+    expect(newest.type).toBe("image/svg+xml");
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 
   it("[UI-15] parseSvgCached coalesces concurrent loads per key and caches the parsed document", async () => {

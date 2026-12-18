@@ -93,6 +93,12 @@ const NON_LAYER_TAGS = new Set<string>([
 const DANGEROUS_TAGS = new Set<string>([
   "script",
   "foreignobject",
+  "animate",
+  "animatetransform",
+  "animatemotion",
+  "animatecolor",
+  "set",
+  "discard",
   "iframe",
   "object",
   "embed",
@@ -137,28 +143,177 @@ function isSafeDataUrl(value: string): boolean {
   );
 }
 
-function sanitizeCss(css: string): string {
-  let out = css.replace(
-    /@import\s+(?:url\([^)]*\)\s*|"[^"]*"|'[^']*')[^;]*;?/gi,
-    ""
-  );
-  out = out.replace(/expression\s*\(/gi, "(");
-  out = out.replace(/\b(?:javascript|vbscript)\s*:/gi, "");
-  out = out.replace(
-    URL_RE,
-    (
-      match: string,
-      doubleQuoted: string | undefined,
-      singleQuoted: string | undefined,
-      bare: string | undefined
-    ): string => {
-      const target = (doubleQuoted ?? singleQuoted ?? bare ?? "").trim();
-      if (target.startsWith("#")) return match;
-      if (isSafeDataUrl(target)) return match;
-      return "none";
+/**
+ * Reject CSS escapes outright and remove comments outside strings. Escapes can
+ * spell "url" or "@import" without any literal match, so fail closed instead of
+ * trying to decode them. Removing comments first catches comment-obfuscated
+ * at-rules and URLs; malformed comments or strings also fail closed.
+ */
+function normalizeCssForSanitizing(css: string): string | null {
+  let out = "";
+  let quote: string | null = null;
+  for (let index = 0; index < css.length; index += 1) {
+    const char = css[index];
+    if (char === "\\") return null;
+    if (quote !== null) {
+      if (char === "\n" || char === "\r") return null;
+      out += char;
+      if (char === quote) quote = null;
+      continue;
     }
-  );
-  return out;
+    if (char === '"' || char === "'") {
+      quote = char;
+      out += char;
+      continue;
+    }
+    if (char === "/" && css[index + 1] === "*") {
+      const end = css.indexOf("*/", index + 2);
+      if (end === -1) return null;
+      index = end + 1;
+      continue;
+    }
+    out += char;
+  }
+  return quote === null ? out : null;
+}
+
+/** Remove whole @import statements, respecting quoted strings, or fail closed. */
+function stripCssImports(css: string): string | null {
+  let out = "";
+  let index = 0;
+  let quote: string | null = null;
+  while (index < css.length) {
+    const char = css[index];
+    if (quote !== null) {
+      out += char;
+      if (char === quote) quote = null;
+      index += 1;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      out += char;
+      index += 1;
+      continue;
+    }
+    if (
+      char === "@" &&
+      /^@import(?![A-Za-z0-9_-])/i.test(css.slice(index, index + 8))
+    ) {
+      let end = index + 7;
+      let importQuote: string | null = null;
+      for (; end < css.length; end += 1) {
+        const inner = css[end];
+        if (importQuote !== null) {
+          if (inner === importQuote) importQuote = null;
+          continue;
+        }
+        if (inner === '"' || inner === "'") {
+          importQuote = inner;
+          continue;
+        }
+        if (inner === ";") {
+          end += 1;
+          break;
+        }
+        if (inner === "{" || inner === "}") return null;
+      }
+      index = end;
+      continue;
+    }
+    out += char;
+    index += 1;
+  }
+  return quote === null ? out : null;
+}
+
+function isSafeCssUrlTarget(value: string): boolean {
+  if (value.startsWith("#")) {
+    return value.length > 1 && !/[\s"'()\\<>]/.test(value.slice(1));
+  }
+  return isSafeDataUrl(value);
+}
+
+/**
+ * Parse every url() function after comments/escapes are handled. Internal
+ * fragments and safe data URLs are kept verbatim; any other target becomes
+ * "none". Unclosed or malformed url() syntax fails the whole stylesheet.
+ */
+function sanitizeCssUrls(css: string): string | null {
+  let out = "";
+  let index = 0;
+  let quote: string | null = null;
+  while (index < css.length) {
+    const char = css[index];
+    if (quote !== null) {
+      out += char;
+      if (char === quote) quote = null;
+      index += 1;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      out += char;
+      index += 1;
+      continue;
+    }
+    if (
+      (char === "u" || char === "U") &&
+      (index === 0 || !/[A-Za-z0-9_-]/.test(css[index - 1])) &&
+      css.slice(index, index + 3).toLowerCase() === "url"
+    ) {
+      let cursor = index + 3;
+      while (cursor < css.length && /\s/.test(css[cursor])) cursor += 1;
+      if (css[cursor] === "(") {
+        cursor += 1;
+        while (cursor < css.length && /\s/.test(css[cursor])) cursor += 1;
+        let target = "";
+        if (css[cursor] === '"' || css[cursor] === "'") {
+          const targetQuote = css[cursor];
+          cursor += 1;
+          const start = cursor;
+          while (cursor < css.length && css[cursor] !== targetQuote) cursor += 1;
+          if (cursor >= css.length) return null;
+          target = css.slice(start, cursor);
+          cursor += 1;
+          while (cursor < css.length && /\s/.test(css[cursor])) cursor += 1;
+          if (css[cursor] !== ")") return null;
+          cursor += 1;
+        } else {
+          const start = cursor;
+          while (cursor < css.length && css[cursor] !== ")") cursor += 1;
+          if (cursor >= css.length) return null;
+          const raw = css.slice(start, cursor);
+          cursor += 1;
+          target = raw.trim();
+          if (/[\s"'()\\]/.test(target)) return null;
+        }
+        if (isSafeCssUrlTarget(target.trim())) out += css.slice(index, cursor);
+        else out += "none";
+        index = cursor;
+        continue;
+      }
+    }
+    out += char;
+    index += 1;
+  }
+  return quote === null ? out : null;
+}
+
+function sanitizeCss(css: string): string | null {
+  const normalized = normalizeCssForSanitizing(css);
+  if (normalized === null) return null;
+  const withoutImports = stripCssImports(normalized);
+  if (withoutImports === null) return null;
+  const cleaned = sanitizeCssUrls(withoutImports);
+  if (cleaned === null) return null;
+  if (/@import\b/i.test(cleaned)) return null;
+  if (/(?:javascript|vbscript)\s*:/i.test(cleaned)) return null;
+  if (/expression\s*\(/i.test(cleaned)) return null;
+  if (/(?:^|[^a-z0-9-])(?:-webkit-)?image-set\s*\(/i.test(cleaned)) return null;
+  if (/(?:^|[^a-z0-9-])src\s*\(/i.test(cleaned)) return null;
+  if (/(?:https?|ftp):\/\//i.test(cleaned)) return null;
+  return cleaned;
 }
 
 function sanitizeAttributeValue(name: string, value: string): string | null {
@@ -178,9 +333,14 @@ function sanitizeAttributeValue(name: string, value: string): string | null {
     return null;
   }
 
-  if (/url\s*\(|@import|expression\s*\(|javascript\s*:|vbscript\s*:/i.test(value)) {
+  if (
+    local === "style" ||
+    value.includes("\\") ||
+    value.includes("/*") ||
+    /url\s*\(|@import|expression\s*\(|javascript\s*:|vbscript\s*:/i.test(value)
+  ) {
     const cleaned = sanitizeCss(value);
-    if (/(?:javascript|vbscript)\s*:/i.test(cleaned)) return null;
+    if (cleaned === null) return null;
     return cleaned;
   }
 
@@ -208,7 +368,8 @@ function sanitizeElementTree(root: Element): void {
     if (tag === "style") {
       const css = element.textContent ?? "";
       const cleanedCss = sanitizeCss(css);
-      if (cleanedCss !== css) element.textContent = cleanedCss;
+      if (cleanedCss === null) element.textContent = "";
+      else if (cleanedCss !== css) element.textContent = cleanedCss;
     }
   }
 }
@@ -470,17 +631,32 @@ export function sanitizeSvg(svgText: string | Document | Element): string {
   return out;
 }
 
+interface DocCacheEntry {
+  text: string;
+  preview?: { text: string; layers: SvgLayer[] };
+}
+
 interface DocCache {
-  serialized: Map<string, string>;
-  previews: Map<string, { text: string; layers: SvgLayer[] }>;
+  entries: Map<string, DocCacheEntry>;
+  bytes: number;
 }
 
 const DOC_CACHES = new WeakMap<SvgDocument, DocCache>();
+const DOC_CACHE_ENTRY_LIMIT = 2;
+const DOC_CACHE_BYTE_LIMIT = 24 * 1024 * 1024;
+const RECENT_SANITIZED_LIMIT = 4;
+const RECENT_SANITIZED_BYTE_LIMIT = 24 * 1024 * 1024;
+
+// JS strings are UTF-16; charging two bytes per code unit conservatively
+// estimates in-memory bytes for both caches below.
+function textByteWeight(text: string): number {
+  return text.length * 2;
+}
 
 function docCacheFor(doc: SvgDocument): DocCache {
   let cache = DOC_CACHES.get(doc);
   if (!cache) {
-    cache = { serialized: new Map<string, string>(), previews: new Map() };
+    cache = { entries: new Map<string, DocCacheEntry>(), bytes: 0 };
     DOC_CACHES.set(doc, cache);
   }
   return cache;
@@ -494,25 +670,73 @@ function hiddenKey(doc: SvgDocument, hidden: ReadonlySet<string>): string {
   return ids.join("\u0000");
 }
 
-function setBounded<K, V>(cache: Map<K, V>, key: K, value: V): void {
-  cache.delete(key);
-  cache.set(key, value);
-  while (cache.size > 64) {
-    const oldest = cache.keys().next().value;
-    if (oldest === undefined) break;
-    cache.delete(oldest);
+function touchDocCacheEntry(cache: DocCache, key: string): DocCacheEntry | undefined {
+  const entry = cache.entries.get(key);
+  if (entry !== undefined) {
+    cache.entries.delete(key);
+    cache.entries.set(key, entry);
+  }
+  return entry;
+}
+
+function dropOldestDocCacheEntry(cache: DocCache): void {
+  const oldestKey = cache.entries.keys().next().value;
+  if (oldestKey === undefined) return;
+  const oldest = cache.entries.get(oldestKey);
+  cache.entries.delete(oldestKey);
+  if (oldest !== undefined) cache.bytes -= textByteWeight(oldest.text);
+}
+
+function rememberDocCacheEntry(cache: DocCache, key: string, text: string): void {
+  const existing = cache.entries.get(key);
+  if (existing !== undefined) {
+    cache.entries.delete(key);
+    cache.bytes -= textByteWeight(existing.text);
+  }
+  const bytes = textByteWeight(text);
+  if (bytes > DOC_CACHE_BYTE_LIMIT) return;
+  cache.entries.set(key, { text });
+  cache.bytes += bytes;
+  while (
+    cache.entries.size > DOC_CACHE_ENTRY_LIMIT ||
+    cache.bytes > DOC_CACHE_BYTE_LIMIT
+  ) {
+    dropOldestDocCacheEntry(cache);
   }
 }
 
 /** Recently produced safe strings that do not need to be sanitized again. */
-const SANITIZED_OUTPUTS = new Set<string>();
+const SANITIZED_OUTPUTS = new Map<string, number>();
+let sanitizedOutputBytes = 0;
 
 function rememberSanitized(text: string): void {
-  if (SANITIZED_OUTPUTS.size >= 256) {
-    const oldest = SANITIZED_OUTPUTS.values().next().value;
-    if (oldest !== undefined) SANITIZED_OUTPUTS.delete(oldest);
+  const previous = SANITIZED_OUTPUTS.get(text);
+  if (previous !== undefined) {
+    SANITIZED_OUTPUTS.delete(text);
+    sanitizedOutputBytes -= previous;
   }
-  SANITIZED_OUTPUTS.add(text);
+  const bytes = textByteWeight(text);
+  if (bytes > RECENT_SANITIZED_BYTE_LIMIT) return;
+  SANITIZED_OUTPUTS.set(text, bytes);
+  sanitizedOutputBytes += bytes;
+  while (
+    SANITIZED_OUTPUTS.size > RECENT_SANITIZED_LIMIT ||
+    sanitizedOutputBytes > RECENT_SANITIZED_BYTE_LIMIT
+  ) {
+    const oldest = SANITIZED_OUTPUTS.keys().next().value;
+    if (oldest === undefined) break;
+    const oldestBytes = SANITIZED_OUTPUTS.get(oldest) ?? 0;
+    SANITIZED_OUTPUTS.delete(oldest);
+    sanitizedOutputBytes -= oldestBytes;
+  }
+}
+
+function wasSanitized(text: string): boolean {
+  const bytes = SANITIZED_OUTPUTS.get(text);
+  if (bytes === undefined) return false;
+  SANITIZED_OUTPUTS.delete(text);
+  SANITIZED_OUTPUTS.set(text, bytes);
+  return true;
 }
 
 /**
@@ -525,12 +749,8 @@ export function serializeSvgWithHidden(
 ): string {
   const cache = docCacheFor(doc);
   const key = hiddenKey(doc, hidden);
-  const hit = cache.serialized.get(key);
-  if (hit !== undefined) {
-    cache.serialized.delete(key);
-    cache.serialized.set(key, hit);
-    return hit;
-  }
+  const hit = touchDocCacheEntry(cache, key);
+  if (hit !== undefined) return hit.text;
 
   const clone = doc.root.cloneNode(true) as Element;
   const layerElements = directLayerElements(clone);
@@ -540,7 +760,7 @@ export function serializeSvgWithHidden(
   }
   sanitizeElementTree(clone);
   const out = new XMLSerializer().serializeToString(clone);
-  setBounded(cache.serialized, key, out);
+  rememberDocCacheEntry(cache, key, out);
   rememberSanitized(out);
   return out;
 }
@@ -555,15 +775,20 @@ export function getSvgLayerPreview(
 ): { text: string; layers: SvgLayer[] } {
   const cache = docCacheFor(doc);
   const key = hiddenKey(doc, hidden);
-  const hit = cache.previews.get(key);
+  const hit = touchDocCacheEntry(cache, key);
   if (hit !== undefined) {
-    cache.previews.delete(key);
-    cache.previews.set(key, hit);
-    return hit;
+    if (hit.preview === undefined) {
+      hit.preview = { text: hit.text, layers: doc.layers };
+    }
+    return hit.preview;
   }
-  const preview = { text: serializeSvgWithHidden(doc, hidden), layers: doc.layers };
-  setBounded(cache.previews, key, preview);
-  return preview;
+  const text = serializeSvgWithHidden(doc, hidden);
+  const inserted = cache.entries.get(key);
+  if (inserted !== undefined) {
+    inserted.preview = { text: inserted.text, layers: doc.layers };
+    return inserted.preview;
+  }
+  return { text, layers: doc.layers };
 }
 
 /**
@@ -588,7 +813,7 @@ export function extractSvgLayer(
 /** Build a Blob that is always safe to hand to an <img>/object URL. */
 export function renderSvgBlob(svgText: string): Blob {
   let text = svgText;
-  if (!SANITIZED_OUTPUTS.has(svgText)) {
+  if (!wasSanitized(svgText)) {
     text = sanitizeSvg(svgText);
   }
   return new Blob([text], { type: "image/svg+xml" });
