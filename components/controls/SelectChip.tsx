@@ -3,6 +3,7 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "lucide-react";
+import { useBackLayer } from "@/components/app/BackStackProvider";
 import { Z_LAYERS } from "@/lib/client/z";
 import { cn } from "@/lib/utils";
 
@@ -73,6 +74,9 @@ export function SelectChip<T extends string>({
   const triggerRef = React.useRef<HTMLButtonElement>(null);
   const listboxRef = React.useRef<HTMLDivElement>(null);
   const typeaheadRef = React.useRef({ query: "", at: 0 });
+
+  // Android back closes an open list before any enclosing Modal.
+  useBackLayer(React.useId(), listOpen, () => setListOpen(false));
 
   const current = options.find((option) => option.value === value);
 

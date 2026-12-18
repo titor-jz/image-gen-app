@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { X } from "lucide-react";
+import { useBackLayer } from "@/components/app/BackStackProvider";
 import { useBodyScrollLock } from "@/components/ui/scroll-lock";
 import { Z_LAYERS } from "@/lib/client/z";
 import { cn } from "@/lib/utils";
@@ -45,6 +46,8 @@ export function Modal({
   // Base UI's own scroll lock is disabled below (modal="trap-focus") so the
   // module-level refcounted lock is the single source of truth for body style.
   useBodyScrollLock(open);
+  // Android back closes this modal after any layer registered above it.
+  useBackLayer(React.useId(), open, () => onOpenChange(false));
 
   const layer = zIndex ?? Z_LAYERS.modal;
   const nameProps = ariaLabel
