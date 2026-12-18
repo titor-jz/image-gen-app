@@ -118,6 +118,90 @@ describe("client storage", () => {
     expect(s1.readProfiles().map((p) => p.id)).toEqual(["a", "b", "c", "d"]);
   });
 
+  it("[DATA-12] three-way merge drops remote deletions but keeps local edits and additions", () => {
+    const mem = memoryStorage();
+    const s1 = createStorage(mem);
+    const s2 = createStorage(mem);
+    const a = profile("a");
+    const b = profile("b");
+    const d = profile("d");
+    s1.writeProfiles([a, b, d]);
+    s1.readProfiles();
+    s2.readProfiles();
+    s2.writeProfiles([a]);
+    const editedD = profile("d", { name: "本地修改" });
+    const c = profile("c");
+    s1.writeProfiles([a, b, editedD, c]);
+    expect(s1.readProfiles()).toEqual([a, editedD, c]);
+  });
+
+  it("[DATA-12] after a storage event the next merge still picks up remote additions without a subscriber re-read", () => {
+    const target = new EventTarget();
+    vi.stubGlobal("window", target);
+    const mem = memoryStorage();
+    const s1 = createStorage(mem);
+    const s2 = createStorage(mem);
+    const a = profile("a");
+    const b = profile("b");
+    s1.writeProfiles([a, b]);
+    s1.readProfiles();
+    s2.readProfiles();
+    s2.writeProfiles([a, b, profile("c")]);
+    const handler = vi.fn();
+    s1.subscribe(handler);
+
+    fireStorageEvent(target, STORAGE_KEYS.profiles);
+    expect(handler).toHaveBeenCalledTimes(1);
+
+    s1.writeProfiles([a, b, profile("d")]);
+    expect(s1.readProfiles().map((p) => p.id)).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("[DATA-12] a key=null storage clear refreshes the baseline and does not resurrect cleared profiles", () => {
+    const target = new EventTarget();
+    vi.stubGlobal("window", target);
+    const mem = memoryStorage();
+    const s = createStorage(mem);
+    const a = profile("a");
+    const b = profile("b");
+    s.writeProfiles([a, b]);
+    s.readProfiles();
+    const handler = vi.fn();
+    s.subscribe(handler);
+
+    mem.clear();
+    fireStorageEvent(target, null);
+    expect(handler).toHaveBeenCalledTimes(1);
+
+    s.writeProfiles([a, b]);
+    expect(s.readProfiles()).toEqual([]);
+
+    const fresh = profile("fresh");
+    s.writeProfiles([fresh]);
+    expect(s.readProfiles()).toEqual([fresh]);
+  });
+
+  it("[DATA-12] dispose removes the window storage listener and unsubscribes idempotently", () => {
+    const target = new EventTarget();
+    const add = vi.spyOn(target, "addEventListener");
+    const remove = vi.spyOn(target, "removeEventListener");
+    vi.stubGlobal("window", target);
+    const mem = memoryStorage();
+    const s = createStorage(mem);
+    expect(add).toHaveBeenCalledWith("storage", expect.any(Function));
+    const storageListener = add.mock.calls.find((call) => call[0] === "storage")?.[1];
+    const handler = vi.fn();
+    s.subscribe(handler);
+
+    s.dispose();
+    s.dispose();
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(remove).toHaveBeenCalledWith("storage", storageListener);
+    fireStorageEvent(target, STORAGE_KEYS.profiles);
+    s.writeProfiles([profile("after-dispose")]);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
   it("[DATA-13] backend.setItem throwing QuotaExceededError raises StorageWriteError and reports once", () => {
     const reported: unknown[] = [];
     setStorageErrorReporter((event) => reported.push(event));

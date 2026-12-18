@@ -79,7 +79,7 @@ export type ClientStorage = {
   readOptimizeConfig(): OptimizeConfig; writeOptimizeConfig(config: OptimizeConfig): void; readSettings(): AppSettings; writeSettings(settings: AppSettings): void;
   readTheme(): Theme; writeTheme(theme: Theme): void; readNodeCapabilities(): Record<string, NodeCapability>; writeNodeCapabilities(map: Record<string, NodeCapability>): void;
   readNodeSizeCapabilities(): Record<string, NodeSizeCapability>; writeNodeSizeCapabilities(map: Record<string, NodeSizeCapability>): void;
-  readLegacyAndMigrate(profiles: ApiProfile[]): { createdDefaultProfile: boolean; migratedOptimize: boolean }; subscribe(handler: () => void): () => void; remove(key: string): void;
+  readLegacyAndMigrate(profiles: ApiProfile[]): { createdDefaultProfile: boolean; migratedOptimize: boolean }; subscribe(handler: () => void): () => void; remove(key: string): void; dispose(): void;
 };
 export type CreateStorageOptions = { onError?: StorageErrorReporter };
 
@@ -100,7 +100,12 @@ function mergeProfiles(base: ApiProfile[], latest: ApiProfile[], incoming: ApiPr
     else if (before && sameProfile(inc, before)) out.push(p);
     else out.push(inc);
   }
-  for (const p of incoming) if (!latestById.has(p.id)) out.push(p);
+  for (const p of incoming) {
+    if (latestById.has(p.id)) continue;
+    const before = baseById.get(p.id);
+    // Unchanged since our base and gone remotely: this is a remote deletion, not a local add. Local edits/adds survive.
+    if (!before || !sameProfile(p, before)) out.push(p);
+  }
   return out;
 }
 
@@ -108,6 +113,10 @@ export function createStorage(backend: Storage, options?: CreateStorageOptions):
   const report: StorageErrorReporter = options?.onError ?? reportStorageError;
   const listeners = new Set<() => void>();
   let profilesBaseline: string | null | undefined;
+  let profilesObserved: string | null | undefined;
+  // profilesBaseline is the snapshot the local view is based on (merge ancestor).
+  // profilesObserved is the newest backend snapshot (read/write/storage event) and
+  // is refreshed by events without discarding the ancestor needed for merging.
 
   const notify = (): void => {
     for (const handler of Array.from(listeners)) {
@@ -147,6 +156,7 @@ export function createStorage(backend: Storage, options?: CreateStorageOptions):
   function readProfiles(): ApiProfile[] {
     const result = parseStored(PROFILES_KEY, profilesSchema);
     profilesBaseline = result.raw;
+    profilesObserved = result.raw;
     return result.value ?? [];
   }
 
@@ -154,12 +164,14 @@ export function createStorage(backend: Storage, options?: CreateStorageOptions):
     let incoming: ApiProfile[];
     try { incoming = profilesSchema.parse(input); } catch (error) { report({ key: PROFILES_KEY, kind: "write", error }); throw new StorageWriteError(PROFILES_KEY, error); }
     const latestRaw = readRaw(PROFILES_KEY);
-    if (profilesBaseline !== undefined && latestRaw !== profilesBaseline) {
-      incoming = mergeProfiles(profilesFromRaw(profilesBaseline), profilesFromRaw(latestRaw), incoming);
+    profilesObserved = latestRaw;
+    if (profilesBaseline !== undefined && profilesObserved !== profilesBaseline) {
+      incoming = mergeProfiles(profilesFromRaw(profilesBaseline), profilesFromRaw(profilesObserved), incoming);
     }
     const serialized = JSON.stringify(incoming);
     try { backend.setItem(PROFILES_KEY, serialized); } catch (error) { report({ key: PROFILES_KEY, kind: "write", error }); throw new StorageWriteError(PROFILES_KEY, error); }
     profilesBaseline = serialized;
+    profilesObserved = serialized;
     notify();
   }
 
@@ -224,18 +236,30 @@ export function createStorage(backend: Storage, options?: CreateStorageOptions):
     notify();
   }
 
-  function subscribe(handler: () => void): () => void { listeners.add(handler); return () => { listeners.delete(handler); }; }
+  let disposed = false;
+  const onStorage = (event: StorageEvent): void => {
+    if (event.key !== null && !ALL_KEYS.has(event.key)) return;
+    if (event.key === null || event.key === PROFILES_KEY) profilesObserved = readRaw(PROFILES_KEY);
+    notify();
+  };
+  const storageTarget = typeof window !== "undefined" && typeof window.addEventListener === "function" ? window : null;
+  storageTarget?.addEventListener("storage", onStorage);
 
-  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-    window.addEventListener("storage", (event: StorageEvent) => {
-      if (event.key !== null && !ALL_KEYS.has(event.key)) return;
-      if (event.key === null || event.key === PROFILES_KEY) profilesBaseline = undefined;
-      notify();
-    });
+  function subscribe(handler: () => void): () => void {
+    if (disposed) return () => {};
+    listeners.add(handler);
+    return () => { listeners.delete(handler); };
+  }
+
+  function dispose(): void {
+    if (disposed) return;
+    disposed = true;
+    listeners.clear();
+    storageTarget?.removeEventListener("storage", onStorage);
   }
 
   return {
-    readProfiles, writeProfiles, readTheme, writeTheme, writeSettings, readLegacyAndMigrate, subscribe, remove,
+    readProfiles, writeProfiles, readTheme, writeTheme, writeSettings, readLegacyAndMigrate, subscribe, remove, dispose,
     readActiveId: () => readRaw(ACTIVE_KEY) ?? "", writeActiveId: (id) => writeRaw(ACTIVE_KEY, id),
     readOptimizeConfig: () => parseStored(OPTIMIZE_KEY, optimizeConfigSchema).value ?? { ...EMPTY_OPTIMIZE_CONFIG },
     writeOptimizeConfig: (config) => writeParsed(OPTIMIZE_KEY, optimizeConfigSchema, config),
