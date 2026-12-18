@@ -12,9 +12,10 @@
  * - 'runStandardGeneration(input, ctx)' 是便捷封装：异步成功返回 async，否则直接 await attempt.run(ctx.signal)；
  *   plan 的测试（含 SRV-11 的 200 直出图）都按这个默认行为断言。
  */
+import { bananaNativeUrl, buildBananaPayload } from "../core/banana";
 import { ApiError, ERROR_MESSAGES, ERROR_STATUS } from "../core/errors";
 import type { ErrorCode } from "../core/errors";
-import { assembleStandardPrompt } from "../core/prompts";
+import { assembleBananaPrompt, assembleStandardPrompt } from "../core/prompts";
 import {
   qualityParam,
   sniffImageMime,
@@ -25,6 +26,7 @@ import { upstreamUrlError } from "./guard";
 import { HttpError, buildMultipart } from "./http";
 import type { HttpClient, HttpResponse, MultipartPart } from "./http";
 import type { Env } from "./env";
+import { envInt } from "./env";
 import type { GenerateInput } from "../core/schema";
 import {
   relayRequestIdFromHeaders,
@@ -165,10 +167,14 @@ function upstreamFailureDetail(status: number, bytes: Uint8Array): string {
         const nested = parsed.error;
         if (isRecord(nested) && typeof nested.message === "string" && nested.message.trim()) {
           message = nested.message;
+        } else if (isRecord(nested) && typeof nested.detail === "string" && nested.detail.trim()) {
+          message = nested.detail;
         } else if (typeof nested === "string" && nested.trim()) {
           message = nested;
         } else if (typeof parsed.message === "string" && parsed.message.trim()) {
           message = parsed.message;
+        } else if (typeof parsed.detail === "string" && parsed.detail.trim()) {
+          message = parsed.detail;
         }
       } else if (typeof parsed === "string" && parsed.trim()) {
         message = parsed;
@@ -489,14 +495,161 @@ export async function runStandardGeneration(
   return attempt;
 }
 
-/** Task 11 的占位声明：Task 11 替换为真实香蕉管线实现。 */
+/** 香蕉参考图/蒙版只接受这四种位图 MIME（请求侧不嗅探，以声明为准）。 */
+const BANANA_REFERENCE_MIMES: ReadonlySet<string> = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+]);
+
+/** 校验原始输入并组装 Gemini 原生请求体；Task 14 的旧 JSON 入口也复用这个纯函数。 */
+export function buildBananaPayloadFor(input: GenerateInput): Record<string, unknown> {
+  const { meta, images } = input;
+  validateGenerateRules(meta, images.length, input.mask !== undefined);
+
+  const refs: Array<{ mime: string; base64: string }> = [];
+  for (let index = 0; index < images.length; index++) {
+    const image = images[index];
+    const mime = image.mime.trim().toLowerCase();
+    if (!BANANA_REFERENCE_MIMES.has(mime)) {
+      throw new ApiError(
+        "REQ_BAD_FORMAT",
+        "第 " + (index + 1) + " 张参考图格式不支持，仅支持 PNG、JPEG、WebP 或 GIF",
+      );
+    }
+    if (image.bytes.length === 0) {
+      throw new ApiError("REQ_BAD_FORMAT", "第 " + (index + 1) + " 张参考图为空文件");
+    }
+    refs.push({ mime, base64: bytesToBase64(image.bytes) });
+  }
+
+  let mask: { mime: string; base64: string } | undefined;
+  if (input.mask !== undefined) {
+    const mime = input.mask.mime.trim().toLowerCase();
+    if (!BANANA_REFERENCE_MIMES.has(mime)) {
+      throw new ApiError("REQ_BAD_FORMAT", "蒙版格式不支持，仅支持 PNG、JPEG、WebP 或 GIF");
+    }
+    if (input.mask.bytes.length === 0) {
+      throw new ApiError("REQ_BAD_FORMAT", "蒙版为空文件");
+    }
+    mask = { mime, base64: bytesToBase64(input.mask.bytes) };
+  }
+
+  const labels = validLabels(meta.refLabels, images.length);
+  const svgLayer = Boolean(meta.banana?.svgLayer);
+  const transparent = Boolean(meta.banana?.transparent) && !svgLayer;
+  const prompt = assembleBananaPrompt(meta.prompt, {
+    labels,
+    hasMask: input.mask !== undefined,
+    brandColor: meta.banana?.brandColor,
+    brandFont: meta.banana?.brandFont,
+  });
+  return buildBananaPayload({
+    prompt,
+    quality: meta.quality,
+    size: meta.size,
+    transparent,
+    svgLayer,
+    refs,
+    ...(mask ? { mask } : {}),
+  });
+}
+
+function bananaTimeoutError(timeoutMs: number): ApiError {
+  const seconds = Math.max(1, Math.round(timeoutMs / 1000));
+  return new ApiError(
+    "TASK_TIMEOUT",
+    "上游超过 " + seconds + "s 未返回，请重试或调大 BANANA_TIMEOUT_MS",
+  );
+}
+
+function bananaImagesFromPayload(payload: unknown): GeneratedImage[] {
+  const images: GeneratedImage[] = [];
+  if (!isRecord(payload) || !Array.isArray(payload.candidates)) return images;
+  for (const candidate of payload.candidates) {
+    if (!isRecord(candidate) || !isRecord(candidate.content)) continue;
+    const parts = candidate.content.parts;
+    if (!Array.isArray(parts)) continue;
+    for (const part of parts) {
+      if (!isRecord(part)) continue;
+      const inline = part.inlineData ?? part.inline_data;
+      if (inline === undefined) continue;
+      if (!isRecord(inline) || typeof inline.data !== "string") {
+        throw new ApiError("GEN_UPSTREAM_BAD_RESPONSE");
+      }
+      const b64 = inline.data.replace(/\s+/g, "");
+      if (!b64 || b64.length % 4 === 1 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) {
+        throw new ApiError("GEN_UPSTREAM_BAD_RESPONSE");
+      }
+      let binary: string;
+      try {
+        binary = atob(b64);
+      } catch {
+        throw new ApiError("GEN_UPSTREAM_BAD_RESPONSE");
+      }
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      const mime = sniffImageMime(bytes);
+      if (!mime) throw new ApiError("GEN_UPSTREAM_BAD_RESPONSE");
+      images.push({ b64_json: b64, mime });
+    }
+  }
+  return images;
+}
+
+/** 香蕉原生（Gemini generateContent）同步管线：一次请求，无异步轮询、重试或缓存。 */
 export async function runBananaGeneration(
   input: GenerateInput,
   ctx: GenerationContext,
 ): Promise<BananaOutcome> {
-  void input;
-  void ctx;
-  throw new ApiError("UNKNOWN", "香蕉生成管线尚未实现（Task 11）");
+  const payload = buildBananaPayloadFor(input);
+  const startedAt = ctx.now();
+  const timeoutMs = timeoutBudget(
+    ctx.env,
+    "banana",
+    envInt(ctx.env, "BANANA_TIMEOUT_MS", 55_000),
+    startedAt,
+    ctx.now(),
+  );
+  if (timeoutMs <= 0) throw bananaTimeoutError(timeoutMs);
+  const url = bananaNativeUrl(ctx.upstream.baseURL, input.meta.model);
+  const apiKey = ctx.upstream.apiKey;
+  let response: HttpResponse;
+  try {
+    response = await ctx.http.request(url, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + apiKey,
+        "x-goog-api-key": apiKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(payload),
+      ...(ctx.upstream.proxyUrl ? { proxyUrl: ctx.upstream.proxyUrl } : {}),
+      timeoutMs,
+      signal: ctx.signal,
+    });
+  } catch (error) {
+    if (error instanceof HttpError) {
+      if (error.code === "ABORTED") throw error;
+      if (error.code === "TIMEOUT") throw bananaTimeoutError(timeoutMs);
+      if (error.code === "NETWORK") throw new ApiError("GEN_UPSTREAM_NETWORK");
+      throw new ApiError("GEN_UPSTREAM_BAD_RESPONSE");
+    }
+    if (error instanceof ApiError) throw error;
+    if (ctx.signal.aborted) throw new HttpError("ABORTED");
+    throw new ApiError("UNKNOWN");
+  }
+  assertUpstreamOk(response);
+  const images = bananaImagesFromPayload(parseJsonResponse(response));
+  if (images.length === 0) {
+    throw new ApiError(
+      "GEN_UPSTREAM_BAD_RESPONSE",
+      "上游返回成功但没有图片（promptFeedback 可能拦截了这次请求）",
+    );
+  }
+  const requestId = relayRequestIdFromHeaders(response.headers);
+  return { kind: "images", images, ...(requestId ? { requestId } : {}) };
 }
 
 export function toErrorFrame(err: unknown): ErrorFrame {
