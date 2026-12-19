@@ -5,7 +5,6 @@ import type { HttpClient, HttpRequestInit, HttpResponse } from "@/lib/server/htt
 import { ApiError, ERROR_STATUS, getErrorMessage } from "@/lib/core/errors";
 import {
   beginStandardGeneration,
-  runBananaGeneration,
   runStandardGeneration,
   streamNdjson,
   toErrorFrame,
@@ -688,12 +687,5 @@ describe("beginStandardGeneration (T14 helper)", () => {
     expect(calls[1].init.body).toBe(calls[0].init.body);
     await reader.cancel();
     expect(calls[1].init.signal?.aborted).toBe(true);
-  });
-});
-
-describe("banana placeholder", () => {
-  it("is declared for Task 11 and throws a typed ApiError until implemented", async () => {
-    const err = await rejectionFrom(runBananaGeneration(input({ mode: "banana", model: "nano-banana" }), ctx(mockHttp([]).http)));
-    expect(err).toBeInstanceOf(ApiError);
   });
 });

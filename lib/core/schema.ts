@@ -165,8 +165,8 @@ function decodeLegacyReference(item: string | { mime: string; b64: string }): {
 /**
  * 旧 /api/banana/generate JSON 兼容适配。
  *
- * - 旧客户端已在 prompt 里拼好图例/品牌前缀（以及服务端旧逻辑会补的 mask 句子），
- *   这里不能再次加前缀，也不尝试剥离；meta.refLabels 设为 []。
+ * - 旧客户端发送的是用户原文（不含蒙版前缀）；蒙版前缀由 buildBananaPayloadFor 经
+ *   assembleBananaPrompt 在服务端补且只补一次，这里不加也不剥离；meta.refLabels 设为 []。
  * - promptLength 完全忽略，只按真实 prompt 长度校验（SRV-07/SRV-33）。
  * - 最后用共享 validateGenerateRules 校验完整规则（模型 tier、SVG、mask 等）。
  */
