@@ -359,7 +359,9 @@ describe("references", () => {
     const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:ok");
     await hydrated();
     prepareMock.mockRejectedValueOnce(new Error("bad file")).mockResolvedValueOnce(prepared("ok"));
-    await expect(useSettingsStore.getState().addReferences([makeFile("bad.png"), makeFile("ok.png")])).resolves.toBeUndefined();
+    await expect(useSettingsStore.getState().addReferences([makeFile("bad.png"), makeFile("ok.png")])).resolves.toEqual({
+      errors: ["无法读取这张图片，请换一张 JPG / PNG / WEBP"],
+    });
     const refs = useSettingsStore.getState().references;
     expect(refs).toHaveLength(1);
     expect(refs[0]).toMatchObject({ label: 1, fileName: "ok.png", previewUrl: "blob:ok" });

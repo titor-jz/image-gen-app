@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import { subscribeWithSelector } from "zustand/middleware";
 import type { HistoryRecordV5, ResultMeta } from "@/lib/client/db";
-import { prepareReference, type ReferenceQuality } from "@/lib/client/images";
+import type { ReferenceQuality } from "@/lib/client/images";
+import { MAX_REFERENCES, prepareReferences } from "@/lib/client/reference-input";
 import {
   DEFAULT_SETTINGS,
   EMPTY_OPTIMIZE_CONFIG,
@@ -11,7 +12,7 @@ import {
   type OptimizeConfig,
 } from "@/lib/client/storage";
 import type { ErrorCode } from "@/lib/core/errors";
-import { MAX_REFERENCE_IMAGES, type AspectRatio, type GenerateMode, type OutputFormat, type Quality } from "@/lib/core/rules";
+import type { AspectRatio, GenerateMode, OutputFormat, Quality } from "@/lib/core/rules";
 import type { GenerateResult } from "@/lib/types";
 
 export type ReferenceItem = {
@@ -102,7 +103,7 @@ export type SettingsState = {
   setBananaSvgLayer: (value: boolean) => void;
   setBananaBrandColor: (value: string) => void;
   setBananaBrandFont: (value: string) => void;
-  addReferences: (files: File[]) => Promise<void>;
+  addReferences: (files: File[]) => Promise<{ errors: string[] }>;
   removeReference: (id: string) => void;
   setPrimaryRef: (id: string | null) => void;
   applyHistorySettings: (record: HistoryRecordV5) => void;
@@ -422,31 +423,30 @@ export const useSettingsStore = create<SettingsState>()(subscribeWithSelector((s
   setBananaBrandColor: (value) => set({ bananaBrandColor: value }),
   setBananaBrandFont: (value) => set({ bananaBrandFont: value }),
   addReferences: async (files) => {
-    const remaining = Math.max(0, MAX_REFERENCE_IMAGES - get().references.length);
-    const accepted = files.slice(0, remaining);
-    const added: ReferenceItem[] = [];
-    for (const file of accepted) {
-      try {
-        const prepared = await prepareReference(file, get().refQuality);
-        const previewUrl = typeof URL !== "undefined" && typeof URL.createObjectURL === "function"
-          ? URL.createObjectURL(prepared.blob)
-          : "";
-        added.push({
-          id: newReferenceId(),
-          label: 0,
-          blob: prepared.blob,
-          mime: prepared.mime,
-          width: prepared.width,
-          height: prepared.height,
-          sha256: prepared.sha256,
-          previewUrl,
-          fileName: file.name,
-        });
-      } catch { /* invalid files are skipped */ }
+    const { references: prepared, errors } = await prepareReferences(files, get().references.length, get().refQuality);
+    const state = get();
+    const capacity = Math.max(0, MAX_REFERENCES - state.references.length);
+    const accepted = prepared.slice(0, capacity);
+    const nextErrors = [...errors];
+    if (accepted.length < prepared.length && !nextErrors.includes(`最多上传 ${MAX_REFERENCES} 张`)) {
+      nextErrors.push(`最多上传 ${MAX_REFERENCES} 张`);
     }
-    if (added.length > 0) {
-      set((state) => ({ references: relabelReferences([...state.references, ...added].slice(0, MAX_REFERENCE_IMAGES)) }));
-    }
+    if (accepted.length === 0) return { errors: nextErrors };
+    const added: ReferenceItem[] = accepted.map((item) => ({
+      id: newReferenceId(),
+      label: 0,
+      blob: item.blob,
+      mime: item.mime,
+      width: item.width,
+      height: item.height,
+      sha256: item.sha256,
+      previewUrl: typeof URL !== "undefined" && typeof URL.createObjectURL === "function"
+        ? URL.createObjectURL(item.blob)
+        : "",
+      fileName: item.fileName,
+    }));
+    set({ references: relabelReferences([...state.references, ...added]) });
+    return { errors: nextErrors };
   },
   removeReference: (id) => {
     const state = get();
