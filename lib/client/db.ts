@@ -18,6 +18,7 @@ const THUMBS = "thumbs";
 const IN_FLIGHT = "in_flight";
 const META = "meta";
 const MIGRATION_META_KEY = "legacyMigration";
+const SCHEMA_VERSION_META_KEY = "schemaVersion";
 
 /** Parameters stored with a v5 history record (the zero-based engine adds extra fields). */
 export type HistoryParams = GenerateParams & {
@@ -41,6 +42,8 @@ export interface HistoryRecordV5 {
   results: ResultMeta[];
   createdAt: number;
   mode: GenerateMode;
+  /** Number of reference images in the input params.images; the bytes themselves are never stored. */
+  referenceCount: number;
 }
 
 export interface HistoryImageBlob {
@@ -305,18 +308,52 @@ function updatedInFlight(record: InFlightV5, next: InFlightV5, now: number): InF
   return safe;
 }
 
+function hasInlineImageData(value: string): boolean {
+  return /^data:image\//i.test(value.trimStart());
+}
+
+/** Copy plain JSON-like data, dropping whatever fields still carry inline data:image URLs. */
+function stripInlineImageData<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => typeof item !== "string" || !hasInlineImageData(item))
+      .map((item) => stripInlineImageData(item)) as T;
+  }
+  if (value && typeof value === "object") {
+    const proto = Object.getPrototypeOf(value) as object | null;
+    if (proto !== Object.prototype && proto !== null) return value;
+    const source = value as Record<string, unknown>;
+    const copy: Record<string, unknown> = {};
+    for (const [key, child] of Object.entries(source)) {
+      if (typeof child === "string" && hasInlineImageData(child)) continue;
+      copy[key] = stripInlineImageData(child);
+    }
+    return copy as T;
+  }
+  return value;
+}
+
 function prepareBatch(
   record: HistoryRecordV5,
   images: Record<string, { blob: Blob; mime: string; thumb?: Blob }>
 ): PreparedBatch {
   const mode = normalizeMode(record.mode);
+  const inputParams = (record.params ?? {}) as Record<string, unknown>;
+  const inputReferences = Array.isArray(inputParams.images) ? inputParams.images.length : undefined;
+  const params = { ...inputParams };
+  delete params.images;
+  const referenceCount =
+    inputReferences ??
+    (typeof record.referenceCount === "number" && Number.isFinite(record.referenceCount) && record.referenceCount > 0
+      ? Math.floor(record.referenceCount)
+      : 0);
   const imageBlobs: HistoryImageBlob[] = [];
   const thumbBlobs: HistoryImageBlob[] = [];
   const normalizedResults: ResultMeta[] = record.results.map((result) => {
-    const copy: ResultMeta = { ...result };
+    const copy = stripInlineImageData({ ...result }) as Record<string, unknown>;
     // Never persist in-memory payloads: v5 history holds only image ids.
-    delete (copy as Record<string, unknown>).b64_json;
-    delete (copy as Record<string, unknown>).imageUrl;
+    delete copy.b64_json;
+    delete copy.imageUrl;
     const media = images[result.imageId];
     if (media) {
       imageBlobs.push({
@@ -336,10 +373,16 @@ function prepareBatch(
         });
       }
     }
-    return copy;
+    return copy as ResultMeta;
   });
   return {
-    record: { ...record, mode, results: normalizedResults },
+    record: {
+      ...record,
+      mode,
+      params: stripInlineImageData(params) as HistoryParams,
+      referenceCount,
+      results: normalizedResults,
+    },
     imageBlobs,
     thumbBlobs,
   };
@@ -367,15 +410,10 @@ function randomId(): string {
 // A cached promise is scoped to its IDBFactory so separate tests never share data.
 const clientPromises = new WeakMap<object, Promise<ClientDb>>();
 const NO_FACTORY_KEY = {};
-let lastFactory: IDBFactory | undefined;
-let lastMakeThumb: MakeThumb | undefined;
 
 export function createClientDb(deps: ClientDbDeps = {}): Promise<ClientDb> {
   const globalFactory = typeof indexedDB !== "undefined" ? indexedDB : undefined;
   const factory = deps.indexedDB ?? globalFactory;
-  if (factory) lastFactory = factory;
-  const makeThumb = deps.makeThumb ?? deps.makeThumbnail;
-  if (makeThumb) lastMakeThumb = makeThumb;
   const key: object = factory ?? NO_FACTORY_KEY;
   const cached = clientPromises.get(key);
   if (cached) return cached;
@@ -433,6 +471,7 @@ async function openIdbClient(
     const inFlight = db.createObjectStore(IN_FLIGHT, { keyPath: "id" });
     inFlight.createIndex("promptHash", "promptHash");
     db.createObjectStore(META, { keyPath: "key" });
+    request.transaction?.objectStore(META).put({ key: SCHEMA_VERSION_META_KEY, value: 5 });
   });
   request.addEventListener("blocked", () => notify("blocked"));
   const rawDb = await opened;
@@ -746,11 +785,13 @@ class IdbClientDb implements ClientDb {
   }
 
   async releaseInFlight(id: string, owner: string, historyId?: string): Promise<void> {
+    // `historyId` is accepted for signature compatibility only. Release deletes the
+    // lease record, so there is nothing left to update; link history via updateInFlight.
+    void historyId;
     const tx = this.db.transaction(IN_FLIGHT, "readwrite");
     const store = tx.objectStore(IN_FLIGHT);
     const record = await store.get(id);
     if (record && record.leaseOwner === owner) {
-      if (historyId !== undefined) record.historyId = historyId;
       await store.delete(id);
     }
     await tx.done;
@@ -963,9 +1004,10 @@ class MemoryClientDb implements ClientDb {
   }
 
   async releaseInFlight(id: string, owner: string, historyId?: string): Promise<void> {
+    // `historyId` is accepted for signature compatibility only; release deletes the record.
+    void historyId;
     const record = this.inFlight.get(id);
     if (!record || record.leaseOwner !== owner) return;
-    if (historyId !== undefined) record.historyId = historyId;
     this.inFlight.delete(id);
   }
 
@@ -1203,14 +1245,43 @@ async function convertLegacyHistoryRecord(
     results.push(meta as ResultMeta);
     images[imageId] = { blob: decoded.blob, mime: decoded.mime, ...(thumb ? { thumb } : {}) };
   }
+  const legacyParams = (legacy.params ?? {}) as Record<string, unknown>;
+  const legacyReferences = Array.isArray(legacyParams.images) ? legacyParams.images.length : 0;
+  const params = { ...legacyParams };
+  delete params.images;
   const record: HistoryRecordV5 = {
     id: legacy.id,
-    params: (legacy.params ?? {}) as HistoryParams,
+    params: stripInlineImageData(params) as HistoryParams,
     results,
     createdAt: legacy.createdAt,
     mode: normalizeMode(legacy.mode),
+    referenceCount: legacyReferences,
   };
   return { record, images };
+}
+
+function isMigratableLegacyInFlight(row: LegacyInFlightRecord, now: number): boolean {
+  if (row.status !== "pending" && row.status !== "polling") return false;
+  const startedAt = typeof row.startedAt === "number" ? row.startedAt : 0;
+  if (!startedAt) return false;
+  return now - startedAt <= MAX_LEGACY_INFLIGHT_AGE_MS;
+}
+
+async function countRemainingLegacyInFlight(
+  conn: IDBDatabase,
+  db: IdbClientDb,
+  now: number
+): Promise<number> {
+  const rows = (await readAllLegacyInFlight(conn)).filter((row) => isMigratableLegacyInFlight(row, now));
+  if (rows.length === 0) return 0;
+  const tx = db.rawDb.transaction(IN_FLIGHT, "readonly");
+  const store = tx.objectStore(IN_FLIGHT);
+  let remaining = 0;
+  for (const row of rows) {
+    if ((await store.get(row.id)) === undefined) remaining += 1;
+  }
+  await tx.done;
+  return remaining;
 }
 
 async function migrateLegacyInFlight(
@@ -1219,12 +1290,7 @@ async function migrateLegacyInFlight(
   now: number
 ): Promise<void> {
   const rows = await readAllLegacyInFlight(conn);
-  const valid = rows.filter((row) => {
-    if (row.status !== "pending" && row.status !== "polling") return false;
-    const startedAt = typeof row.startedAt === "number" ? row.startedAt : 0;
-    if (!startedAt) return false;
-    return now - startedAt <= MAX_LEGACY_INFLIGHT_AGE_MS;
-  });
+  const valid = rows.filter((row) => isMigratableLegacyInFlight(row, now));
   if (valid.length > 0) {
     const tx = db.rawDb.transaction(IN_FLIGHT, "readwrite");
     const store = tx.objectStore(IN_FLIGHT);
@@ -1273,12 +1339,7 @@ function progressOf(opts: MigrateLegacyOptions): MigrationProgress | undefined {
 
 async function runMigrationUnlocked(opts: MigrateLegacyOptions): Promise<MigrationResult> {
   const nowFn = typeof opts.now === "number" ? () => opts.now as number : opts.now ?? (() => Date.now());
-  if (opts.indexedDB) lastFactory = opts.indexedDB;
-  if (opts.makeThumb ?? opts.makeThumbnail) {
-    lastMakeThumb = (opts.makeThumb ?? opts.makeThumbnail) as MakeThumb;
-  }
-  const factory =
-    opts.indexedDB ?? lastFactory ?? (typeof indexedDB !== "undefined" ? indexedDB : undefined);
+  const factory = opts.indexedDB ?? (typeof indexedDB !== "undefined" ? indexedDB : undefined);
   if (!factory) return { migrated: 0, skipped: 0, remaining: 0 };
   const db =
     opts.db ??
@@ -1302,7 +1363,7 @@ async function runMigrationUnlocked(opts: MigrateLegacyOptions): Promise<Migrati
   const previousSkipped =
     hadDoneMarker && typeof storedMarker?.skipped === "number" ? storedMarker.skipped : 0;
 
-  const makeThumb = opts.makeThumb ?? opts.makeThumbnail ?? lastMakeThumb ?? defaultMakeThumb;
+  const makeThumb = opts.makeThumb ?? opts.makeThumbnail ?? defaultMakeThumb;
   const progress = progressOf(opts);
   const conn = await openLegacyDb(factory);
   if (!conn) {
@@ -1347,8 +1408,11 @@ async function runMigrationUnlocked(opts: MigrateLegacyOptions): Promise<Migrati
       await migrateLegacyInFlight(conn, db, nowFn());
     } catch (error) {
       if (isQuotaError(error)) {
-        const remaining = await countLegacyHistory(conn);
-        return { migrated, skipped, remaining };
+        const historyRemaining = await countLegacyHistory(conn);
+        const flightRemaining = await countRemainingLegacyInFlight(conn, db, nowFn());
+        // A quota failure while finishing in-flight records must still report that
+        // migration is incomplete (remaining > 0), even after all history rows moved.
+        return { migrated, skipped, remaining: Math.max(1, historyRemaining + flightRemaining) };
       }
       throw error;
     }

@@ -71,6 +71,7 @@ function record(
     id,
     mode,
     createdAt,
+    referenceCount: 0,
     params: { prompt: "prompt " + id, model: "gpt-image-2" },
     results: [
       {
@@ -190,6 +191,12 @@ describe("v5 storage contract", () => {
     expect(LEASE_MS).toBe(90_000);
     expect(MAX_LEGACY_INFLIGHT_AGE_MS).toBe(5 * 60_000);
   });
+
+  it("writes the schema version to meta during the v5 upgrade", async () => {
+    await open();
+    const rows = (await rawAll("meta")) as Array<{ key: string; value: unknown }>;
+    expect(rows).toContainEqual({ key: "schemaVersion", value: 5 });
+  });
 });
 
 describe("history and blob storage", () => {
@@ -271,6 +278,39 @@ describe("history and blob storage", () => {
     for (const call of objectStoreCalls.mock.calls) {
       expect(call[0]).toBe("history");
     }
+  });
+
+  it("[DATA-23] strips inline reference images and stores only referenceCount", async () => {
+    const db = await open();
+    const seed = record("refs");
+    seed.params = {
+      ...seed.params,
+      images: ["data:image/png;base64,AAAA", "data:image/jpeg;base64,BBBB"],
+      preview: "data:image/png;base64,CCCC",
+      gallery: ["keep", "data:image/webp;base64,DDDD"],
+      nested: { inline: "data:image/png;base64,EEEE", label: "keep" },
+    };
+    await db.addHistoryBatch(seed, oneImage("refs"));
+
+    const stored = await db.getHistoryRecord("refs");
+    expect(stored?.referenceCount).toBe(2);
+    expect(stored?.params.images).toBeUndefined();
+    expect(stored?.params.preview).toBeUndefined();
+    expect(stored?.params.gallery).toEqual(["keep"]);
+    expect(stored?.params.nested).toEqual({ label: "keep" });
+    expect(stored?.params.prompt).toBe("prompt refs");
+    const serialized = JSON.stringify(stored);
+    expect(serialized).not.toContain("data:image");
+    expect(serialized).not.toContain("AAAA");
+    expect(serialized).not.toContain("base64");
+
+    // An already-stripped record (for example from the history UI) keeps its count.
+    const metadataOnly = record("refs-meta");
+    metadataOnly.referenceCount = 3;
+    await db.addHistoryBatch(metadataOnly, oneImage("refs-meta"));
+    expect((await db.getHistoryRecord("refs-meta"))?.referenceCount).toBe(3);
+    expect((await db.getHistoryRecord("refs-meta"))?.params.images).toBeUndefined();
+    expect((await db.getHistoryRecord("refs"))?.referenceCount).toBe(2);
   });
 
   it("[DATA-23] caps evict the oldest records per mode and delete their blobs without reading them", async () => {
@@ -1028,13 +1068,97 @@ describe("legacy v4 migration", () => {
     expect(page.total).toBe(2);
     expect(page.items.map((item) => item.id)).toEqual(["catch-two", "catch-one"]);
   });
+
+  it("migrates legacy referenceCount without copying legacy data URLs into v5", async () => {
+    await createLegacyDb(factory, {
+      history: [
+        legacyHistoryRecord("legacy-refs", 44, "with-refs", {
+          references: ["data:image/png;base64,AAAA", "data:image/jpeg;base64,BBBB"],
+        }),
+      ],
+    });
+    const makeThumb: MakeThumb = vi.fn(async () => new Blob(["tiny-thumb"]));
+    expect(await migrateLegacyData({ indexedDB: factory, now: NOW, makeThumb })).toEqual({
+      migrated: 1,
+      skipped: 0,
+      remaining: 0,
+    });
+    const stored = await (await open()).getHistoryRecord("legacy-refs");
+    expect(stored?.referenceCount).toBe(2);
+    expect(stored?.params.images).toBeUndefined();
+    expect(stored?.params.prompt).toBe("prompt-legacy-refs");
+    expect(JSON.stringify(stored)).not.toContain("data:image");
+    expect(JSON.stringify(stored)).not.toContain("AAAA");
+  });
+
+  it("reports a non-zero remaining count when quota fails during legacy in-flight migration", async () => {
+    await createLegacyDb(factory, {
+      history: [legacyHistoryRecord("flight-quota-history", 1, "history")],
+      inFlight: [legacyFlight("flight-quota", "pending", NOW - 1000)],
+    });
+    let failed = false;
+    const puts = spyStorePut((store) => {
+      if (store.name === "in_flight" && !failed) {
+        failed = true;
+        return new DOMException("full", "QuotaExceededError");
+      }
+      return null;
+    });
+
+    const first = await migrateLegacyData({ indexedDB: factory, now: NOW });
+    expect(first).toMatchObject({ migrated: 1, skipped: 0 });
+    expect(first.remaining).toBeGreaterThan(0);
+    expect(await metaMarker()).toBeUndefined();
+    const legacyAfterPause = await readLegacyState(factory);
+    expect(legacyAfterPause.history).toEqual([]);
+    expect(legacyAfterPause.inFlight.map((row) => row.id)).toEqual(["flight-quota"]);
+    expect(await (await open()).listActiveInFlight(MAX_LEGACY_INFLIGHT_AGE_MS, NOW)).toHaveLength(0);
+
+    puts.mockRestore();
+    const resumed = await migrateLegacyData({ indexedDB: factory, now: NOW + 5000 });
+    expect(resumed).toEqual({ migrated: 0, skipped: 0, remaining: 0 });
+    expect((await readLegacyState(factory)).inFlight).toEqual([]);
+    const active = await (await open()).listActiveInFlight(MAX_LEGACY_INFLIGHT_AGE_MS, NOW + 5000);
+    expect(active.map((record) => record.id)).toEqual(["flight-quota"]);
+    // A quota-paused run does not write a marker; the completing run counts only what it migrated.
+    expect(await metaMarker()).toMatchObject({ done: true, migrated: 0, skipped: 0 });
+  });
+
+  it("does not carry migration factory or thumbnailer dependencies into later calls", async () => {
+    const otherFactory = new IDBFactory();
+    const makeThumbA: MakeThumb = vi.fn(async () => new Blob(["thumb-from-a"]));
+    await createLegacyDb(factory, { history: [legacyHistoryRecord("leak-a", 1, "a")] });
+    await migrateLegacyData({ indexedDB: factory, now: NOW, makeThumb: makeThumbA });
+    expect(makeThumbA).toHaveBeenCalledTimes(1);
+
+    await seedLegacyDb(factory, { history: [legacyHistoryRecord("leak-a-2", 2, "a2")] });
+    vi.stubGlobal("indexedDB", undefined);
+    expect(await migrateLegacyData({ now: NOW })).toEqual({ migrated: 0, skipped: 0, remaining: 0 });
+    vi.unstubAllGlobals();
+    expect((await readLegacyState(factory)).history.map((row) => row.id)).toContain("leak-a-2");
+
+    await createLegacyDb(otherFactory, { history: [legacyHistoryRecord("leak-b", 3, "b")] });
+    expect(await migrateLegacyData({ indexedDB: otherFactory, now: NOW })).toEqual({
+      migrated: 1,
+      skipped: 0,
+      remaining: 0,
+    });
+    expect(makeThumbA).toHaveBeenCalledTimes(1);
+    const otherDb = await track(await createClientDb({ indexedDB: otherFactory }));
+    expect((await otherDb.getHistoryRecord("leak-b"))?.results[0].thumbId).toBeUndefined();
+  });
 });
 
 function legacyHistoryRecord(
   id: string,
   createdAt: number,
   content: string,
-  options: { mode?: "standard" | "banana"; dataUrl?: boolean; mime?: string } = {}
+  options: {
+    mode?: "standard" | "banana";
+    dataUrl?: boolean;
+    mime?: string;
+    references?: string[];
+  } = {}
 ): LegacyHistorySeed {
   const mime = options.mime ?? "image/png";
   const encoded = Buffer.from(content, "utf8").toString("base64");
@@ -1056,6 +1180,7 @@ function legacyHistoryRecord(
     createdAt,
   };
   if (options.mode) seed.mode = options.mode;
+  if (options.references) seed.params.images = options.references;
   return seed;
 }
 
