@@ -58,43 +58,68 @@ describe("PromptEditor", () => {
       );
     }
 
+    // Take ownership of animation frames so the auto-grow measurement is inside
+    // the timing window: change + React commit + layout read in the next frame.
+    const pendingFrames = new Map<number, FrameRequestCallback>();
+    let nextFrameId = 1;
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      const id = nextFrameId++;
+      pendingFrames.set(id, callback);
+      return id;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      pendingFrames.delete(id);
+    });
+    const flushAnimationFrames = () => {
+      const due = [...pendingFrames.values()];
+      pendingFrames.clear();
+      for (const callback of due) callback(performance.now());
+    };
+
     render(<Harness />);
     const ta = screen.getByPlaceholderText("在此处拖入图片，并写入提示词") as HTMLTextAreaElement;
     const readAsDataURL = vi.spyOn(FileReader.prototype, "readAsDataURL");
-    const createObjectURL = typeof URL.createObjectURL === "function" ? vi.spyOn(URL, "createObjectURL") : null;
-    const digest = typeof crypto.subtle?.digest === "function" ? vi.spyOn(crypto.subtle, "digest") : null;
+    const createObjectURL = vi.spyOn(URL, "createObjectURL");
+    const digest = vi.spyOn(crypto.subtle, "digest");
 
     // Absorb first-render/JIT cost so p95 reflects steady-state typing, then reset.
     for (let i = 0; i < 20; i += 1) {
       fireEvent.change(ta, { target: { value: ta.value + "温" } });
+      flushAnimationFrames();
     }
     fireEvent.change(ta, { target: { value: "" } });
+    flushAnimationFrames();
     collectGarbage();
     // Warm the paths invalidated by the full GC before sampling.
     for (let i = 0; i < 5; i += 1) {
       fireEvent.change(ta, { target: { value: ta.value + "温" } });
+      flushAnimationFrames();
     }
 
+    const sampleCount = 30;
+    const baselineLength = ta.value.length;
     const durations: number[] = [];
-    for (let i = 0; i < 20; i += 1) {
+    for (let i = 0; i < sampleCount; i += 1) {
       const startedAt = performance.now();
       fireEvent.change(ta, { target: { value: ta.value + "画" } });
+      flushAnimationFrames();
       durations.push(performance.now() - startedAt);
     }
 
     const rawDurations = [...durations];
     durations.sort((a, b) => a - b);
-    const p95 = durations[Math.floor(durations.length * 0.95)];
+    // Nearest-rank p95 (ceil(0.95 * n) - 1), not the maximum of a 20-sample set.
+    const p95 = durations[Math.ceil(durations.length * 0.95) - 1];
     if (process.env.PROMPT_EDITOR_TIMING) {
       console.info(`[P-04] raw=${rawDurations.map((d) => d.toFixed(2)).join(",")}`);
-      console.info(`[P-04] prompt typing samples(ms)=${durations.map((d) => d.toFixed(2)).join(",")} p95=${p95.toFixed(2)}ms`);
+      console.info(`[P-04] prompt typing samples(ms)=${durations.map((d) => d.toFixed(2)).join(",")} p95=${p95.toFixed(2)}ms (includes rAF auto-grow)`);
     }
     expect(p95).toBeLessThanOrEqual(4);
     expect(siblingRenders).toBe(1);
-    expect(ta.value.length).toBe(25);
+    expect(ta.value.length).toBe(baselineLength + sampleCount);
     expect(readAsDataURL).not.toHaveBeenCalled();
-    if (createObjectURL) expect(createObjectURL).not.toHaveBeenCalled();
-    if (digest) expect(digest).not.toHaveBeenCalled();
+    expect(createObjectURL).not.toHaveBeenCalled();
+    expect(digest).not.toHaveBeenCalled();
   });
 
   it("[UI-02] typing re-renders only the editor and not a memoized sibling", () => {
@@ -115,7 +140,7 @@ describe("PromptEditor", () => {
 
     render(<Harness />);
     expect(siblingRenders).toBe(1);
-    const ta = screen.getByRole("textbox") as HTMLTextAreaElement;
+    const ta = screen.getByRole("combobox", { name: "提示词" }) as HTMLTextAreaElement;
     fireEvent.change(ta, { target: { value: "第一句" } });
     fireEvent.change(ta, { target: { value: "第一句，第二句" } });
     expect(ta.value).toBe("第一句，第二句");
@@ -135,7 +160,7 @@ describe("PromptEditor", () => {
         references={[{ label: 1, fileName: "cat.png", previewUrl: "blob:cat" }]}
       />,
     );
-    const ta = screen.getByRole("textbox") as HTMLTextAreaElement;
+    const ta = screen.getByRole("combobox", { name: "提示词" }) as HTMLTextAreaElement;
     fireEvent.change(ta, { target: { value: "换@图", selectionStart: 3 } });
     vi.useFakeTimers();
     const baseTimers = vi.getTimerCount();
@@ -154,7 +179,7 @@ describe("PromptEditor", () => {
 
   it("[UI-04] char count is exact, amber only above 90%, and the textarea keeps the documented attributes", () => {
     const first = renderEditor({ value: "画".repeat(1800) });
-    const ta = screen.getByRole("textbox") as HTMLTextAreaElement;
+    const ta = screen.getByRole("combobox", { name: "提示词" }) as HTMLTextAreaElement;
     expect(ta.getAttribute("maxlength")).toBe(String(MAX_PROMPT_CHARS));
     expect(ta.getAttribute("placeholder")).toBe("在此处拖入图片，并写入提示词");
     expect(ta.getAttribute("rows")).toBe("4");
@@ -214,7 +239,7 @@ describe("PromptEditor", () => {
 
   it("[UI-04] Ctrl/Cmd+Enter submits while plain Enter and IME composition do not", () => {
     const view = renderEditor({ value: "abc" });
-    const ta = screen.getByRole("textbox");
+    const ta = screen.getByRole("combobox", { name: "提示词" });
 
     const plain = createEvent.keyDown(ta, { key: "Enter" });
     fireEvent(ta, plain);
@@ -246,7 +271,7 @@ describe("PromptEditor", () => {
   it("[UI-04] image paste hands the first image to onPasteImage and leaves text paste alone", () => {
     const onPasteImage = vi.fn();
     renderEditor({ value: "abc", onPasteImage });
-    const ta = screen.getByRole("textbox");
+    const ta = screen.getByRole("combobox", { name: "提示词" });
     const textFile = new File(["text"], "notes.txt", { type: "text/plain" });
     const first = new File(["1"], "first.png", { type: "image/png" });
     const second = new File(["2"], "second.jpg", { type: "image/jpeg" });
@@ -284,7 +309,7 @@ describe("PromptEditor", () => {
 
   it("[UI-04] textarea auto-grows to the content and caps at 240px with scrolling", async () => {
     const view = renderEditor({ value: "a" });
-    const ta = screen.getByRole("textbox") as HTMLTextAreaElement;
+    const ta = screen.getByRole("combobox", { name: "提示词" }) as HTMLTextAreaElement;
     let scrollHeight = 500;
     Object.defineProperty(ta, "scrollHeight", { configurable: true, get: () => scrollHeight });
 
@@ -312,7 +337,7 @@ describe("PromptEditor", () => {
     }
     vi.stubGlobal("ResizeObserver", MockResizeObserver);
     const view = renderEditor({ value: "a" });
-    const ta = screen.getByRole("textbox") as HTMLTextAreaElement;
+    const ta = screen.getByRole("combobox", { name: "提示词" }) as HTMLTextAreaElement;
     expect(instances.length).toBe(1);
     const observer = instances[0];
     expect(observer.observe.mock.calls.some((call: unknown[]) => call[0] === ta)).toBe(true);

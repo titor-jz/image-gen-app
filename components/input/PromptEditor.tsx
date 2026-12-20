@@ -92,6 +92,8 @@ export function PromptEditor({
   const valueRef = useRef(value);
   const [mentions, setMentions] = useState<MentionState>(CLOSED_MENTION);
   const layerId = useId();
+  const mentionListboxId = `mention-listbox-${layerId}`;
+  const mentionOptionId = (label: number) => `mention-option-${layerId}-${label}`;
 
   useAutoGrowTextarea(textareaRef, value);
 
@@ -137,6 +139,30 @@ export function PromptEditor({
     [mentions.query, references],
   );
   const activeIndex = candidates.length === 0 ? 0 : Math.min(mentions.index, candidates.length - 1);
+  const activeOptionId =
+    mentions.open && candidates.length > 0 ? mentionOptionId(candidates[activeIndex].label) : undefined;
+
+  const syncMentionRect = useCallback(() => {
+    setMentions((prev) => {
+      if (!prev.open) return prev;
+      const rect = mentionRect(textareaRef.current);
+      if (prev.left === rect.left && prev.top === rect.top && prev.width === rect.width) return prev;
+      return { ...prev, ...rect };
+    });
+  }, []);
+
+  // useAutoGrowTextarea schedules its measure in the next animation frame.
+  // Effect order puts this callback after that measurement, so the popup follows
+  // the textarea's new bottom edge rather than its pre-grow height.
+  useEffect(() => {
+    if (!mentions.open) return;
+    if (typeof requestAnimationFrame === "function") {
+      const frame = requestAnimationFrame(syncMentionRect);
+      return () => cancelAnimationFrame(frame);
+    }
+    syncMentionRect();
+    return undefined;
+  }, [mentions.open, value, syncMentionRect]);
 
   const pickMention = (reference: MentionReference, pos: number) => {
     const current = valueRef.current;
@@ -163,8 +189,9 @@ export function PromptEditor({
   const handleChange = (event: ReactChangeEvent<HTMLTextAreaElement>) => {
     const nextValue = event.target.value;
     const selectionStart = event.target.selectionStart;
-    // happy-dom reports 0 after fireEvent.change; fall back to the end of the value.
-    const cursor = selectionStart > 0 ? selectionStart : nextValue.length;
+    // selectionStart 0 is a real caret at the beginning; only an absent value
+    // falls back to the end of the controlled value.
+    const cursor = typeof selectionStart === "number" ? selectionStart : nextValue.length;
     valueRef.current = nextValue;
     onChange(nextValue);
 
@@ -183,32 +210,37 @@ export function PromptEditor({
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (disabled) return;
     const composing = composingRef.current || event.nativeEvent.isComposing;
+    // Submit wins over the active candidate even while the listbox is open.
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !composing) {
+      event.preventDefault();
+      onSubmit();
+      return;
+    }
     if (mentions.open) {
       if (event.key === "Escape") {
         event.preventDefault();
         closeMentions();
         return;
       }
-      if (candidates.length > 0) {
-        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-          event.preventDefault();
-          const step = event.key === "ArrowDown" ? 1 : -1;
-          setMentions((prev) => ({
-            ...prev,
-            index: (Math.min(prev.index, candidates.length - 1) + step + candidates.length) % candidates.length,
-          }));
-          return;
-        }
-        if ((event.key === "Enter" || event.key === "Tab") && !composing) {
-          event.preventDefault();
-          pickMention(candidates[activeIndex], mentions.pos);
-          return;
-        }
+      if (candidates.length === 0) {
+        // Let Tab continue to the next field, but do not leave an orphaned popup.
+        if (event.key === "Tab" && !composing) closeMentions();
+        return;
       }
-    }
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !composing) {
-      event.preventDefault();
-      onSubmit();
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        setMentions((prev) => ({
+          ...prev,
+          index: (Math.min(prev.index, candidates.length - 1) + step + candidates.length) % candidates.length,
+        }));
+        return;
+      }
+      if ((event.key === "Enter" || event.key === "Tab") && !composing) {
+        event.preventDefault();
+        pickMention(candidates[activeIndex], mentions.pos);
+        return;
+      }
     }
   };
 
@@ -239,6 +271,7 @@ export function PromptEditor({
       ? createPortal(
           <div
             ref={popupRef}
+            id={mentionListboxId}
             role="listbox"
             aria-label="选择参考图片"
             className="fixed z-[60] overflow-hidden rounded-[3px] border border-border bg-popover shadow-xl animate-fade-up"
@@ -252,6 +285,7 @@ export function PromptEditor({
               {candidates.map((reference, index) => (
                 <button
                   key={`${reference.label}-${index}`}
+                  id={mentionOptionId(reference.label)}
                   type="button"
                   role="option"
                   aria-selected={index === activeIndex}
@@ -324,7 +358,13 @@ export function PromptEditor({
           placeholder="在此处拖入图片，并写入提示词"
           rows={4}
           disabled={disabled}
+          role="combobox"
           aria-label="提示词"
+          aria-haspopup="listbox"
+          aria-autocomplete="list"
+          aria-expanded={mentions.open}
+          aria-controls={mentions.open ? mentionListboxId : undefined}
+          aria-activedescendant={activeOptionId}
           className="w-full min-h-[100px] resize-none bg-transparent pr-7 text-base leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/60"
         />
         {value ? (
