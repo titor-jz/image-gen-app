@@ -234,6 +234,7 @@ function ImageViewerSurface(props: SurfaceProps): React.ReactElement {
       );
     };
     measure();
+    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
@@ -514,10 +515,11 @@ function ImageViewerSurface(props: SurfaceProps): React.ReactElement {
         </div>
       </header>
 
-      <div className="relative flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1 flex-col sm:flex-row">
         <div
           ref={stageRef}
           data-viewer-stage=""
+          onClick={handleStageClick}
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
