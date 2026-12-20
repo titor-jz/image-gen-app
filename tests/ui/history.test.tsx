@@ -228,9 +228,6 @@ function percentile95(samples: number[]): number {
   return sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1)];
 }
 
-// Production budgets are asserted here with a documented 50% happy-dom/parallel-worker
-// allowance: under load, act() flushing alone can add ~100ms to an otherwise fast open.
-const ENV_JITTER_FACTOR = 1.5;
 
 describe("HistoryDrawer / HistoryRow", () => {
   it("[UI-01][P-02] opening H2 (120 records x 4 images) renders only visible rows and never reads full images or base64", async () => {
@@ -280,7 +277,7 @@ describe("HistoryDrawer / HistoryRow", () => {
     for (let i = 0; i < 2; i += 1) await openToFirstPage();
     const samples: number[] = [];
     for (let i = 0; i < 20; i += 1) samples.push(await openToFirstPage());
-    expect(percentile95(samples)).toBeLessThanOrEqual(150 * ENV_JITTER_FACTOR);
+    expect(percentile95(samples)).toBeLessThanOrEqual(150);
   }, 30_000);
 
   it("[P-02] H2 first open p95 ≤ 200ms and the metadata read stays under 1MB", async () => {
@@ -301,7 +298,7 @@ describe("HistoryDrawer / HistoryRow", () => {
       largestRead = Math.max(largestRead, state.metadataBytes);
       unmount();
     }
-    expect(percentile95(samples)).toBeLessThanOrEqual(200 * ENV_JITTER_FACTOR);
+    expect(percentile95(samples)).toBeLessThanOrEqual(200);
     expect(largestRead).toBeLessThanOrEqual(1024 * 1024);
   }, 30_000);
 
@@ -314,15 +311,33 @@ describe("HistoryDrawer / HistoryRow", () => {
       const element = scrollElement();
       element.scrollTop = 15 * ROW_HEIGHT;
       const startedAt = performance.now();
+      let appearedAt = -1;
+      // Timestamp the first DOM insertion of the second-page row instead of an
+      // arbitrary act() boundary: the budget covers response + insertion, not
+      // unrelated thumbnail state updates that may flush afterwards.
+      const observer = new MutationObserver(() => {
+        if (
+          appearedAt < 0 &&
+          document.querySelector('[aria-label="回填历史：历史提示词 #020"]') !== null
+        ) {
+          appearedAt = performance.now();
+          observer.disconnect();
+        }
+      });
+      observer.observe(element, { childList: true, subtree: true });
       fireEvent.scroll(element);
-      // The clock stops when the next-page request is issued; do not waitFor() here:
-      // its 50ms polling interval would itself become the sample.
-      for (let i = 0; i < 20 && calls.listHistoryPage.length < 2; i += 1) {
+      for (
+        let i = 0;
+        i < 20 && document.querySelector('[aria-label="回填历史：历史提示词 #020"]') === null;
+        i += 1
+      ) {
         await act(async () => {
           await Promise.resolve();
         });
       }
-      const elapsed = performance.now() - startedAt;
+      observer.disconnect();
+      const elapsed = appearedAt >= 0 ? appearedAt - startedAt : performance.now() - startedAt;
+      expect(appearedAt).toBeGreaterThanOrEqual(0);
       expect(calls.listHistoryPage).toHaveLength(2);
       expect(calls.listHistoryPage[1]).toStrictEqual({ offset: 20, limit: 20 });
       expect(calls.listHistoryPage.filter((call) => call.offset === 0)).toHaveLength(1);
@@ -333,9 +348,8 @@ describe("HistoryDrawer / HistoryRow", () => {
     for (let i = 0; i < 2; i += 1) await loadNextPage();
     const samples: number[] = [];
     for (let i = 0; i < 20; i += 1) samples.push(await loadNextPage());
-    expect(percentile95(samples)).toBeLessThanOrEqual(60 * ENV_JITTER_FACTOR);
+    expect(percentile95(samples)).toBeLessThanOrEqual(60);
   }, 30_000);
-
   it("[UI-01] scrolling lazily loads more rows, requests each thumbnail once, and revokes URLs on unmount", async () => {
     let urlSeq = 0;
     const created: string[] = [];
@@ -745,4 +759,96 @@ describe("HistoryDrawer / HistoryRow", () => {
     expect(toastMock.error).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "回填历史：历史提示词 #000" })).toBeTruthy();
   });
+
+  it("[ENG-22] first-page failure shows an inline retry instead of the empty state and retries page zero", async () => {
+    const { db, state, calls } = createFakeDb(makeRecords(5, 4));
+    state.listError = new Error("first page boom");
+    render(<HistoryDrawer open onClose={() => {}} db={db} onSelectRecord={() => {}} />);
+    await flushUi();
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
+    expect(screen.getByText("加载历史记录失败")).toBeTruthy();
+    expect(screen.queryByText("暂无历史记录")).toBeNull();
+    expect(historyButtons()).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    await waitFor(() => expect(calls.listHistoryPage).toHaveLength(2));
+    expect(calls.listHistoryPage[1]).toStrictEqual({ offset: 0, limit: 20 });
+    await waitFor(() => expect(historyButtons().length).toBeGreaterThan(0));
+    expect(screen.queryByText("加载历史记录失败")).toBeNull();
+    expect(screen.queryByText("暂无历史记录")).toBeNull();
+  });
+
+  it("[ENG-22] next-page failure offers an inline retry without requiring another scroll", async () => {
+    const { db, state, calls } = createFakeDb(makeRecords(40, 4));
+    render(<HistoryDrawer open onClose={() => {}} db={db} onSelectRecord={() => {}} />);
+    await flushUi();
+    state.listError = new Error("next page boom");
+    await scrollToRow(15);
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
+    expect(screen.getByText("加载更多失败")).toBeTruthy();
+    expect(calls.listHistoryPage).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    await waitFor(() => expect(calls.listHistoryPage).toHaveLength(3));
+    expect(calls.listHistoryPage[2]).toStrictEqual({ offset: 20, limit: 20 });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "回填历史：历史提示词 #020" })).toBeTruthy()
+    );
+    expect(screen.queryByText("加载更多失败")).toBeNull();
+  });
+
+  it("[ENG-22][UI-10] deleting a row while the next page is in flight does not skip #020", async () => {
+    const { db, state, calls } = createFakeDb(makeRecords(40, 4));
+    const originalListHistoryPage = db.listHistoryPage.bind(db);
+    let deferred = false;
+    let releaseStalePage: (() => void) | null = null;
+    vi.spyOn(db, "listHistoryPage").mockImplementation((options) => {
+      if (!deferred && options.offset === 20) {
+        deferred = true;
+        calls.listHistoryPage.push({ ...options });
+        // Resolve after the delete: this is where the offset was computed from
+        // the pre-delete list length and now points one record too far ahead.
+        return new Promise((resolve) => {
+          releaseStalePage = () =>
+            resolve({
+              items: state.records.slice(options.offset, options.offset + options.limit),
+              total: state.total,
+            });
+        });
+      }
+      return originalListHistoryPage(options);
+    });
+
+    render(<HistoryDrawer open onClose={() => {}} db={db} onSelectRecord={() => {}} />);
+    await flushUi();
+    await scrollToRow(15);
+    await waitFor(() => expect(calls.listHistoryPage).toHaveLength(2));
+
+    // Return to the top while page 20 is still pending, then delete #006.
+    await scrollToRow(0);
+    fireEvent.click(screen.getByRole("button", { name: "删除 历史提示词 #006 的记录" }));
+    await waitFor(() => expect(state.total).toBe(39));
+    await flushUi();
+    expect(calls.listHistoryPage).toHaveLength(2);
+
+    // The delete invalidated the in-flight page; scrolling near the end now
+    // reloads from the adjusted offset (19) and includes #020.
+    await scrollToRow(15);
+    await waitFor(() => expect(calls.listHistoryPage).toHaveLength(3));
+    expect(calls.listHistoryPage[2]).toStrictEqual({ offset: 19, limit: 20 });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "回填历史：历史提示词 #020" })).toBeTruthy()
+    );
+
+    await act(async () => {
+      releaseStalePage?.();
+      await Promise.resolve();
+    });
+    await flushUi();
+    expect(calls.listHistoryPage).toHaveLength(3);
+    expect(screen.getByRole("button", { name: "回填历史：历史提示词 #020" })).toBeTruthy();
+    expect(screen.getByText("共 39 条")).toBeTruthy();
+    expect(toastMock.error).not.toHaveBeenCalled();
+  });
+
 });

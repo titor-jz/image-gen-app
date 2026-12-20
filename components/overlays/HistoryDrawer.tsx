@@ -54,9 +54,11 @@ type HistoryPanelProps = {
 function HistoryPanel({ db, onSelectRecord, migration, onRetryMigration }: HistoryPanelProps) {
   const [items, setItems] = React.useState<HistoryRecordV5[]>([]);
   const [total, setTotal] = React.useState(0);
-  const [loading, setLoading] = React.useState(true);
   const [loaded, setLoaded] = React.useState(false);
   const [confirmingClear, setConfirmingClear] = React.useState(false);
+  const [initialError, setInitialError] = React.useState(false);
+  const [nextError, setNextError] = React.useState(false);
+  const [retryToken, setRetryToken] = React.useState(0);
 
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
   const aliveRef = React.useRef(true);
@@ -67,6 +69,11 @@ function HistoryPanel({ db, onSelectRecord, migration, onRetryMigration }: Histo
   const deletingRef = React.useRef(new Set<string>());
   const clearTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const epochRef = React.useRef(0);
+  const dbRef = React.useRef(db);
+
+  React.useEffect(() => {
+    dbRef.current = db;
+  }, [db]);
 
   React.useEffect(() => {
     aliveRef.current = true;
@@ -79,8 +86,15 @@ function HistoryPanel({ db, onSelectRecord, migration, onRetryMigration }: Histo
   // from a pristine first page; closing unmounts it and discards the paging state.
   React.useEffect(() => {
     let cancelled = false;
-    const epoch = epochRef.current;
+    const epoch = epochRef.current + 1;
+    epochRef.current = epoch;
     loadingRef.current = true;
+    exhaustedRef.current = false;
+    setLoaded(false);
+    setInitialError(false);
+    setNextError(false);
+    setItems([]);
+    setTotal(0);
     void (async () => {
       try {
         const page = await db.listHistoryPage({ offset: 0, limit: PAGE_SIZE });
@@ -88,11 +102,12 @@ function HistoryPanel({ db, onSelectRecord, migration, onRetryMigration }: Histo
         setItems(dedupeRecords(page.items));
         setTotal(page.total);
       } catch {
-        if (!cancelled) toast.error("加载历史记录失败");
+        if (cancelled || epochRef.current !== epoch) return;
+        setInitialError(true);
+        toast.error("加载历史记录失败");
       } finally {
-        if (!cancelled) {
+        if (!cancelled && epochRef.current === epoch) {
           loadingRef.current = false;
-          setLoading(false);
           setLoaded(true);
         }
       }
@@ -100,14 +115,13 @@ function HistoryPanel({ db, onSelectRecord, migration, onRetryMigration }: Histo
     return () => {
       cancelled = true;
     };
-  }, [db]);
+  }, [db, retryToken]);
 
   const loadNextPage = React.useCallback(async () => {
     if (loadingRef.current || exhaustedRef.current) return;
     if (items.length >= total) return;
     const epoch = epochRef.current;
     loadingRef.current = true;
-    setLoading(true);
     try {
       const page = await db.listHistoryPage({ offset: items.length, limit: PAGE_SIZE });
       if (!aliveRef.current || epochRef.current !== epoch) return;
@@ -116,11 +130,15 @@ function HistoryPanel({ db, onSelectRecord, migration, onRetryMigration }: Histo
       if (fresh.length === 0) exhaustedRef.current = true;
       setItems((prev) => dedupeRecords([...prev, ...page.items]));
       setTotal(page.total);
+      setNextError(false);
     } catch {
-      if (aliveRef.current) toast.error("加载历史记录失败");
+      if (!aliveRef.current || epochRef.current !== epoch) return;
+      setNextError(true);
+      toast.error("加载历史记录失败");
     } finally {
-      loadingRef.current = false;
-      if (aliveRef.current) setLoading(false);
+      if (aliveRef.current && epochRef.current === epoch) {
+        loadingRef.current = false;
+      }
     }
   }, [db, items, total]);
 
@@ -188,11 +206,14 @@ function HistoryPanel({ db, onSelectRecord, migration, onRetryMigration }: Histo
       void (async () => {
         try {
           await db.deleteHistory(record.id);
-          if (!aliveRef.current) return;
+          if (!aliveRef.current || dbRef.current !== db) return;
+          epochRef.current += 1;
+          loadingRef.current = false;
+          setNextError(false);
           setItems((prev) => prev.filter((item) => item.id !== record.id));
           setTotal((prev) => Math.max(0, prev - 1));
         } catch {
-          if (aliveRef.current) toast.error("删除历史记录失败");
+          if (aliveRef.current && dbRef.current === db) toast.error("删除历史记录失败");
         } finally {
           deletingRef.current.delete(record.id);
         }
@@ -227,9 +248,11 @@ function HistoryPanel({ db, onSelectRecord, migration, onRetryMigration }: Histo
     void (async () => {
       try {
         await db.clearHistory();
-        if (!aliveRef.current) return;
+        if (!aliveRef.current || dbRef.current !== db) return;
         epochRef.current += 1;
         exhaustedRef.current = true;
+        loadingRef.current = false;
+        setNextError(false);
         setItems([]);
         setTotal(0);
         setLoaded(true);
@@ -293,7 +316,19 @@ function HistoryPanel({ db, onSelectRecord, migration, onRetryMigration }: Histo
         {!loaded ? (
           <p className="px-2 py-6 text-center text-sm text-muted-foreground">加载中…</p>
         ) : null}
-        {loaded && items.length === 0 ? (
+        {loaded && initialError ? (
+          <div className="flex flex-col items-center gap-2 px-2 py-6 text-sm text-muted-foreground">
+            <p>加载历史记录失败</p>
+            <button
+              type="button"
+              onClick={() => setRetryToken((token) => token + 1)}
+              className="rounded-md border border-border px-2 py-1 text-xs text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              重试
+            </button>
+          </div>
+        ) : null}
+        {loaded && !initialError && items.length === 0 ? (
           <p className="px-2 py-6 text-center text-sm text-muted-foreground">暂无历史记录</p>
         ) : null}
         {items.length > 0 ? (
@@ -322,8 +357,17 @@ function HistoryPanel({ db, onSelectRecord, migration, onRetryMigration }: Histo
             })}
           </div>
         ) : null}
-        {loading && loaded && items.length > 0 ? (
-          <p className="px-2 py-2 text-center text-xs text-muted-foreground">正在加载更多…</p>
+        {nextError ? (
+          <div className="flex items-center justify-center gap-2 px-2 py-2 text-xs text-muted-foreground">
+            <span>加载更多失败</span>
+            <button
+              type="button"
+              onClick={() => void loadNextPage()}
+              className="rounded-md border border-border px-2 py-0.5 text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              重试
+            </button>
+          </div>
         ) : null}
       </div>
     </div>
