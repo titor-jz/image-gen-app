@@ -242,6 +242,8 @@ export class FakeLockManager {
 }
 
 export type EngineHarnessOptions = {
+  /** true 时用完整 createEngine（含 upscale/repaint/removeResult）；默认 createEngineCore。 */
+  full?: boolean;
   profiles?: ApiProfile[] | null;
   hydrated?: boolean;
   db?: ClientDb;
@@ -324,7 +326,7 @@ export async function engineHarness(options: EngineHarnessOptions = {}): Promise
     },
     closed: false,
   };
-  harness.engine = createEngineCore(deps);
+  harness.engine = options.full ? createEngine(deps) : createEngineCore(deps);
   return harness;
 }
 
@@ -351,4 +353,4 @@ export async function waitFor(predicate: () => boolean, attempts = 50): Promise<
 }
 
 // createEngineCore 的 import 必须在类型 import 之外单独引入（运行时值）。
-import { createEngineCore } from "@/lib/client/engine";
+import { createEngine, createEngineCore } from "@/lib/client/engine";

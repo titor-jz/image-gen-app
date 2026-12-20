@@ -14,7 +14,8 @@ import type {
   InFlightV5,
   ResultMeta,
 } from "@/lib/client/db";
-import { base64ToBlob, createThumbnail, extOf, imageDims } from "@/lib/client/images";
+import { base64ToBlob, createThumbnail, extOf, imageDims, sha256Hex } from "@/lib/client/images";
+import { paintQualityFor } from "@/lib/client/mask";
 import { useConfigStore, whenHydrated, type ClientResult, type GenTask, type GenTaskStatus } from "@/lib/client/state";
 import type { ClientStorage } from "@/lib/client/storage";
 import {
@@ -25,6 +26,7 @@ import {
   type ErrorCode,
 } from "@/lib/core/errors";
 import {
+  bananaModelTier,
   isBananaImageModel,
   sniffImageMime,
   validateGenerateRules,
@@ -93,7 +95,21 @@ export type EngineCore = {
   dispose(): void;
 };
 
-export type RequestKeyExtra = { sourceResultId?: string; instruction?: string; maskSha256?: string };
+export type Engine = EngineCore & {
+  upscale(resultId: string): Promise<void>;
+  repaint(resultId: string, maskBlob: Blob, instruction: string, note?: string): Promise<void>;
+  removeResult(resultId: string): void;
+};
+
+export const UPSCALE_PROMPT =
+  "将这张图重绘为 4K 超高清版本：构图、内容、颜色与风格必须与原图完全一致，只提升分辨率与细节清晰度。";
+
+export type RequestKeyExtra = {
+  kind?: "upscale" | "repaint";
+  sourceResultId?: string;
+  instruction?: string;
+  maskSha256?: string;
+};
 
 const LEASE_MS = 90_000;
 const RENEW_EVERY_MS = 30_000;
@@ -199,7 +215,7 @@ async function sha256HexText(text: string): Promise<string> {
 /** 幂等去重 key：只使用调用方已缓存的 sha256，绝不对 Blob 重新哈希/压缩。 */
 export async function requestKey(req: GenerateRequest, extra?: RequestKeyExtra): Promise<string> {
   const canonical = {
-    kind: "generate",
+    kind: extra?.kind ?? "generate",
     mode: req.mode,
     prompt: req.prompt.trim(),
     model: req.model,
@@ -355,6 +371,19 @@ type BatchCtx = {
   recoveredParams: HistoryParams | null;
   recoveredReferenceCount: number;
   recoveredMode: GenerateMode;
+  derived: DerivedSpec | null;
+  historyParams: HistoryParams | null;
+};
+
+type DerivedSpec = {
+  kind: "upscale" | "repaint";
+  source: ClientResult;
+  sourceBlob: Blob;
+  sourceMime: string;
+  prompt: string;
+  quality: Quality;
+  mask: Blob | null;
+  note: string;
 };
 
 function isTerminal(status: GenTaskStatus): boolean {
@@ -365,7 +394,7 @@ function errorMessageText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function createEngineCore(deps: EngineDeps): EngineCore {
+function buildEngine(deps: EngineDeps): Engine {
   let state: EngineState = { tasks: [], results: [], loading: 0 };
   const listeners = new Set<() => void>();
   const controllers = new Map<string, AbortController>();
@@ -468,6 +497,15 @@ export function createEngineCore(deps: EngineDeps): EngineCore {
         await writeBatchHistory(ctx);
       } catch (error) {
         safeReport(new ApiError("HISTORY_WRITE_FAILED", errorMessageText(error)), "history");
+        try {
+          deps.toast?.({
+            title: getErrorMessage("HISTORY_WRITE_FAILED"),
+            description: errorMessageText(error),
+            variant: "error",
+          });
+        } catch {
+          /* toast 自身抛错不能破坏主流程。 */
+        }
       } finally {
         ctx.pendingWrites -= 1;
         maybeRelease(ctx);
@@ -510,7 +548,7 @@ export function createEngineCore(deps: EngineDeps): EngineCore {
       ...(req.modelB?.trim() ? { modelB: req.modelB.trim() } : {}),
       size: req.size as HistoryParams["size"],
       quality: req.quality as HistoryParams["quality"],
-      n: req.n,
+      n: req.mode === "banana" ? 1 : req.n,
       compareMode: req.compareMode,
       outputFormat: req.outputFormat,
       refQuality: req.refQuality,
@@ -558,6 +596,18 @@ export function createEngineCore(deps: EngineDeps): EngineCore {
 
   async function writeBatchHistory(ctx: BatchCtx): Promise<void> {
     const successes = sortedSuccesses(ctx);
+    if (ctx.historyParams) {
+      const record: HistoryRecordV5 = {
+        id: ctx.batchId,
+        createdAt: ctx.createdAt,
+        mode: "banana",
+        referenceCount: 1,
+        params: ctx.historyParams,
+        results: successes.map(stripResult),
+      };
+      await deps.db.addHistoryBatch(record, imagesOf(successes));
+      return;
+    }
     if (!ctx.req) {
       await writeRecoveredHistory(ctx, successes);
       return;
@@ -640,6 +690,8 @@ export function createEngineCore(deps: EngineDeps): EngineCore {
       model: task.model,
       ...(task.node?.name ? { nodeName: task.node.name } : {}),
       ...(task.node?.id ? { nodeId: task.node.id } : {}),
+      ...(task.node?.baseUrl ? { nodeBaseUrl: task.node.baseUrl } : {}),
+      quality: task.quality,
       size: (ctx.req?.size ?? (task.size as AspectRatio)),
       createdAt: deps.now(),
       ...(task.requestId ? { requestId: task.requestId } : {}),
@@ -663,6 +715,16 @@ export function createEngineCore(deps: EngineDeps): EngineCore {
     for (const image of images) {
       built.push(await buildClientResult(ctx, task, image, requestId));
     }
+    if (built.length > 1) {
+      const groupKey = `${taskId}-parts`;
+      const groupLabel = built.some((item) => item.mime.includes("svg"))
+        ? "SVG 图层 · 矢量 + 预览"
+        : "同批输出 · 可能是分层图";
+      for (const item of built) {
+        item.groupKey = groupKey;
+        item.groupLabel = groupLabel;
+      }
+    }
     const current = getTask(taskId);
     if (!current || current.status === "cancelled" || current.status === "success" || current.status === "failed") return;
     const next: GenTask = {
@@ -677,6 +739,17 @@ export function createEngineCore(deps: EngineDeps): EngineCore {
     for (let i = 0; i < built.length; i += 1) addResultToState(ctx, built[i], current.slot * 1000 + i);
     queueHistory(ctx);
     maybeRelease(ctx);
+    if (ctx.derived) {
+      try {
+        deps.toast?.(
+          ctx.derived.kind === "repaint"
+            ? { title: "局部重绘完成", description: `${ctx.derived.note}已替换` }
+            : { title: "4K 重绘完成" }
+        );
+      } catch {
+        /* ignore */
+      }
+    }
   }
 
   async function decodeImage(item: { b64_json: string; mime: string }): Promise<DecodedImage> {
@@ -719,9 +792,29 @@ export function createEngineCore(deps: EngineDeps): EngineCore {
             throw new ApiError("GEN_UPSTREAM_BAD_RESPONSE", "流式响应缺少结果");
           }
           const decoded: DecodedImage[] = [];
-          for (const item of frame.images) decoded.push(await decodeImage(item));
+          let failedParts = 0;
+          for (const item of frame.images) {
+            try {
+              decoded.push(await decodeImage(item));
+            } catch {
+              failedParts += 1;
+            }
+          }
+          if (decoded.length === 0) {
+            throw new ApiError("GEN_UPSTREAM_BAD_RESPONSE", "图片数据无法解码");
+          }
           gotResult = true;
           await finishSuccess(taskId, ctx, decoded, frame.request_id);
+          if (failedParts > 0) {
+            const message = `部分输出解码失败（${failedParts} 个），已保留 ${decoded.length} 个成功结果`;
+            setState({ error: message, errorCode: "GEN_UPSTREAM_BAD_RESPONSE" });
+            safeReport(new ApiError("GEN_UPSTREAM_BAD_RESPONSE", message), "partial-result");
+            try {
+              deps.toast?.({ title: "部分结果解码失败", description: message, variant: "error" });
+            } catch {
+              /* ignore */
+            }
+          }
           return;
         }
         if (frame.type === "error") {
@@ -983,35 +1076,56 @@ export function createEngineCore(deps: EngineDeps): EngineCore {
     const task = getTask(taskId);
     if (!task || task.status !== "submitting" || !task.node) return;
     const req = ctx.req;
-    if (!req) return;
+    if (!req && !ctx.derived) return;
     const controller = ensureController(taskId);
     try {
       const headers = buildNodeHeaders(task.node as NodeRef);
       const form = new FormData();
-      const meta = {
-        mode: req.mode,
-        prompt: task.prompt,
-        model: task.model,
-        size: req.size,
-        quality: req.quality,
-        outputFormat: req.outputFormat,
-        refLabels: req.references.map((reference) => reference.label),
-        primaryRef: req.references.some((reference) => reference.label === req.primaryRefLabel) ? req.primaryRefLabel : null,
-        asyncMode: "auto",
-        ...(req.mode === "banana"
-          ? {
-              banana: {
-                transparent: Boolean(req.banana.transparent),
-                svgLayer: Boolean(req.banana.svgLayer),
-                ...(req.banana.brandColor ? { brandColor: req.banana.brandColor } : {}),
-                ...(req.banana.brandFont ? { brandFont: req.banana.brandFont } : {}),
-              },
-            }
-          : {}),
-      };
-      form.append("meta", JSON.stringify(meta));
-      for (const reference of req.references) {
-        form.append("image", reference.blob, `image_${reference.label}.${extOf(reference.mime)}`);
+      if (ctx.derived) {
+        const derived = ctx.derived;
+        form.append(
+          "meta",
+          JSON.stringify({
+            mode: "banana",
+            prompt: derived.prompt,
+            model: task.model,
+            size: "auto",
+            quality: derived.quality,
+            outputFormat: "static",
+            refLabels: [1],
+            primaryRef: null,
+            asyncMode: "auto",
+            banana: { transparent: false, svgLayer: false },
+          })
+        );
+        form.append("image", derived.sourceBlob, `image_1.${extOf(derived.sourceMime)}`);
+        if (derived.mask) form.append("mask", derived.mask, "mask.png");
+      } else if (req) {
+        const meta = {
+          mode: req.mode,
+          prompt: task.prompt,
+          model: task.model,
+          size: req.size,
+          quality: req.quality,
+          outputFormat: req.outputFormat,
+          refLabels: req.references.map((reference) => reference.label),
+          primaryRef: req.references.some((reference) => reference.label === req.primaryRefLabel) ? req.primaryRefLabel : null,
+          asyncMode: "auto",
+          ...(req.mode === "banana"
+            ? {
+                banana: {
+                  transparent: Boolean(req.banana.transparent),
+                  svgLayer: Boolean(req.banana.svgLayer),
+                  ...(req.banana.brandColor ? { brandColor: req.banana.brandColor } : {}),
+                  ...(req.banana.brandFont ? { brandFont: req.banana.brandFont } : {}),
+                },
+              }
+            : {}),
+        };
+        form.append("meta", JSON.stringify(meta));
+        for (const reference of req.references) {
+          form.append("image", reference.blob, `image_${reference.label}.${extOf(reference.mime)}`);
+        }
       }
       let res: Response;
       try {
@@ -1034,7 +1148,7 @@ export function createEngineCore(deps: EngineDeps): EngineCore {
         return;
       }
       const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
-      if (contentType.includes("application/x-ndjson") || req.mode === "banana") {
+      if (ctx.derived || contentType.includes("application/x-ndjson") || req?.mode === "banana") {
         await consumeNdjson(taskId, ctx, res);
       } else {
         await consumeAsyncResponse(taskId, ctx, res);
@@ -1052,6 +1166,10 @@ export function createEngineCore(deps: EngineDeps): EngineCore {
   async function generate(req: GenerateRequest): Promise<void> {
     if (disposed) return;
     clearError();
+    if (req.mode === "banana") {
+      // 香蕉模式强制静图输出；SVG 图层固定 1K（viewBox 基准），透明由服务端按 svgLayer 忽略。
+      req = { ...req, outputFormat: "static", quality: req.banana.svgLayer ? "1k" : req.quality };
+    }
     const prompt = req.prompt.trim();
     try {
       validateGenerateRules(
@@ -1165,6 +1283,8 @@ export function createEngineCore(deps: EngineDeps): EngineCore {
       recoveredParams: null,
       recoveredReferenceCount: 0,
       recoveredMode: req.mode,
+      derived: null,
+      historyParams: null,
     };
     contexts.set(claim.id, ctx);
     contextsByBatch.set(batchId, ctx);
@@ -1172,6 +1292,200 @@ export function createEngineCore(deps: EngineDeps): EngineCore {
     for (const draft of drafts) ensureController(draft.id);
     startHeartbeat(ctx);
     await Promise.allSettled(drafts.map((draft) => submitTask(draft.id, ctx)));
+  }
+
+  async function findSourceResult(resultId: string): Promise<ClientResult | null> {
+    const current = state.results.find((item) => item.id === resultId);
+    if (current) return current;
+    try {
+      let offset = 0;
+      for (;;) {
+        const page = await deps.db.listHistoryPage({ offset, limit: 50 });
+        for (const record of page.items) {
+          const meta = record.results.find((item) => item.id === resultId);
+          if (!meta) continue;
+          const blob = await deps.db.getImageBlob(meta.imageId);
+          if (!blob) return null;
+          let thumbBlob: Blob | undefined;
+          try {
+            if (meta.thumbId) thumbBlob = (await deps.db.getThumbBlob(meta.thumbId)) ?? undefined;
+          } catch {
+            /* 缩略图不是必需。 */
+          }
+          return { ...(meta as ResultMeta), blob, ...(thumbBlob ? { thumbBlob } : {}) } as ClientResult;
+        }
+        offset += page.items.length;
+        if (page.items.length === 0 || offset >= page.total) break;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  function derivedNode(source: ClientResult): NodeRef {
+    const nodeId = typeof source.nodeId === "string" ? source.nodeId : "";
+    const profile = nodeId ? useConfigStore.getState().profiles.find((item) => item.id === nodeId) : undefined;
+    if (!profile) throw new ApiError("GEN_UPSTREAM_FAILED", "源结果的节点已不存在");
+    const recorded = typeof source.nodeBaseUrl === "string" ? source.nodeBaseUrl : "";
+    if (recorded && normalizeBaseUrl(recorded) !== normalizeBaseUrl(profile.baseUrl)) {
+      throw new ApiError("GEN_UPSTREAM_FAILED", "源结果的节点配置已变更");
+    }
+    return { id: profile.id, name: profile.name, baseUrl: profile.baseUrl, proxyUrl: profile.proxyUrl ?? "" };
+  }
+
+  async function runDerived(
+    kind: "upscale" | "repaint",
+    resultId: string,
+    opts: { mask?: Blob; instruction?: string; note?: string }
+  ): Promise<void> {
+    if (disposed) return;
+    clearError();
+    try {
+      const source = await findSourceResult(resultId);
+      if (!source) throw new ApiError("GEN_UPSTREAM_FAILED", "找不到源结果");
+      const label = kind === "upscale" ? "4K 重绘" : "局部重绘";
+      let prompt = UPSCALE_PROMPT;
+      if (kind === "repaint") {
+        prompt = (opts.instruction ?? "").trim();
+        if (!prompt) throw new ApiError("REQ_MISSING_PROMPT");
+      }
+      if (bananaModelTier(source.model) !== "full") {
+        throw new ApiError("REQ_BAD_FORMAT", `只有 Nano Banana 3 支持${label}`);
+      }
+      if (normalizeMime(source.mime) === "image/svg+xml") {
+        throw new ApiError("REQ_BAD_FORMAT", `SVG 不支持${label}`);
+      }
+      const blob = source.blob ?? (await deps.db.getImageBlob(source.imageId));
+      if (!blob) throw new ApiError("GEN_UPSTREAM_FAILED", "找不到源图片");
+      const node = derivedNode(source);
+      const quality: Quality =
+        kind === "upscale" ? "4k" : paintQualityFor(source.actualWidth, source.actualHeight);
+      const mask = kind === "repaint" ? opts.mask : undefined;
+      const instruction = kind === "repaint" ? prompt : undefined;
+      const maskSha256 = kind === "repaint" && mask ? await sha256Hex(mask) : undefined;
+      const keyRequest: GenerateRequest = {
+        mode: "banana",
+        prompt,
+        model: source.model,
+        node,
+        size: "auto",
+        quality,
+        n: 1,
+        compareMode: false,
+        outputFormat: "static",
+        refQuality: "auto",
+        primaryRefLabel: 1,
+        references: [],
+        banana: { transparent: false, svgLayer: false },
+      };
+      const promptHash = await requestKey(keyRequest, {
+        kind,
+        sourceResultId: source.id,
+        ...(instruction !== undefined ? { instruction } : {}),
+        ...(maskSha256 !== undefined ? { maskSha256 } : {}),
+      });
+      const batchId = newId();
+      const taskId = newId();
+      const owner = newId();
+      const createdAt = deps.now();
+      const draft: GenTask = {
+        id: taskId,
+        batchId,
+        slot: 0,
+        prompt: source.prompt,
+        model: source.model,
+        size: source.size,
+        quality,
+        status: "submitting",
+        progress: 0,
+        elapsedSec: 0,
+        node: snapshotNode(node),
+        createdAt,
+      };
+      const claim = await deps.db.claimInFlight({
+        promptHash,
+        promptPreview: `${label}：${source.prompt}`,
+        owner,
+        now: deps.now(),
+        leaseMs: LEASE_MS,
+        historyId: batchId,
+        tasks: [
+          {
+            id: taskId,
+            batchId,
+            slot: 0,
+            prompt: source.prompt,
+            model: source.model,
+            size: source.size,
+            quality,
+            createdAt,
+            node: snapshotNode(node),
+          },
+        ],
+      });
+      if (!claim.ok) {
+        const seconds = Math.max(0, Math.floor((deps.now() - claim.busy.startedAt) / 1000));
+        const busy = new ApiError("CLIENT_INFLIGHT", `${seconds} 秒前已发起相同任务`);
+        setState({ error: getErrorMessage(busy.code, busy.details), errorCode: busy.code });
+        safeReport(busy, kind);
+        return;
+      }
+      const historyParams: HistoryParams = {
+        prompt: source.prompt,
+        model: source.model,
+        size: source.size as HistoryParams["size"],
+        quality,
+        n: 1,
+        mode: "banana",
+        outputFormat: "static",
+        compareMode: false,
+        refQuality: "auto",
+      };
+      const ctx: BatchCtx = {
+        batchId,
+        inflightId: claim.id,
+        owner,
+        req: null,
+        createdAt,
+        heartbeat: null,
+        pendingWrites: 0,
+        writeChain: Promise.resolve(),
+        released: false,
+        successes: [],
+        orders: new Map(),
+        recovered: false,
+        recoveredParams: null,
+        recoveredReferenceCount: 0,
+        recoveredMode: "banana",
+        derived: { kind, source, sourceBlob: blob, sourceMime: source.mime, prompt, quality, mask: mask ?? null, note: opts.note ?? "" },
+        historyParams,
+      };
+      contexts.set(claim.id, ctx);
+      contextsByBatch.set(batchId, ctx);
+      setState({ tasks: [...state.tasks, draft] });
+      ensureController(taskId);
+      startHeartbeat(ctx);
+      await submitTask(taskId, ctx);
+    } catch (error) {
+      const apiError = error instanceof ApiError ? error : new ApiError("UNKNOWN", errorMessageText(error));
+      setState({ error: getErrorMessage(apiError.code, apiError.details), errorCode: apiError.code });
+      safeReport(error, kind);
+      throw apiError;
+    }
+  }
+
+  function upscale(resultId: string): Promise<void> {
+    return runDerived("upscale", resultId, {});
+  }
+
+  function repaint(resultId: string, maskBlob: Blob, instruction: string, note?: string): Promise<void> {
+    return runDerived("repaint", resultId, { mask: maskBlob, instruction, ...(note !== undefined ? { note } : {}) });
+  }
+
+  function removeResult(resultId: string): void {
+    if (!state.results.some((item) => item.id === resultId)) return;
+    setState({ results: state.results.filter((item) => item.id !== resultId) });
   }
 
   function cancelTask(taskId: string): void {
@@ -1241,6 +1555,8 @@ export function createEngineCore(deps: EngineDeps): EngineCore {
       recoveredParams: params,
       recoveredReferenceCount: 0,
       recoveredMode: mode,
+      derived: null,
+      historyParams: null,
     };
     contexts.set(entry.id, ctx);
     contextsByBatch.set(batchId, ctx);
@@ -1384,7 +1700,15 @@ export function createEngineCore(deps: EngineDeps): EngineCore {
     listeners.clear();
   }
 
-  return { generate, cancelTask, resumeTask, dismissTask, recover, replaceResults, subscribe, getState, dispose };
+  return { generate, cancelTask, resumeTask, dismissTask, recover, replaceResults, subscribe, getState, dispose, upscale, repaint, removeResult };
+}
+
+export function createEngineCore(deps: EngineDeps): EngineCore {
+  return buildEngine(deps);
+}
+
+export function createEngine(deps: EngineDeps): Engine {
+  return buildEngine(deps);
 }
 
 export type { ClientResult, GenTask };
