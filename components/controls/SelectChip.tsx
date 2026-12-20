@@ -17,7 +17,7 @@ export type SelectOption<T extends string> = {
 export type SelectChipProps<T extends string> = {
   label: string;
   value: T;
-  options: SelectOption<T>[];
+  options: readonly SelectOption<T>[];
   onChange: (v: T) => void;
   disabled?: boolean;
   title?: string;
@@ -43,7 +43,7 @@ type ListPlacement = {
 };
 
 function initialActiveIndex<T extends string>(
-  options: SelectOption<T>[],
+  options: readonly SelectOption<T>[],
   value: T,
 ): number {
   const selected = options.findIndex((option) => option.value === value && !option.disabled);
