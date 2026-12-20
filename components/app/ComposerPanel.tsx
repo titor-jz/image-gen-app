@@ -1,0 +1,471 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { BananaOptions } from "@/components/input/BananaOptions";
+import { GenerateOptions, type GenerateOptionsProps } from "@/components/input/GenerateOptions";
+import { PromptEditor } from "@/components/input/PromptEditor";
+import { PromptGuide } from "@/components/input/PromptGuide";
+import { ReferenceStrip } from "@/components/input/ReferenceStrip";
+import { TaskList } from "@/components/results/TaskList";
+import {
+  capabilitySummary,
+  probeMaxTier,
+  readSizeCapabilities,
+  type ProbeResult,
+} from "@/lib/client/capabilities";
+import type { GenerateRequest } from "@/lib/client/engine";
+import {
+  createOptimizeController,
+  resolveOptimizeEndpoint,
+  type OptimizeController,
+  type OptimizeToast,
+} from "@/lib/client/optimize";
+import { REMOVAL_TOASTS, rewritePromptAfterRemoval } from "@/lib/client/reference-input";
+import { reconcileSelectedModel, resolveActiveRoute, resolveNodeB } from "@/lib/client/routing";
+import type { BrowserRuntime } from "@/lib/client/runtime";
+import { useConfigStore, useSettingsStore, useTaskStore } from "@/lib/client/state";
+import { capabilityKey, type ApiProfile } from "@/lib/client/storage";
+import {
+  bananaModelTier,
+  isBananaImageModel,
+  SIZES,
+} from "@/lib/core/rules";
+
+type ModelItem = GenerateOptionsProps["models"][number];
+
+function toNodeRef(profile: ApiProfile) {
+  return {
+    id: profile.id,
+    name: profile.name || "未命名节点",
+    baseUrl: profile.baseUrl,
+    proxyUrl: profile.proxyUrl,
+  };
+}
+
+function errorDescription(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
+  const prompt = useSettingsStore((s) => s.prompt);
+  const references = useSettingsStore((s) => s.references);
+  const primaryRefId = useSettingsStore((s) => s.primaryRefId);
+  const refQuality = useSettingsStore((s) => s.refQuality);
+  const model = useSettingsStore((s) => s.model);
+  const size = useSettingsStore((s) => s.size);
+  const quality = useSettingsStore((s) => s.quality);
+  const n = useSettingsStore((s) => s.n);
+  const outputFormat = useSettingsStore((s) => s.outputFormat);
+  const compareMode = useSettingsStore((s) => s.compareMode);
+  const modelB = useSettingsStore((s) => s.modelB);
+  const nodeBId = useSettingsStore((s) => s.nodeBId);
+  const mode = useSettingsStore((s) => s.mode);
+  const bananaTransparent = useSettingsStore((s) => s.bananaTransparent);
+  const bananaSvgLayer = useSettingsStore((s) => s.bananaSvgLayer);
+  const bananaBrandColor = useSettingsStore((s) => s.bananaBrandColor);
+  const bananaBrandFont = useSettingsStore((s) => s.bananaBrandFont);
+
+  const setPrompt = useSettingsStore((s) => s.setPrompt);
+  const setModel = useSettingsStore((s) => s.setModel);
+  const setSize = useSettingsStore((s) => s.setSize);
+  const setQuality = useSettingsStore((s) => s.setQuality);
+  const setN = useSettingsStore((s) => s.setN);
+  const setRefQuality = useSettingsStore((s) => s.setRefQuality);
+  const setOutputFormat = useSettingsStore((s) => s.setOutputFormat);
+  const setCompareMode = useSettingsStore((s) => s.setCompareMode);
+  const setModelB = useSettingsStore((s) => s.setModelB);
+  const setNodeBId = useSettingsStore((s) => s.setNodeBId);
+  const setMode = useSettingsStore((s) => s.setMode);
+  const setPrimaryRef = useSettingsStore((s) => s.setPrimaryRef);
+  const setBananaTransparent = useSettingsStore((s) => s.setBananaTransparent);
+  const setBananaSvgLayer = useSettingsStore((s) => s.setBananaSvgLayer);
+  const setBananaBrandColor = useSettingsStore((s) => s.setBananaBrandColor);
+  const setBananaBrandFont = useSettingsStore((s) => s.setBananaBrandFont);
+
+  const catalog = useConfigStore((s) => s.catalog);
+  const catalogLoading = useConfigStore((s) => s.catalogLoading);
+  const catalogError = useConfigStore((s) => s.catalogError);
+  const profiles = useConfigStore((s) => s.profiles);
+  const activeId = useConfigStore((s) => s.activeId);
+
+  const tasks = useTaskStore((s) => s.tasks);
+
+  const activeProfile = useMemo(
+    () => profiles.find((p) => p.id === activeId) ?? null,
+    [profiles, activeId],
+  );
+  const effectiveModel = reconcileSelectedModel(catalog, model, catalogLoading, mode);
+  const route = useMemo(
+    () => resolveActiveRoute(profiles, catalog, activeId, effectiveModel),
+    [profiles, catalog, activeId, effectiveModel],
+  );
+  const routingHint = route?.routedFromNodeName
+    ? { fromNode: route.routedFromNodeName, toNode: route.nodeName }
+    : null;
+
+  const models = useMemo<ModelItem[]>(
+    () =>
+      catalog.map((entry) => ({
+        id: entry.modelId,
+        name: entry.name,
+        supportedSizes: SIZES.map((s) => s.value),
+      })),
+    [catalog],
+  );
+
+  const nodeBProfile = resolveNodeB(profiles, nodeBId, activeId);
+  const isCrossNode = Boolean(nodeBProfile && nodeBProfile.id !== activeProfile?.id);
+  const modelsB = useMemo<ModelItem[]>(() => {
+    if (!isCrossNode || !nodeBProfile) return models;
+    const ids = new Set(
+      catalog
+        .filter((entry) => entry.nodes.some((node) => node.nodeId === nodeBProfile.id))
+        .map((entry) => entry.modelId),
+    );
+    return models.filter((m) => ids.has(m.id));
+  }, [isCrossNode, nodeBProfile, models, catalog]);
+
+  const hasBananaModels = useMemo(
+    () => catalog.some((entry) => isBananaImageModel(entry.modelId)),
+    [catalog],
+  );
+  const bananaTier = bananaModelTier(effectiveModel);
+
+  const [sizeCapability, setSizeCapability] = useState<ReturnType<typeof readSizeCapabilities>>({});
+  const [capSummary, setCapSummary] = useState("");
+  const [capVersion, setCapVersion] = useState(0);
+  const [probeState, setProbeState] = useState<"idle" | "confirm" | "running">("idle");
+  const probeAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const profile = activeProfile;
+    if (!profile) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setSizeCapability({});
+      setCapSummary("");
+      return;
+    }
+    void capabilityKey(profile.id, profile.baseUrl, profile.apiKey)
+      .then((baseKey) => {
+        if (cancelled) return;
+        const now = Date.now();
+        setSizeCapability(readSizeCapabilities(runtime.storage, baseKey, now));
+        setCapSummary(capabilitySummary(runtime.storage, baseKey, now));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    runtime.storage,
+    activeProfile,
+    effectiveModel,
+    capVersion,
+  ]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setProbeState("idle");
+  }, [activeId]);
+
+  useEffect(() => {
+    return () => {
+      probeAbortRef.current?.abort();
+    };
+  }, []);
+
+  const handleProbeSize = useCallback(() => {
+    if (!activeProfile || probeState === "running") return;
+    if (probeState === "idle") {
+      setProbeState("confirm");
+      return;
+    }
+    const controller = new AbortController();
+    probeAbortRef.current = controller;
+    setProbeState("running");
+    void (async () => {
+      try {
+        const baseKey = await capabilityKey(activeProfile.id, activeProfile.baseUrl, activeProfile.apiKey);
+        const best = await probeMaxTier({
+          fetch: runtime.fetch,
+          storage: runtime.storage,
+          profile: activeProfile,
+          baseKey,
+          model: effectiveModel,
+          now: Date.now,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        setProbeState("idle");
+        setCapVersion((v) => v + 1);
+        if (best) {
+          const withDims = best as ProbeResult & { width?: number; height?: number };
+          const description =
+            withDims.width && withDims.height
+              ? `实测出图 ${withDims.width}×${withDims.height}`
+              : undefined;
+          toast.success(`该节点最高可用 ${best.tier.toUpperCase()}`, description ? { description } : undefined);
+        } else {
+          toast.error("三档都没跑通", { description: "该节点可能不可用，或模型不支持" });
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setProbeState("idle");
+          toast.error("探测失败", { description: errorDescription(error) });
+        }
+      } finally {
+        if (probeAbortRef.current === controller) probeAbortRef.current = null;
+      }
+    })();
+  }, [activeProfile, probeState, effectiveModel, runtime]);
+
+  const handleReloadModels = useCallback(() => {
+    void runtime.refreshCatalog();
+  }, [runtime]);
+
+  const handleGenerate = useCallback(() => {
+    const s = useSettingsStore.getState();
+    const c = useConfigStore.getState();
+    const effective = reconcileSelectedModel(c.catalog, s.model, c.catalogLoading, s.mode);
+    const active = c.profiles.find((p) => p.id === c.activeId) ?? null;
+    if (!active) {
+      toast.error("还没有配置生图节点", { description: "请先在「设置」里添加节点和 API Key" });
+      return;
+    }
+    if (s.mode === "banana" && !isBananaImageModel(effective)) {
+      toast.error("当前没有可用的 Gemini 图像模型", {
+        description: "请检查节点是否支持 Nano Banana 并填写正确的模型 id",
+      });
+      return;
+    }
+    const nodeBRaw = resolveNodeB(c.profiles, s.nodeBId, c.activeId);
+    const compare = s.mode === "standard" && s.compareMode;
+    const primary =
+      s.references.length >= 2 && s.primaryRefId
+        ? s.references.find((r) => r.id === s.primaryRefId) ?? null
+        : null;
+    const req: GenerateRequest = {
+      mode: s.mode,
+      prompt: s.prompt,
+      model: effective,
+      modelB: compare ? s.modelB.trim() : undefined,
+      node: toNodeRef(active),
+      nodeB: compare && nodeBRaw ? toNodeRef(nodeBRaw) : undefined,
+      size: s.size,
+      quality: s.quality,
+      n: s.n,
+      compareMode: compare,
+      outputFormat: s.outputFormat,
+      refQuality: s.refQuality,
+      primaryRefLabel: primary ? primary.label : null,
+      references: s.references.map(({ label, blob, mime, sha256 }) => ({
+        label,
+        blob,
+        mime,
+        sha256,
+      })),
+      banana: {
+        transparent: s.bananaTransparent,
+        svgLayer: s.bananaSvgLayer,
+        brandColor: s.bananaBrandColor.trim() || undefined,
+        brandFont: s.bananaBrandFont.trim() || undefined,
+      },
+    };
+    void runtime.engine!.generate(req).catch((error) => {
+      toast.error("生成失败", { description: errorDescription(error) });
+    });
+  }, [runtime]);
+
+  const optimizeControllerRef = useRef<OptimizeController | null>(null);
+  const [optimizeLoading, setOptimizeLoading] = useState(false);
+
+  useEffect(() => {
+    const controller = createOptimizeController({
+      fetch: runtime.fetch,
+      onToast: (t: OptimizeToast) => {
+        const options = {
+          id: t.id,
+          description: t.description,
+          duration: t.duration,
+          action: t.action,
+        };
+        if (t.kind === "success") toast.success(t.message, options);
+        else toast.error(t.message, options);
+      },
+    });
+    optimizeControllerRef.current = controller;
+    return () => {
+      controller.dispose();
+      if (optimizeControllerRef.current === controller) optimizeControllerRef.current = null;
+    };
+  }, [runtime.fetch]);
+
+  const handleOptimize = useCallback(async () => {
+    const cfg = useConfigStore.getState();
+    const s = useSettingsStore.getState();
+    const endpoint = resolveOptimizeEndpoint(cfg.optimizeConfig, cfg.profiles, cfg.activeId);
+    if (!endpoint) {
+      toast.error("还没有配置提示词优化接口", {
+        description: "请在「设置 → 提示词优化」填写 Base URL 与 API Key，或先配置生图节点",
+      });
+      return;
+    }
+    const controller = optimizeControllerRef.current;
+    if (!controller) return;
+    const effective = reconcileSelectedModel(cfg.catalog, s.model, cfg.catalogLoading, s.mode);
+    setOptimizeLoading(true);
+    try {
+      await controller.optimize({
+        prompt: s.prompt,
+        size: s.size,
+        hasReference: s.references.length > 0,
+        endpoint,
+        model: endpoint.optimizeModel || effective,
+        getCurrentPrompt: () => useSettingsStore.getState().prompt,
+        applyPrompt: (next) => useSettingsStore.getState().setPrompt(next),
+      });
+    } finally {
+      setOptimizeLoading(false);
+    }
+  }, []);
+
+  const handleAddFiles = useCallback(async (files: File[]) => {
+    const { errors } = await useSettingsStore.getState().addReferences(files);
+    for (const error of errors) toast.error(error);
+  }, []);
+
+  const handleRemoveReference = useCallback((id: string) => {
+    const state = useSettingsStore.getState();
+    const idx = state.references.findIndex((reference) => reference.id === id);
+    if (idx < 0) return;
+    const rewritten = rewritePromptAfterRemoval(state.prompt, idx, state.references.length - 1);
+    if (rewritten.prompt !== state.prompt) state.setPrompt(rewritten.prompt);
+    state.removeReference(id);
+    if (rewritten.toast) {
+      const copy = REMOVAL_TOASTS[rewritten.toast];
+      toast.info(copy.title, { description: copy.description });
+    }
+  }, []);
+
+  const bananaOptions = useMemo(
+    () => (
+      <BananaOptions
+        tier={bananaTier}
+        transparent={bananaTransparent}
+        onTransparentChange={setBananaTransparent}
+        svgLayer={bananaSvgLayer}
+        onSvgLayerChange={setBananaSvgLayer}
+        brandColor={bananaBrandColor}
+        onBrandColorChange={setBananaBrandColor}
+        brandFont={bananaBrandFont}
+        onBrandFontChange={setBananaBrandFont}
+        modelsLoading={catalogLoading}
+        hasBananaModels={hasBananaModels}
+      />
+    ),
+    [
+      bananaTier,
+      bananaTransparent,
+      setBananaTransparent,
+      bananaSvgLayer,
+      setBananaSvgLayer,
+      bananaBrandColor,
+      setBananaBrandColor,
+      bananaBrandFont,
+      setBananaBrandFont,
+      catalogLoading,
+      hasBananaModels,
+    ],
+  );
+
+  const editorReferences = useMemo(
+    () => references.map(({ label, fileName, previewUrl }) => ({ label, fileName, previewUrl })),
+    [references],
+  );
+
+  const handlePasteImage = useCallback(
+    (file: File) => {
+      void handleAddFiles([file]);
+    },
+    [handleAddFiles],
+  );
+
+  return (
+    <div className="animate-fade-up">
+      <div className="input-card relative overflow-hidden transition-slow">
+        <div className="space-y-3">
+          <PromptEditor
+            value={prompt}
+            onChange={setPrompt}
+            onSubmit={handleGenerate}
+            references={editorReferences}
+            onOptimize={() => void handleOptimize()}
+            optimizeLoading={optimizeLoading}
+            onPasteImage={handlePasteImage}
+          />
+          <ReferenceStrip
+            references={references}
+            primaryId={primaryRefId}
+            refQuality={refQuality}
+            onRefQualityChange={setRefQuality}
+            onAddFiles={handleAddFiles}
+            onRemove={handleRemoveReference}
+            onSetPrimary={setPrimaryRef}
+          />
+          <PromptGuide />
+          <GenerateOptions
+            mode={mode}
+            onModeChange={setMode}
+            n={n}
+            onNChange={setN}
+            size={size}
+            onSizeChange={setSize}
+            quality={quality}
+            onQualityChange={setQuality}
+            outputFormat={outputFormat}
+            onOutputFormatChange={setOutputFormat}
+            model={effectiveModel}
+            onModelChange={setModel}
+            models={models}
+            modelsLoading={catalogLoading}
+            modelsError={catalogError ? "部分节点模型列表获取失败" : null}
+            onReloadModels={handleReloadModels}
+            modelsB={modelsB}
+            isCrossNode={isCrossNode}
+            compareMode={compareMode}
+            onCompareModeChange={setCompareMode}
+            modelB={modelB}
+            onModelBChange={setModelB}
+            nodeBId={nodeBId}
+            onNodeBIdChange={setNodeBId}
+            profiles={profiles}
+            activeId={activeId}
+            nodeBProfile={nodeBProfile}
+            routingHint={routingHint}
+            sizeCapability={sizeCapability}
+            capSummary={capSummary}
+            probeState={probeState}
+            onProbeSize={handleProbeSize}
+            bananaOptions={bananaOptions}
+            promptEmpty={!prompt.trim()}
+            onGenerate={handleGenerate}
+            bananaSvgLayer={bananaSvgLayer}
+          />
+        </div>
+      </div>
+      <TaskList
+        tasks={tasks}
+        onCancelTask={(id) => runtime.engine!.cancelTask(id)}
+        onResumeTask={(id) => {
+          void runtime.engine!.resumeTask(id).catch((error) => {
+            toast.error("继续任务失败", { description: errorDescription(error) });
+          });
+        }}
+        onDismissTask={(id) => runtime.engine!.dismissTask(id)}
+      />
+    </div>
+  );
+}
+

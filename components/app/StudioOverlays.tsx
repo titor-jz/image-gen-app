@@ -1,0 +1,150 @@
+"use client";
+
+import dynamic from "next/dynamic";
+import { useMemo } from "react";
+import { toast } from "sonner";
+import type { HistoryRecordV5 } from "@/lib/client/db";
+import { downloadBlob, extOf } from "@/lib/client/images";
+import type { BrowserRuntime } from "@/lib/client/runtime";
+import { useConfigStore, useTaskStore, type ClientResult } from "@/lib/client/state";
+import { useIsCapacitor, useMigrationState } from "./EngineProvider";
+import { saveResultToGallery } from "./ResultPanel";
+
+const HistoryDrawer = dynamic(
+  () => import("@/components/overlays/HistoryDrawer").then((m) => m.HistoryDrawer),
+  { ssr: false, loading: () => null },
+);
+const SettingsDialog = dynamic(
+  () => import("@/components/overlays/SettingsDialog").then((m) => m.SettingsDialog),
+  { ssr: false, loading: () => null },
+);
+const ImageViewer = dynamic(
+  () => import("@/components/overlays/ImageViewer").then((m) => m.ImageViewer),
+  { ssr: false, loading: () => null },
+);
+const RegionRepaintDialog = dynamic(
+  () => import("@/components/overlays/RegionRepaintDialog").then((m) => m.RegionRepaintDialog),
+  { ssr: false, loading: () => null },
+);
+const RelayLogDialog = dynamic(
+  () => import("@/components/overlays/RelayLogDialog").then((m) => m.RelayLogDialog),
+  { ssr: false, loading: () => null },
+);
+
+function errorDescription(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export function StudioOverlays({
+  runtime,
+  onSelectRecord,
+}: {
+  runtime: BrowserRuntime;
+  onSelectRecord: (record: HistoryRecordV5, images: Record<string, Blob>) => void;
+}) {
+  const historyOpen = useTaskStore((s) => s.historyOpen);
+  const settingsOpen = useTaskStore((s) => s.settingsOpen);
+  const viewerId = useTaskStore((s) => s.viewerId);
+  const repaintResultId = useTaskStore((s) => s.repaintResultId);
+  const relayLogResultId = useTaskStore((s) => s.relayLogResultId);
+  const results = useTaskStore((s) => s.results);
+  const profiles = useConfigStore((s) => s.profiles);
+  const activeId = useConfigStore((s) => s.activeId);
+
+  const appMode = useIsCapacitor();
+  const migration = useMigrationState();
+
+  const repaintResult = useMemo(
+    () => results.find((r) => r.id === repaintResultId) ?? null,
+    [results, repaintResultId],
+  );
+  const relayLogResult = useMemo(
+    () => results.find((r) => r.id === relayLogResultId) ?? null,
+    [results, relayLogResultId],
+  );
+
+  const relayProfile = relayLogResult
+    ? relayLogResult.nodeId
+      ? profiles.find((p) => p.id === relayLogResult.nodeId) ?? null
+      : profiles.find((p) => p.id === activeId) ?? null
+    : null;
+  const relayTarget = relayProfile
+    ? {
+        baseUrl: relayProfile.baseUrl,
+        accessToken: relayProfile.accessToken ?? "",
+        proxyUrl: relayProfile.proxyUrl,
+      }
+    : null;
+
+  function handleDownload(result: ClientResult) {
+    try {
+      downloadBlob(result.blob, `ai-image-${result.id}.${extOf(result.mime)}`);
+    } catch (error) {
+      toast.error("下载失败", { description: errorDescription(error) });
+    }
+  }
+
+  function handleSaveToGallery(result: ClientResult) {
+    void saveResultToGallery(result).then(
+      () => toast.success("已保存到相册"),
+      (error) => toast.error("保存到相册失败", { description: errorDescription(error) }),
+    );
+  }
+
+  return (
+    <>
+      {historyOpen && (
+        <HistoryDrawer
+          open={historyOpen}
+          onClose={() => useTaskStore.getState().setHistoryOpen(false)}
+          db={runtime.db!}
+          onSelectRecord={onSelectRecord}
+          migration={migration}
+          onRetryMigration={() => {
+            void runtime.migration.retry();
+          }}
+        />
+      )}
+
+      {settingsOpen && (
+        <SettingsDialog
+          open={settingsOpen}
+          onOpenChange={(open) => useTaskStore.getState().setSettingsOpen(open)}
+        />
+      )}
+
+      {viewerId && (
+        <ImageViewer
+          results={results}
+          currentId={viewerId}
+          appMode={appMode}
+          nestedDialogOpen={relayLogResultId !== null}
+          onClose={() => useTaskStore.getState().closeViewer()}
+          onNavigate={(id) => useTaskStore.getState().openViewer(id)}
+          onShowLog={(id) => useTaskStore.getState().openRelayLog(id)}
+          onDownload={handleDownload}
+          onSaveToGallery={handleSaveToGallery}
+        />
+      )}
+
+      {repaintResult && (
+        <RegionRepaintDialog
+          result={repaintResult}
+          onClose={() => useTaskStore.getState().closeRepaint()}
+          onSubmit={async (mask, instruction, note) => {
+            await runtime.engine!.repaint(repaintResult.id, mask, instruction, note);
+          }}
+        />
+      )}
+
+      {relayLogResult && (
+        <RelayLogDialog
+          result={relayLogResult}
+          target={relayTarget}
+          onClose={() => useTaskStore.getState().closeRelayLog()}
+        />
+      )}
+    </>
+  );
+}
+

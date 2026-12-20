@@ -1,8 +1,9 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { BackStackProvider } from "@/components/app/BackStackProvider";
+import { EngineProvider } from "@/components/app/EngineProvider";
 import { ThemeScript } from "@/components/app/ThemeScript";
 import { Toaster } from "@/components/ui/sonner";
-import { ApiConfigProvider } from "@/lib/api-config-context";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -54,12 +55,12 @@ export default function RootLayout({
         <ThemeScript />
       </head>
       <body className="min-h-full flex flex-col">
-        {/* ApiConfigProvider 包裹整个应用：让 Header / SettingsDialog /
-            useImageGeneration 等组件共享 API Key / Base URL / Proxy URL 状态。 */}
-        <ApiConfigProvider>
-          {children}
-          <Toaster richColors closeButton />
-        </ApiConfigProvider>
+        <EngineProvider>
+          <BackStackProvider>
+            {children}
+            <Toaster richColors closeButton />
+          </BackStackProvider>
+        </EngineProvider>
       </body>
     </html>
   );
