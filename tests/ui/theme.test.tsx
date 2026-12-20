@@ -276,11 +276,11 @@ describe("Toaster theme", () => {
 });
 
 describe("layout and CSS wiring", () => {
-  it("[UI-14] ThemeScript sits in layout head before ApiConfigProvider and children", () => {
+  it("[UI-14] ThemeScript sits in layout head before EngineProvider and children", () => {
     const layout = read("app/layout.tsx");
     expect(layout).toContain("<ThemeScript />");
     expect(layout).toMatch(/<head>\s*<ThemeScript \/>\s*<\/head>/);
-    expect(layout.indexOf("<ThemeScript />")).toBeLessThan(layout.indexOf("<ApiConfigProvider"));
+    expect(layout.indexOf("<ThemeScript />")).toBeLessThan(layout.indexOf("<EngineProvider"));
     expect(layout.indexOf("<ThemeScript />")).toBeLessThan(layout.indexOf("{children}"));
   });
 
