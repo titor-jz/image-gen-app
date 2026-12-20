@@ -133,6 +133,11 @@ export const OUTPUT_FORMATS: ReadonlyArray<{ value: OutputFormat; label: string 
   { value: "svg", label: "SVG 矢量图" },
 ]);
 
+export const MODE_OPTIONS: ReadonlyArray<{ value: GenerateMode; label: string }> = frozenOptions<GenerateMode>([
+  { value: "standard", label: "标准" },
+  { value: "banana", label: "香蕉" },
+]);
+
 export const COUNTS: ReadonlyArray<{ value: string; label: string }> = frozenOptions<string>([
   { value: "1", label: "1张" },
   { value: "2", label: "2张" },

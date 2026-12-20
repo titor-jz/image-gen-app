@@ -5,6 +5,7 @@ import {
   MAX_PROMPT_CHARS,
   MAX_REFERENCE_IMAGES,
   MAX_SVG_LAYERS,
+  MODE_OPTIONS,
   OUTPUT_FORMATS,
   QUALITIES,
   QUALITY_MAP,
@@ -80,7 +81,7 @@ describe("core rules constants", () => {
     const ratios: AspectRatio[] = SIZES.map((item) => item.value);
     const qualities: Quality[] = QUALITIES.map((item) => item.value);
     const formats: OutputFormat[] = OUTPUT_FORMATS.map((item) => item.value);
-    const modes: GenerateMode[] = ["standard", "banana"];
+    const modes: GenerateMode[] = MODE_OPTIONS.map((item) => item.value);
 
     expect(ratios).toEqual(["auto", "1:1", "16:9", "9:16", "4:3", "3:4"]);
     expect(SIZES.map((item) => item.label)).toEqual(["自动", "1:1", "16:9", "9:16", "4:3", "3:4"]);
@@ -95,8 +96,9 @@ describe("core rules constants", () => {
       { value: "4", label: "4张" },
     ]);
     expect(modes).toEqual(["standard", "banana"]);
+    expect(MODE_OPTIONS.map((item) => item.label)).toEqual(["标准", "香蕉"]);
 
-    for (const options of [SIZES, QUALITIES, OUTPUT_FORMATS, COUNTS]) {
+    for (const options of [SIZES, QUALITIES, OUTPUT_FORMATS, MODE_OPTIONS, COUNTS]) {
       expect(Object.isFrozen(options)).toBe(true);
       for (const option of options) expect(Object.isFrozen(option)).toBe(true);
     }
