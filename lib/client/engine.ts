@@ -117,7 +117,10 @@ const POLL_TIMEOUT_MS = 20_000;
 const TOTAL_WAIT_MS = 300_000;
 const BACKOFF_INITIAL_MS = 1500;
 const BACKOFF_MAX_MS = 8000;
-const RECOVER_MAX_AGE_MS = 5 * 60_000;
+// 总等待到点后仍要给「超时任务可恢复」留出查得到的窗口，避免 300s 边界与窗口同时到期。
+const RECOVER_MAX_AGE_MS = TOTAL_WAIT_MS + 60_000;
+// 恢复单飞按模块共享：同页多 engine / StrictMode 都只能有一轮 recover 在跑。
+let recoverRun: Promise<number> | null = null;
 
 function normalizeMime(mime: string): string {
   const base = (mime || "").split(";")[0].trim().toLowerCase();
@@ -278,7 +281,12 @@ export async function deriveResultsMeta(
   };
 }
 
-export type ParseNdjsonOptions = { onRawJson?: (v: unknown) => boolean; signal?: AbortSignal };
+export type ParseNdjsonOptions = {
+  onRawJson?: (v: unknown) => boolean;
+  signal?: AbortSignal;
+  /** 返回 true 表示该帧之后不再读流（收到 result 后立刻结束，不等 EOF）。 */
+  stopOn?: (f: NdjsonFrame) => boolean;
+};
 
 /** NDJSON 流解析：任意分块、CRLF、无尾换行、EOF flush 半行、坏行抛 BAD_RESPONSE。 */
 export async function parseNdjsonStream(
@@ -306,6 +314,7 @@ export async function parseNdjsonStream(
       if (onAbort) signal.removeEventListener("abort", onAbort);
     }
   };
+  let stopped = false;
   const handleLine = async (line: string): Promise<void> => {
     const trimmed = line.trim();
     if (!trimmed) return;
@@ -325,9 +334,10 @@ export async function parseNdjsonStream(
       if (handled) return;
     }
     await onFrame(value as NdjsonFrame);
+    if (opts?.stopOn?.(value as NdjsonFrame)) stopped = true;
   };
   try {
-    for (;;) {
+    while (!stopped) {
       const { done, value } = await readWithSignal();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
@@ -336,8 +346,13 @@ export async function parseNdjsonStream(
         const line = buffer.slice(0, newline);
         buffer = buffer.slice(newline + 1);
         await handleLine(line);
+        if (stopped) break;
         newline = buffer.indexOf("\n");
       }
+    }
+    if (stopped) {
+      try { await reader.cancel(); } catch { /* ignore */ }
+      return;
     }
     buffer += decoder.decode();
     if (buffer.trim()) await handleLine(buffer);
@@ -403,7 +418,6 @@ function buildEngine(deps: EngineDeps): Engine {
   const polling = new Set<string>();
   let disposed = false;
   let idSeq = 0;
-  let recoverRun: Promise<number> | null = null;
 
   function safeReport(error: unknown, context: string): void {
     try {
@@ -652,7 +666,8 @@ function buildEngine(deps: EngineDeps): Engine {
       createdAt: existing?.createdAt ?? ctx.createdAt,
       mode: ctx.recoveredMode,
       referenceCount: existing?.referenceCount ?? ctx.recoveredReferenceCount,
-      params: { ...(existing?.params ?? {}), ...(ctx.recoveredParams ?? {}) } as HistoryParams,
+      // existing 已有字段优先（可能含 outputFormat/refQuality/mode/n/banana）；只用 recovered 补缺失字段。
+      params: { ...(ctx.recoveredParams ?? {}), ...(existing?.params ?? {}) } as HistoryParams,
       results: Array.from(merged.values()),
     };
     await deps.db.addHistoryBatch(record, images);
@@ -665,7 +680,13 @@ function buildEngine(deps: EngineDeps): Engine {
     own.push(result);
     own.sort((a, b) => (ctx.orders.get(a.id) ?? 0) - (ctx.orders.get(b.id) ?? 0));
     const others = state.results.filter((item) => !ctx.orders.has(item.id));
-    setState({ results: [...own, ...others] });
+    const firstOwnIndex = state.results.findIndex((item) => ctx.orders.has(item.id) && item.id !== result.id);
+    if (firstOwnIndex < 0) {
+      setState({ results: [...own, ...others] });
+      return;
+    }
+    // 已有该批结果：只在原批结果所在位置内重排，不把后到的同批结果整体顶到最前。
+    setState({ results: [...others.slice(0, firstOwnIndex), ...own, ...others.slice(firstOwnIndex)] });
   }
 
   async function buildClientResult(
@@ -695,7 +716,7 @@ function buildEngine(deps: EngineDeps): Engine {
       size: (ctx.req?.size ?? (task.size as AspectRatio)),
       createdAt: deps.now(),
       ...(task.requestId ? { requestId: task.requestId } : {}),
-      startedAtSec: Math.floor(ctx.createdAt / 1000),
+      startedAtSec: Math.floor(task.createdAt / 1000),
       ...(task.compareGroup ? { compareGroup: task.compareGroup } : {}),
     } as Omit<GenerateResult, "b64_json" | "imageUrl">;
     if (requestId) base.requestId = requestId;
@@ -826,7 +847,7 @@ function buildEngine(deps: EngineDeps): Engine {
           throw new ApiError(code, raw?.details ?? raw?.message);
         }
       },
-      { signal }
+      { signal, stopOn: (frame) => frame.type === "result" }
     );
     if (!gotResult && !disposed) {
       const current = getTask(taskId);
@@ -905,26 +926,41 @@ function buildEngine(deps: EngineDeps): Engine {
     );
   }
 
-  type FetchOutcome =
-    | { kind: "response"; res: Response }
+  type TimeoutOutcome<T> =
+    | { kind: "ok"; value: T }
     | { kind: "timeout" }
     | { kind: "aborted" }
     | { kind: "error"; error: unknown };
 
-  async function fetchWithTimeout(url: string, init: RequestInit, taskSignal: AbortSignal): Promise<FetchOutcome> {
+  /**
+   * 一次逻辑请求的 20s 预算：定时器覆盖 fetch + 读 body（轮询 JSON）或 fetch + 下载（图片）。
+   * Promise.race 保证不响应 signal 的流式 Response 也能按时结束；超时会 abort 真实请求。
+   */
+  async function runWithTimeout<T>(
+    taskSignal: AbortSignal,
+    run: (signal: AbortSignal) => Promise<T>
+  ): Promise<TimeoutOutcome<T>> {
     const controller = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
-      controller.abort();
+      try { controller.abort(); } catch { /* ignore */ }
     }, POLL_TIMEOUT_MS);
-    const onAbort = (): void => controller.abort();
+    const onAbort = (): void => { try { controller.abort(); } catch { /* ignore */ } };
     if (taskSignal.aborted) controller.abort();
     else taskSignal.addEventListener("abort", onAbort, { once: true });
+    let onTimeoutAbort: (() => void) | null = null;
+    const aborted = new Promise<never>((_, reject) => {
+      onTimeoutAbort = () => reject(abortError());
+      if (controller.signal.aborted) onTimeoutAbort();
+      else controller.signal.addEventListener("abort", onTimeoutAbort, { once: true });
+    });
+    void aborted.catch(() => {});
     try {
-      const res = await deps.fetch(url, { ...init, signal: controller.signal });
+      const value = await Promise.race([run(controller.signal), aborted]);
       if (taskSignal.aborted) return { kind: "aborted" };
-      return { kind: "response", res };
+      if (timedOut) return { kind: "timeout" };
+      return { kind: "ok", value };
     } catch (error) {
       if (taskSignal.aborted) return { kind: "aborted" };
       if (timedOut) return { kind: "timeout" };
@@ -932,6 +968,7 @@ function buildEngine(deps: EngineDeps): Engine {
     } finally {
       clearTimeout(timer);
       taskSignal.removeEventListener("abort", onAbort);
+      if (onTimeoutAbort) controller.signal.removeEventListener("abort", onTimeoutAbort);
     }
   }
 
@@ -946,32 +983,35 @@ function buildEngine(deps: EngineDeps): Engine {
       return;
     }
     const url = `/api/task/${encodeURIComponent(task.taskId)}/content`;
-    let res: Response;
-    try {
-      res = await deps.fetch(url, { method: "GET", headers, signal: controller.signal });
-    } catch (error) {
-      if (controller.signal.aborted || disposed) return;
-      failTask(taskId, "TASK_DOWNLOAD_FAILED", errorMessageText(error));
+    type DownloadResult =
+      | { ok: false; payload: { code: ErrorCode; details?: string } | null }
+      | { ok: true; blob: Blob; mime: string };
+    const outcome = await runWithTimeout(controller.signal, async (signal): Promise<DownloadResult> => {
+      const res = await deps.fetch(url, { method: "GET", headers, signal });
+      if (!res.ok) return { ok: false, payload: await readErrorPayload(res) };
+      const raw = await res.blob();
+      const bytes = new Uint8Array(await raw.arrayBuffer());
+      const fallback = normalizeMime(raw.type) || "image/png";
+      const mime = normalizeMime(sniffImageMime(bytes.subarray(0, 512), fallback) ?? fallback) || "image/png";
+      const blob = raw.type === mime ? raw : new Blob([raw], { type: mime });
+      return { ok: true, blob, mime };
+    });
+    if (outcome.kind === "aborted") return;
+    if (outcome.kind === "timeout") {
+      failTask(taskId, "TASK_DOWNLOAD_FAILED", "下载超时");
       return;
     }
-    if (!res.ok) {
-      const payload = await readErrorPayload(res);
+    if (outcome.kind === "error") {
+      failTask(taskId, "TASK_DOWNLOAD_FAILED", errorMessageText(outcome.error));
+      return;
+    }
+    if (!outcome.value.ok) {
+      const payload = outcome.value.payload;
       if (payload) failTask(taskId, payload.code, payload.details);
       else failTask(taskId, "TASK_DOWNLOAD_FAILED");
       return;
     }
-    let raw: Blob;
-    try {
-      raw = await res.blob();
-    } catch {
-      failTask(taskId, "TASK_DOWNLOAD_FAILED");
-      return;
-    }
-    const bytes = new Uint8Array(await raw.arrayBuffer());
-    const fallback = normalizeMime(raw.type) || "image/png";
-    const mime = normalizeMime(sniffImageMime(bytes.subarray(0, 512), fallback) ?? fallback) || "image/png";
-    const blob = raw.type === mime ? raw : new Blob([raw], { type: mime });
-    await finishSuccess(taskId, ctx, [{ blob, mime }], task.requestId);
+    await finishSuccess(taskId, ctx, [{ blob: outcome.value.blob, mime: outcome.value.mime }], task.requestId);
   }
 
   async function pollRound(taskId: string, ctx: BatchCtx, deadline: number, backoff: number): Promise<number | null> {
@@ -998,31 +1038,42 @@ function buildEngine(deps: EngineDeps): Engine {
       failTask(taskId, error instanceof ApiError ? error.code : "AUTH_MISSING_KEY");
       return null;
     }
-    const outcome = await fetchWithTimeout(
-      `/api/task/${encodeURIComponent(current.taskId)}`,
-      { method: "GET", headers },
-      controller.signal
-    );
+    const upstreamTaskId = current.taskId;
+    type PollResult =
+      | { kind: "error"; payload: { code: ErrorCode; details?: string } | null }
+      | { kind: "bad-json" }
+      | { kind: "data"; data: unknown };
+    const outcome = await runWithTimeout(controller.signal, async (signal): Promise<PollResult> => {
+      const res = await deps.fetch(`/api/task/${encodeURIComponent(upstreamTaskId)}`, {
+        method: "GET",
+        headers,
+        signal,
+      });
+      if (!res.ok) return { kind: "error", payload: await readErrorPayload(res) };
+      try {
+        return { kind: "data", data: await res.json() };
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return { kind: "bad-json" };
+      }
+    });
     if (outcome.kind === "aborted") return null;
     if (outcome.kind === "timeout") return Math.min(BACKOFF_MAX_MS, Math.round(backoff * 1.5));
     if (outcome.kind === "error") {
       failTask(taskId, "TASK_POLL_FAILED", errorMessageText(outcome.error));
       return null;
     }
-    const res = outcome.res;
-    if (!res.ok) {
-      const payload = await readErrorPayload(res);
-      if (payload) failTask(taskId, payload.code, payload.details);
+    const poll = outcome.value;
+    if (poll.kind === "error") {
+      if (poll.payload) failTask(taskId, poll.payload.code, poll.payload.details);
       else failTask(taskId, "TASK_POLL_FAILED");
       return null;
     }
-    let data: unknown;
-    try {
-      data = await res.json();
-    } catch {
+    if (poll.kind === "bad-json") {
       failTask(taskId, "TASK_BAD_RESPONSE");
       return null;
     }
+    const data = poll.data;
     const object = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
     const status = typeof object.status === "string" ? object.status.toUpperCase() : "";
     if (status === "SUCCESS") {
@@ -1168,7 +1219,7 @@ function buildEngine(deps: EngineDeps): Engine {
     clearError();
     if (req.mode === "banana") {
       // 香蕉模式强制静图输出；SVG 图层固定 1K（viewBox 基准），透明由服务端按 svgLayer 忽略。
-      req = { ...req, outputFormat: "static", quality: req.banana.svgLayer ? "1k" : req.quality };
+      req = { ...req, n: 1, outputFormat: "static", quality: req.banana.svgLayer ? "1k" : req.quality };
     }
     const prompt = req.prompt.trim();
     try {
@@ -1508,7 +1559,7 @@ function buildEngine(deps: EngineDeps): Engine {
     if (polling.has(taskId)) return;
     const ctx = contextsByBatch.get(task.batchId);
     if (!ctx) return;
-    updateTask(taskId, (current) => ({ ...current, status: "polling", error: undefined }));
+    updateTask(taskId, (current) => ({ ...current, status: "polling", error: undefined, progress: 0, elapsedSec: 0 }));
     startPolling(taskId, ctx, deps.now() + TOTAL_WAIT_MS);
   }
 
@@ -1567,6 +1618,7 @@ function buildEngine(deps: EngineDeps): Engine {
     await whenHydrated();
     const entries = await deps.db.listActiveInFlight(RECOVER_MAX_AGE_MS, deps.now());
     let resumed = 0;
+    let interrupted = 0;
     for (const entry of entries) {
       try {
         let ctx = contexts.get(entry.id);
@@ -1606,6 +1658,9 @@ function buildEngine(deps: EngineDeps): Engine {
                 status: "polling",
                 taskId: snap.taskId as string,
                 ...(snap.requestId ? { requestId: snap.requestId } : {}),
+                progress: 0,
+                elapsedSec: 0,
+                error: undefined,
               }));
               toStart.push(snap.id);
               resumed += 1;
@@ -1613,6 +1668,7 @@ function buildEngine(deps: EngineDeps): Engine {
               toStart.push(snap.id);
             }
           } else if (!existing) {
+            interrupted += 1;
             additions.push({
               id: snap.id,
               batchId: ctx.batchId,
@@ -1639,6 +1695,14 @@ function buildEngine(deps: EngineDeps): Engine {
         safeReport(error, "recover");
       }
     }
+    if (resumed > 0) {
+      try { deps.toast?.({ title: `已恢复 ${resumed} 个生成中的任务` }); } catch { /* ignore */ }
+    }
+    if (interrupted > 0) {
+      try {
+        deps.toast?.({ title: "有生成中的任务无法自动找回", description: getErrorMessage("CLIENT_INTERRUPTED"), variant: "warning" });
+      } catch { /* ignore */ }
+    }
     return resumed;
   }
 
@@ -1647,16 +1711,20 @@ function buildEngine(deps: EngineDeps): Engine {
     const run = (async (): Promise<number> => {
       const locks = deps.locks ?? (typeof navigator !== "undefined" ? navigator.locks : undefined);
       if (locks && typeof locks.request === "function") {
+        let entered = false;
         try {
-          let ran = false;
           const result = await locks.request("image-gen-recover", { ifAvailable: true }, async (lock) => {
             if (!lock) return null;
-            ran = true;
+            entered = true;
             return recoverNow();
           });
-          if (ran) return (result as number | null) ?? 0;
+          // 锁被其他标签占用（callback 拿到 null）：必须跳过本轮恢复，不能落到 recoverNow 重复扫。
+          if (!entered) return 0;
+          return (result as number | null) ?? 0;
         } catch (error) {
           safeReport(error, "recover");
+          if (entered) return 0;
+          // 只有 lock API 在进入 callback 前抛错，才降级为无锁恢复。
         }
       }
       return recoverNow();

@@ -736,7 +736,7 @@ describe("timeout, resume and recovery", () => {
     expect(record.results).toHaveLength(2);
     expect(record.results.some((item) => item.imageId === "old-img")).toBe(true);
     expect(await h2.db.getImageBlob("old-img")).not.toBeNull();
-    expect(record.params).toMatchObject({ prompt: "持久恢复", model: "gpt-image-2", size: "1:1", quality: "1k", n: 1, compareMode: false, mode: "standard", outputFormat: "static", refQuality: "auto" });
+    expect(record.params).toMatchObject({ prompt: "旧记录", model: "gpt-image-2", size: "1:1", quality: "1k", n: 1, compareMode: false, mode: "standard", outputFormat: "static", refQuality: "auto" });
     await eventually(async () => (await h2.db.listActiveInFlight(undefined, h2.now())).length === 0 ? true : null);
   });
 
