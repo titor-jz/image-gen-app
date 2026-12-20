@@ -104,7 +104,10 @@ export function OptimizeForm({ draft, saved, onChange }: OptimizeFormProps) {
     setChatNotice("");
     const target = { baseUrl: endpointBaseUrl, apiKey: endpointApiKey, proxyUrl: endpointProxyUrl };
     const debounce = setTimeout(() => {
-      timeoutId = setTimeout(() => controller.abort(), MODEL_TIMEOUT_MS);
+      timeoutId = setTimeout(() => {
+        if (requestSeq.current === seq) requestSeq.current += 1;
+        controller.abort();
+      }, MODEL_TIMEOUT_MS);
       void loadChatModels(target, controller.signal).then((ids) => {
         if (seq !== requestSeq.current || ids === null) return;
         setChatModels(ids);

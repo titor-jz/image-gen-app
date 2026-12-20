@@ -68,15 +68,20 @@ describe("[UI-03][UI-04] dialog shell and tabs", () => {
     const panel = within(dialog).getByRole("tabpanel");
     expect(panel.getAttribute("aria-labelledby")).toBe(nodeTab.id);
     expect(nodeTab.getAttribute("aria-controls")).toBe(panel.id);
+    expect(optimizeTab.getAttribute("aria-controls")).toBeNull();
     nodeTab.focus();
     fireEvent.keyDown(nodeTab, { key: "ArrowRight" });
     expect(optimizeTab.getAttribute("aria-selected")).toBe("true");
     expect(nodeTab.getAttribute("aria-selected")).toBe("false");
     expect(document.activeElement).toBe(optimizeTab);
     expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(optimizeTab.id);
+    expect(optimizeTab.getAttribute("aria-controls")).toBe(screen.getByRole("tabpanel").id);
+    expect(nodeTab.getAttribute("aria-controls")).toBeNull();
     fireEvent.keyDown(optimizeTab, { key: "ArrowLeft" });
     expect(nodeTab.getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(nodeTab);
+    expect(nodeTab.getAttribute("aria-controls")).toBe(screen.getByRole("tabpanel").id);
+    expect(optimizeTab.getAttribute("aria-controls")).toBeNull();
     fireEvent.keyDown(nodeTab, { key: "ArrowLeft" });
     expect(optimizeTab.getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(optimizeTab, { key: "Home" });
@@ -272,6 +277,38 @@ describe("[UI-33] saving and deleting node profiles", () => {
     expect(useConfigStore.getState().profiles[0]).toMatchObject({ id: "p1", name: "改名节点" });
   });
 
+  it("keeps the active node unchanged when editing another existing node", async () => {
+    const user = userEvent.setup();
+    await seed({ profiles: [profile("p1"), profile("p2")], activeId: "p2" });
+    render(<SettingsDialog open onOpenChange={() => {}} />);
+    await user.click(screen.getByRole("button", { name: /节点 p1/ }));
+    const name = screen.getByLabelText("名称") as HTMLInputElement;
+    await user.clear(name);
+    await user.type(name, "改名节点");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(useConfigStore.getState().activeId).toBe("p2");
+    expect(useConfigStore.getState().profiles.find((p) => p.id === "p1")?.name).toBe("改名节点");
+  });
+
+  it("activates a newly saved node when another node is already active", async () => {
+    const user = userEvent.setup();
+    const { storage } = await seed({ profiles: [profile("p1"), profile("p2")], activeId: "p1" });
+    const onOpenChange = vi.fn();
+    render(<SettingsDialog open onOpenChange={onOpenChange} />);
+    await user.click(screen.getByRole("button", { name: "新建节点" }));
+    await user.type(screen.getByLabelText("名称"), "新激活节点");
+    await user.type(screen.getByLabelText("Base URL"), "https://new.example/v1");
+    await user.type(screen.getByLabelText("API Key"), "sk-new");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    const state = useConfigStore.getState();
+    const created = state.profiles.find((p) => p.name === "新激活节点");
+    expect(created).toBeTruthy();
+    expect(state.activeId).toBe(created?.id);
+    expect(state.activeId).not.toBe("p1");
+    expect(storage.readActiveId()).toBe(created?.id);
+  });
+
   it("submits a new node with Enter and generates a fresh id with parsed custom models", async () => {
     const user = userEvent.setup();
     await seed({ profiles: [] });
@@ -312,6 +349,7 @@ describe("[UI-33] saving and deleting node profiles", () => {
     expect(screen.getByRole("dialog", { name: "设置" })).toBeTruthy();
     expect(onOpenChange).not.toHaveBeenCalled();
     expect(useConfigStore.getState().profiles).toEqual([]);
+    expect(useConfigStore.getState().activeId).toBe("");
   });
 
   it("[UI-33] requires a second delete click and resets after 3 seconds", async () => {
@@ -352,6 +390,7 @@ describe("[UI-33] saving and deleting node profiles", () => {
     const created = state.profiles.find((p) => p.name === "草稿节点");
     expect(created).toBeTruthy();
     expect(created?.id).not.toBe("p1");
+    expect(state.activeId).toBe(created?.id);
   });
 });
 
@@ -427,6 +466,70 @@ describe("[UI-12] chat model suggestions", () => {
     expect((screen.getByLabelText("模型（可选）") as HTMLInputElement).value).toBe("hand-model");
     expect(toastMock.error).not.toHaveBeenCalled();
     expect(screen.queryByText(/已从该接口取到/)).toBeNull();
+  });
+
+  it("aborts a hanging /api/models request at 10 seconds and drops its late response", async () => {
+    vi.useFakeTimers();
+    await seed({ optimize });
+    const signals: AbortSignal[] = [];
+    let resolveFetch: ((value: Response) => void) | undefined;
+    vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => {
+      if (init?.signal) signals.push(init.signal);
+      return new Promise<Response>((resolve) => { resolveFetch = resolve; });
+    }));
+    render(<SettingsDialog open onOpenChange={() => {}} />);
+    fireEvent.click(screen.getByRole("tab", { name: "提示词优化" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(signals).toHaveLength(1);
+    expect(signals[0].aborted).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(9_999); });
+    expect(signals[0].aborted).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(signals[0].aborted).toBe(true);
+    await act(async () => {
+      resolveFetch?.(jsonResponse({ models: [{ id: "late-model" }] }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.queryByText(/已从该接口取到/)).toBeNull();
+    const model = screen.getByLabelText("模型（可选）") as HTMLInputElement;
+    const datalist = document.getElementById(model.getAttribute("list") ?? "") as HTMLDataListElement;
+    expect(datalist.querySelector("option[value=late-model]")).toBeNull();
+  });
+
+  it("drops a late response from a superseded endpoint request", async () => {
+    vi.useFakeTimers();
+    await seed({ optimize });
+    const signals: AbortSignal[] = [];
+    const resolvers: Array<(value: Response) => void> = [];
+    vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => {
+      if (init?.signal) signals.push(init.signal);
+      return new Promise<Response>((resolve) => resolvers.push(resolve));
+    }));
+    render(<SettingsDialog open onOpenChange={() => {}} />);
+    fireEvent.click(screen.getByRole("tab", { name: "提示词优化" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(signals).toHaveLength(1);
+    fireEvent.change(screen.getByLabelText("Base URL"), { target: { value: "https://fresh.example/v1" } });
+    expect(signals[0].aborted).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(signals).toHaveLength(2);
+    await act(async () => {
+      resolvers[0](jsonResponse({ models: [{ id: "stale-model" }] }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.queryByText(/已从该接口取到/)).toBeNull();
+    let model = screen.getByLabelText("模型（可选）") as HTMLInputElement;
+    let datalist = document.getElementById(model.getAttribute("list") ?? "") as HTMLDataListElement;
+    expect(datalist.querySelector("option[value=stale-model]")).toBeNull();
+    await act(async () => {
+      resolvers[1](jsonResponse({ models: [{ id: "fresh-model" }] }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByText("已从该接口取到 1 个对话模型")).toBeTruthy();
+    model = screen.getByLabelText("模型（可选）") as HTMLInputElement;
+    datalist = document.getElementById(model.getAttribute("list") ?? "") as HTMLDataListElement;
+    expect(datalist.querySelector("option[value=fresh-model]")).toBeTruthy();
+    expect(datalist.querySelector("option[value=stale-model]")).toBeNull();
   });
 });
 

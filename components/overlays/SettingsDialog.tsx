@@ -60,6 +60,7 @@ function SettingsContent({ onOpenChange }: { onOpenChange: (open: boolean) => vo
   const optimizeConfig = useConfigStore((state) => state.optimizeConfig);
   const saveProfile = useConfigStore((state) => state.saveProfile);
   const deleteProfile = useConfigStore((state) => state.deleteProfile);
+  const setActiveId = useConfigStore((state) => state.setActiveId);
   const [tab, setTab] = React.useState<TabId>("node");
   const [selection, setSelection] = React.useState<NodeSelection>(() => initialSelection(profiles, activeId));
   const [draft, setDraft] = React.useState<NodeDraft>(() => draftForSelection(initialSelection(profiles, activeId), profiles));
@@ -92,6 +93,7 @@ function SettingsContent({ onOpenChange }: { onOpenChange: (open: boolean) => vo
     const profile = profileFromNodeDraft(draft, id, editingProfile);
     try {
       saveProfile(profile);
+      if (isNew) setActiveId(profile.id);
       setSelection({ kind: "existing", id: profile.id });
       setDraft(nodeDraftFromProfile(profile));
       onOpenChange(false);
@@ -148,7 +150,7 @@ function SettingsContent({ onOpenChange }: { onOpenChange: (open: boolean) => vo
             type="button"
             role="tab"
             aria-selected={tab === item}
-            aria-controls={`${baseId}-panel-${item}`}
+            aria-controls={tab === item ? `${baseId}-panel-${item}` : undefined}
             tabIndex={tab === item ? 0 : -1}
             onClick={() => setTab(item)}
             onKeyDown={(event) => handleTabKeyDown(event, item)}
