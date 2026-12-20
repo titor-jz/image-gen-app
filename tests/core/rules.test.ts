@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "@/lib/core/errors";
 import {
+  BANANA_FEATURES,
+  BRAND_FONT_PRESETS,
   COUNTS,
   MAX_PROMPT_CHARS,
   MAX_REFERENCE_IMAGES,
@@ -319,5 +321,27 @@ describe("validateGenerateRules", () => {
     expect(captureError(() => validateGenerateRules(
       makeMeta({ mode: "banana", model: "gemini-3-pro-image-preview" }), 1, true,
     )).code).toBe("REQ_BAD_FORMAT");
+  });
+});
+
+describe("banana option copy", () => {
+  it("exports the four frozen feature chips with exact labels and hints", () => {
+    expect(BANANA_FEATURES).toEqual([
+      { id: "transparent", label: "透明 PNG", hint: "输出带 alpha 通道的 PNG" },
+      { id: "upscale", label: "4K 重绘", hint: "原图当参考重出 4K 高清版（非无损放大）" },
+      { id: "svg-layer", label: "SVG 图层", hint: "输出可编辑的矢量图层" },
+      { id: "mask", label: "局部重绘", hint: "涂抹/框选区域，只重画该区域（上游原生蒙版）" },
+    ]);
+    expect(Object.isFrozen(BANANA_FEATURES)).toBe(true);
+    for (const feature of BANANA_FEATURES) expect(Object.isFrozen(feature)).toBe(true);
+  });
+
+  it("exports the frozen brand font presets in order", () => {
+    expect(BRAND_FONT_PRESETS).toEqual([
+      "Noto Sans SC", "Noto Serif SC", "Source Han Sans SC", "思源黑体", "思源宋体",
+      "Alibaba PuHuiTi", "HarmonyOS Sans", "OPPO Sans", "Inter", "Playfair Display",
+      "Poppins", "Montserrat",
+    ]);
+    expect(Object.isFrozen(BRAND_FONT_PRESETS)).toBe(true);
   });
 });

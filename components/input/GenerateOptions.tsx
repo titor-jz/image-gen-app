@@ -183,7 +183,7 @@ function GenerateOptionsImpl({
           onChange={onSizeChange}
           options={SIZES}
           disabled={outputFormat === "gif"}
-          title="动图尺寸由模型自定"
+          title={outputFormat === "gif" ? "动图尺寸由模型自定" : undefined}
         />
         <span
           className="inst-label shrink-0 tabular-nums text-muted-foreground"
@@ -197,7 +197,7 @@ function GenerateOptionsImpl({
           onChange={onQualityChange}
           options={QUALITIES}
           disabled={mode === "banana" && Boolean(bananaSvgLayer)}
-          title="SVG 图层固定按 1K 画布基准生成"
+          title={mode === "banana" && bananaSvgLayer ? "SVG 图层固定按 1K 画布基准生成" : undefined}
         />
         {capSummary && (
           <span

@@ -145,6 +145,34 @@ export const COUNTS: ReadonlyArray<{ value: string; label: string }> = frozenOpt
   { value: "4", label: "4张" },
 ]);
 
+export type BananaFeatureId = "transparent" | "upscale" | "svg-layer" | "mask";
+
+export const BANANA_FEATURES: ReadonlyArray<{
+  id: BananaFeatureId;
+  label: string;
+  hint: string;
+}> = Object.freeze([
+  Object.freeze({ id: "transparent", label: "透明 PNG", hint: "输出带 alpha 通道的 PNG" }),
+  Object.freeze({ id: "upscale", label: "4K 重绘", hint: "原图当参考重出 4K 高清版（非无损放大）" }),
+  Object.freeze({ id: "svg-layer", label: "SVG 图层", hint: "输出可编辑的矢量图层" }),
+  Object.freeze({ id: "mask", label: "局部重绘", hint: "涂抹/框选区域，只重画该区域（上游原生蒙版）" }),
+]);
+
+export const BRAND_FONT_PRESETS: readonly string[] = Object.freeze([
+  "Noto Sans SC",
+  "Noto Serif SC",
+  "Source Han Sans SC",
+  "思源黑体",
+  "思源宋体",
+  "Alibaba PuHuiTi",
+  "HarmonyOS Sans",
+  "OPPO Sans",
+  "Inter",
+  "Playfair Display",
+  "Poppins",
+  "Montserrat",
+]);
+
 /** 香蕉原生接口支持的 aspectRatio 白名单（auto / 其它值不下发）。 */
 const BANANA_ASPECT_RATIOS: ReadonlyArray<string> = Object.freeze([
   "1:1",

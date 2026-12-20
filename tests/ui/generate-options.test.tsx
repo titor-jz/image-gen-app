@@ -284,4 +284,24 @@ describe("GenerateOptions compare and summary", () => {
     fireEvent.click(screen.getByRole("button", { name: "生成" }));
     expect(props.onGenerate).toHaveBeenCalledTimes(1);
   });
+
+  it("locks banana quality to 1K when bananaSvgLayer is true and updates the summary", () => {
+    const view = render(<GenerateOptions {...baseProps({ mode: "banana", model: "nano-banana-3", quality: "4k", size: "16:9" })} />);
+    const size = screen.getByRole("combobox", { name: "画幅" }) as HTMLButtonElement;
+    const quality = screen.getByRole("combobox", { name: "质量" }) as HTMLButtonElement;
+    expect(size.title).toBe("");
+    expect(quality.title).toBe("");
+    expect(quality.disabled).toBe(false);
+    expect(screen.getByText("4K · 16:9")).toBeTruthy();
+
+    view.rerender(<GenerateOptions {...baseProps({ mode: "banana", model: "nano-banana-3", quality: "4k", size: "16:9", bananaSvgLayer: true })} />);
+    const locked = screen.getByRole("combobox", { name: "质量" }) as HTMLButtonElement;
+    expect(locked.disabled).toBe(true);
+    expect(locked.title).toBe("SVG 图层固定按 1K 画布基准生成");
+    expect(screen.getByText("1K · 16:9")).toBeTruthy();
+
+    view.rerender(<GenerateOptions {...baseProps({ quality: "4k", size: "16:9", bananaSvgLayer: true })} />);
+    expect((screen.getByRole("combobox", { name: "质量" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByText("4K · 16:9")).toBeTruthy();
+  });
 });
