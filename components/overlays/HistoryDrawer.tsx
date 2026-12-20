@@ -153,6 +153,8 @@ function HistoryPanel({ db, onSelectRecord, migration, onRetryMigration }: Histo
   });
   const virtualItems = virtualizer.getVirtualItems();
   const lastVirtualIndex = virtualItems.length > 0 ? virtualItems[virtualItems.length - 1].index : -1;
+  const scrollTop = virtualizer.scrollOffset ?? 0;
+  const viewportHeight = virtualizer.scrollRect?.height ?? INITIAL_RECT.height;
 
   React.useEffect(() => {
     if (!loaded || loadingRef.current || exhaustedRef.current) return;
@@ -336,6 +338,10 @@ function HistoryPanel({ db, onSelectRecord, migration, onRetryMigration }: Histo
             {virtualItems.map((virtualItem) => {
               const record = items[virtualItem.index];
               if (!record) return null;
+              // Only hydrate rows that can actually be seen; the surrounding
+              // overscan slots stay as cheap empty spacers until they scroll in.
+              const visible =
+                virtualItem.start < scrollTop + viewportHeight && virtualItem.end > scrollTop;
               return (
                 <div
                   key={record.id}
@@ -346,12 +352,14 @@ function HistoryPanel({ db, onSelectRecord, migration, onRetryMigration }: Histo
                     transform: `translateY(${virtualItem.start}px)`,
                   }}
                 >
-                  <HistoryRow
-                    record={record}
-                    db={db}
-                    onSelect={handleSelect}
-                    onDelete={handleDelete}
-                  />
+                  {visible ? (
+                    <HistoryRow
+                      record={record}
+                      db={db}
+                      onSelect={handleSelect}
+                      onDelete={handleDelete}
+                    />
+                  ) : null}
                 </div>
               );
             })}

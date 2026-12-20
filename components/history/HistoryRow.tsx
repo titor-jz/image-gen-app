@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import { ImageIcon, Trash2 } from "lucide-react";
 import { useObjectUrl } from "@/lib/client/use-object-url";
 import type { ClientDb, HistoryRecordV5 } from "@/lib/client/db";
 
@@ -53,7 +52,7 @@ function Thumbnail({ db, thumbId }: { db: ClientDb; thumbId?: string }) {
       aria-hidden="true"
       className="flex size-12 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground"
     >
-      <ImageIcon className="size-5" aria-hidden="true" />
+      <span className="size-5 rounded-sm border border-current" />
     </span>
   );
 }
@@ -97,7 +96,9 @@ export const HistoryRow = React.memo(function HistoryRow({
         }}
         className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <Trash2 className="size-4" aria-hidden="true" />
+        <span aria-hidden="true" className="text-base leading-none">
+          ×
+        </span>
       </button>
     </div>
   );

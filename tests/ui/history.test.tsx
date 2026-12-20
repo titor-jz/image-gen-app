@@ -210,6 +210,11 @@ function historyButtons() {
   return screen.queryAllByRole("button", { name: /^回填历史：/ });
 }
 
+/** Cheap presence probe for the timed loop; role queries are much slower in happy-dom. */
+function historyRowsInDom(): number {
+  return document.querySelectorAll('[aria-label^="回填历史："]').length;
+}
+
 function scrollElement(): HTMLElement {
   const element = document.querySelector<HTMLElement>('[data-slot="history-scroll"]');
   if (!element) throw new Error("history scroll container is missing");
@@ -263,7 +268,7 @@ describe("HistoryDrawer / HistoryRow", () => {
       const startedAt = performance.now();
       const { unmount } = render(<HistoryDrawer open onClose={() => {}} db={db} onSelectRecord={() => {}} />);
       // Stop the clock once the page rows are readable; thumbnail loading is separate work.
-      for (let i = 0; i < 20 && historyButtons().length === 0; i += 1) {
+      for (let i = 0; i < 20 && historyRowsInDom() === 0; i += 1) {
         await act(async () => {
           await Promise.resolve();
         });
@@ -277,6 +282,7 @@ describe("HistoryDrawer / HistoryRow", () => {
     for (let i = 0; i < 2; i += 1) await openToFirstPage();
     const samples: number[] = [];
     for (let i = 0; i < 20; i += 1) samples.push(await openToFirstPage());
+    console.log("PERF-P01", percentile95(samples).toFixed(1), "samples", samples.map((n) => Math.round(n)).join(","));
     expect(percentile95(samples)).toBeLessThanOrEqual(150);
   }, 30_000);
 
@@ -288,7 +294,7 @@ describe("HistoryDrawer / HistoryRow", () => {
       state.metadataBytes = 0;
       const startedAt = performance.now();
       const { unmount } = render(<HistoryDrawer open onClose={() => {}} db={db} onSelectRecord={() => {}} />);
-      for (let tick = 0; tick < 20 && historyButtons().length === 0; tick += 1) {
+      for (let tick = 0; tick < 20 && historyRowsInDom() === 0; tick += 1) {
         await act(async () => {
           await Promise.resolve();
         });
@@ -298,6 +304,7 @@ describe("HistoryDrawer / HistoryRow", () => {
       largestRead = Math.max(largestRead, state.metadataBytes);
       unmount();
     }
+    console.log("PERF-P02", percentile95(samples).toFixed(1), "samples", samples.map((n) => Math.round(n)).join(","));
     expect(percentile95(samples)).toBeLessThanOrEqual(200);
     expect(largestRead).toBeLessThanOrEqual(1024 * 1024);
   }, 30_000);
@@ -348,6 +355,7 @@ describe("HistoryDrawer / HistoryRow", () => {
     for (let i = 0; i < 2; i += 1) await loadNextPage();
     const samples: number[] = [];
     for (let i = 0; i < 20; i += 1) samples.push(await loadNextPage());
+    console.log("PERF-P03", percentile95(samples).toFixed(1), "samples", samples.map((n) => Math.round(n)).join(","));
     expect(percentile95(samples)).toBeLessThanOrEqual(60);
   }, 30_000);
   it("[UI-01] scrolling lazily loads more rows, requests each thumbnail once, and revokes URLs on unmount", async () => {
