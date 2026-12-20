@@ -1,0 +1,303 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FadeInImage } from '@/components/results/FadeInImage';
+import { ResultCard, canBananaAction } from '@/components/results/ResultCard';
+import { ResultGrid, type ResultGridActions } from '@/components/results/ResultGrid';
+import type { ClientResult } from '@/lib/client/state';
+
+const originalCreateObjectURL = URL.createObjectURL;
+const originalRevokeObjectURL = URL.revokeObjectURL;
+let urlSeq = 0;
+
+beforeEach(() => {
+  urlSeq = 0;
+  URL.createObjectURL = vi.fn((_blob: Blob) => `blob:mock-${++urlSeq}`) as unknown as typeof URL.createObjectURL;
+  URL.revokeObjectURL = vi.fn() as unknown as typeof URL.revokeObjectURL;
+});
+
+afterEach(() => {
+  cleanup();
+  URL.createObjectURL = originalCreateObjectURL;
+  URL.revokeObjectURL = originalRevokeObjectURL;
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function makeResult(overrides: Partial<ClientResult> = {}): ClientResult {
+  return {
+    id: 'r1',
+    imageId: 'img-1',
+    blob: new Blob(['image'], { type: 'image/png' }),
+    mime: 'image/png',
+    prompt: '一只在窗边晒太阳的橘猫',
+    model: 'gpt-image-2',
+    size: '1:1',
+    createdAt: 1,
+    ...overrides,
+  };
+}
+
+function makeActions(overrides: Partial<ResultGridActions> = {}): ResultGridActions {
+  return {
+    onPreview: vi.fn(),
+    onDownload: vi.fn(),
+    onSaveToGallery: vi.fn(),
+    onRemove: vi.fn(),
+    onShowLog: vi.fn(),
+    onUpscale: vi.fn(),
+    onRepaint: vi.fn(),
+    onDownloadAll: vi.fn(),
+    onSaveAll: vi.fn(),
+    ...overrides,
+  };
+}
+
+describe('FadeInImage', () => {
+  it('[UI-17] FadeInImage resets error state when src changes', () => {
+    const { rerender } = render(<FadeInImage src='blob:a' alt='图' />);
+    fireEvent.error(screen.getByRole('img', { name: '图' }));
+    expect(screen.getByRole('img', { name: '图（图片加载失败）' })).toBeTruthy();
+    rerender(<FadeInImage src='blob:b' alt='图' />);
+    expect(screen.queryByRole('img', { name: /加载失败/ })).toBeNull();
+    expect(screen.getByRole('img', { name: '图' }).getAttribute('loading')).toBe('lazy');
+  });
+
+  it('[UI-17] FadeInImage ignores a late error from the previous src', () => {
+    const { rerender } = render(<FadeInImage src='blob:a' alt='图' />);
+    const stale = screen.getByRole('img', { name: '图' });
+    rerender(<FadeInImage src='blob:b' alt='图' />);
+    fireEvent.error(stale);
+    expect(screen.queryByRole('img', { name: /加载失败/ })).toBeNull();
+    expect(screen.getByRole('img', { name: '图' }).getAttribute('loading')).toBe('lazy');
+  });
+
+  it('[UI-17] FadeInImage fades on load and reports natural dimensions', () => {
+    const onNatural = vi.fn();
+    const onRatio = vi.fn();
+    render(<FadeInImage src='blob:a' alt='图' onNatural={onNatural} onRatio={onRatio} />);
+    const img = screen.getByRole('img', { name: '图' });
+    expect(img.getAttribute('class')).toContain('opacity-0');
+    expect(img.getAttribute('decoding')).toBe('async');
+    Object.defineProperty(img, 'naturalWidth', { value: 800, configurable: true });
+    Object.defineProperty(img, 'naturalHeight', { value: 600, configurable: true });
+    fireEvent.load(img);
+    expect(img.getAttribute('class')).toContain('opacity-100');
+    expect(onNatural).toHaveBeenCalledWith(800, 600);
+    expect(onRatio).toHaveBeenCalledWith(800 / 600);
+  });
+
+  it('[UI-17] FadeInImage returns to unloaded state when src changes', () => {
+    const { rerender } = render(<FadeInImage src='blob:a' alt='图' />);
+    const first = screen.getByRole('img', { name: '图' });
+    fireEvent.load(first);
+    expect(first.getAttribute('class')).toContain('opacity-100');
+    rerender(<FadeInImage src='blob:b' alt='图' />);
+    const second = screen.getByRole('img', { name: '图' });
+    expect(second).not.toBe(first);
+    expect(second.getAttribute('class')).toContain('opacity-0');
+  });
+});
+
+describe('ResultCard', () => {
+  it('[UI-03] main image is a focusable button that activates on Enter and Space', async () => {
+    const user = userEvent.setup();
+    const onPreview = vi.fn();
+    const prompt = '一只在窗边晒太阳的橘猫今天看起来心情特别好';
+    render(<ResultCard result={makeResult({ prompt })} position={1} appMode={false} onPreview={onPreview} onDownload={vi.fn()} />);
+    const main = screen.getByRole('button', { name: `查看图片 2：${prompt.slice(0, 20)}` });
+    expect(main.tagName).toBe('BUTTON');
+    expect(main.getAttribute('type')).toBe('button');
+    await user.tab();
+    expect(document.activeElement).toBe(main);
+    await user.keyboard('{Enter}');
+    expect(onPreview).toHaveBeenCalledWith('r1');
+    await user.keyboard(' ');
+    expect(onPreview).toHaveBeenCalledTimes(2);
+  });
+
+  it('[UI-03] renders verbatim action labels, stops propagation, and never triggers preview', () => {
+    const parentClick = vi.fn();
+    const onPreview = vi.fn();
+    const onDownload = vi.fn();
+    const onSaveToGallery = vi.fn();
+    const onRemove = vi.fn();
+    const onShowLog = vi.fn();
+    const onUpscale = vi.fn();
+    const onRepaint = vi.fn();
+    const result = makeResult({ model: 'nano-banana-3', prompt: '可爱的香蕉' });
+    render(
+      <div onClick={parentClick}>
+        <ResultCard
+          result={result}
+          position={0}
+          appMode={false}
+          onPreview={onPreview}
+          onDownload={onDownload}
+          onSaveToGallery={onSaveToGallery}
+          onRemove={onRemove}
+          onShowLog={onShowLog}
+          onUpscale={onUpscale}
+          onRepaint={onRepaint}
+        />
+      </div>,
+    );
+    const buttons = screen.getAllByRole('button');
+    expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual([
+      '查看图片 1：可爱的香蕉',
+      '局部重绘',
+      '4K 重绘',
+      '查看日志',
+      '移除这张',
+      '下载',
+    ]);
+    for (const button of buttons) expect(button.getAttribute('type')).toBe('button');
+    fireEvent.click(screen.getByRole('button', { name: '局部重绘' }));
+    fireEvent.click(screen.getByRole('button', { name: '4K 重绘' }));
+    fireEvent.click(screen.getByRole('button', { name: '查看日志' }));
+    fireEvent.click(screen.getByRole('button', { name: '移除这张' }));
+    fireEvent.click(screen.getByRole('button', { name: '下载' }));
+    expect(onRepaint).toHaveBeenCalledWith(result.id);
+    expect(onUpscale).toHaveBeenCalledWith(result.id);
+    expect(onShowLog).toHaveBeenCalledWith(result.id);
+    expect(onRemove).toHaveBeenCalledWith(result.id);
+    expect(onDownload).toHaveBeenCalledWith(result);
+    expect(onPreview).not.toHaveBeenCalled();
+    expect(parentClick).not.toHaveBeenCalled();
+    fireEvent.click(buttons[0]);
+    expect(onPreview).toHaveBeenCalledWith(result.id);
+  });
+
+  it('[UI-03] appMode shows 保存到相册 and calls onSaveToGallery; missing callbacks hide buttons', () => {
+    const onDownload = vi.fn();
+    const onSaveToGallery = vi.fn();
+    const result = makeResult();
+    const { rerender } = render(
+      <ResultCard result={result} position={0} appMode onPreview={vi.fn()} onDownload={onDownload} onSaveToGallery={onSaveToGallery} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '保存到相册' }));
+    expect(onSaveToGallery).toHaveBeenCalledWith(result);
+    expect(onDownload).not.toHaveBeenCalled();
+    rerender(<ResultCard result={result} position={0} appMode={false} onPreview={vi.fn()} onDownload={onDownload} />);
+    expect(screen.queryByRole('button', { name: '局部重绘' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '4K 重绘' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '查看日志' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '移除这张' })).toBeNull();
+    expect(screen.getByRole('button', { name: '下载' })).toBeTruthy();
+  });
+
+  it('[UI-03] canBananaAction requires full tier and non-SVG; SVGs and basic tiers hide banana actions', () => {
+    expect(canBananaAction({ model: 'nano-banana-3', mime: 'image/png' })).toBe(true);
+    expect(canBananaAction({ model: 'nano-banana-2', mime: 'image/png' })).toBe(false);
+    expect(canBananaAction({ model: 'gpt-image-2', mime: 'image/png' })).toBe(false);
+    expect(canBananaAction({ model: 'nano-banana-3', mime: 'image/svg+xml' })).toBe(false);
+    const props = {
+      position: 0,
+      appMode: false,
+      onPreview: vi.fn(),
+      onDownload: vi.fn(),
+      onUpscale: vi.fn(),
+      onRepaint: vi.fn(),
+    };
+    const { rerender } = render(<ResultCard {...props} result={makeResult({ model: 'nano-banana-2' })} />);
+    expect(screen.queryByRole('button', { name: '局部重绘' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '4K 重绘' })).toBeNull();
+    rerender(<ResultCard {...props} result={makeResult({ model: 'nano-banana-3', mime: 'image/svg+xml' })} />);
+    expect(screen.queryByRole('button', { name: '局部重绘' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '4K 重绘' })).toBeNull();
+    rerender(<ResultCard {...props} result={makeResult({ model: 'nano-banana-3' })} />);
+    expect(screen.getByRole('button', { name: '局部重绘' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '4K 重绘' })).toBeTruthy();
+  });
+
+  it('[UI-32] lazy applies, card has no per-card animation classes and no animated size hover', async () => {
+    const prompt = '懒加载和动画类的检查';
+    const { container } = render(<ResultCard result={makeResult({ prompt })} position={0} appMode={false} onPreview={vi.fn()} onDownload={vi.fn()} />);
+    const img = await screen.findByRole('img', { name: prompt });
+    expect(img.getAttribute('loading')).toBe('lazy');
+    expect(img.getAttribute('decoding')).toBe('async');
+    expect(img.getAttribute('draggable')).toBe('false');
+    for (const el of Array.from(container.querySelectorAll('*'))) {
+      const cls = el.getAttribute('class') ?? '';
+      expect(cls).not.toContain('group-hover:scale');
+      expect(cls).not.toContain('transition-slow');
+      expect(cls).not.toContain('animate-fade-up');
+    }
+  });
+
+  it('[UI-32] shows GIF/SVG/透明 badges, checkerboard and the persistent info bar verbatim', async () => {
+    const result = makeResult({ mime: 'image/gif', hasAlpha: true, nodeName: '节点甲', actualWidth: 1024, actualHeight: 1536 });
+    const { container, rerender } = render(<ResultCard result={result} position={0} appMode={false} onPreview={vi.fn()} onDownload={vi.fn()} />);
+    expect(screen.getByText('GIF')).toBeTruthy();
+    expect(screen.getByText('透明')).toBeTruthy();
+    expect(screen.getByText('节点甲 · gpt-image-2 · 1024×1536')).toBeTruthy();
+    expect(screen.queryByText('SVG')).toBeNull();
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.style.backgroundImage).toContain('linear-gradient');
+    rerender(<ResultCard result={makeResult({ id: 'r2', mime: 'image/svg+xml' })} position={1} appMode={false} onPreview={vi.fn()} onDownload={vi.fn()} />);
+    expect(screen.getByText('SVG')).toBeTruthy();
+    expect(screen.getByText('gpt-image-2')).toBeTruthy();
+  });
+
+  it('[UI-32] sets known aspect ratios from result.size and follows natural ratio for auto', async () => {
+    const { container, rerender } = render(<ResultCard result={makeResult({ size: '16:9' })} position={0} appMode={false} onPreview={vi.fn()} onDownload={vi.fn()} />);
+    const root = container.firstElementChild as HTMLElement;
+    expect(parseFloat(root.style.aspectRatio)).toBeCloseTo(16 / 9);
+    rerender(<ResultCard result={makeResult({ id: 'r2', size: 'auto', prompt: '自动宽高比' })} position={1} appMode={false} onPreview={vi.fn()} onDownload={vi.fn()} />);
+    expect(parseFloat(root.style.aspectRatio)).toBeCloseTo(1);
+    const img = await screen.findByRole('img', { name: '自动宽高比' });
+    Object.defineProperty(img, 'naturalWidth', { value: 1200, configurable: true });
+    Object.defineProperty(img, 'naturalHeight', { value: 600, configurable: true });
+    fireEvent.load(img);
+    await waitFor(() => expect(parseFloat(root.style.aspectRatio)).toBeCloseTo(2));
+  });
+});
+
+describe('ResultGrid', () => {
+  it('[UI-32] renders both empty copies for idle and running states', () => {
+    const actions = makeActions();
+    const { rerender } = render(<ResultGrid results={[]} hasRunning={false} appMode={false} actions={actions} />);
+    expect(screen.getByRole('heading', { name: '空图库' })).toBeTruthy();
+    expect(screen.getByText('写入提示词并点生成，结果会一张张落到这里')).toBeTruthy();
+    expect(screen.queryByText('输出图库')).toBeNull();
+    rerender(<ResultGrid results={[]} hasRunning appMode={false} actions={actions} />);
+    expect(screen.getByRole('heading', { name: '生成中' })).toBeTruthy();
+    expect(screen.getByText('任务进行中，完成后将在此展示')).toBeTruthy();
+  });
+
+  it('[UI-32] shows header count and only shows 全部下载/全部保存 for more than one result', () => {
+    const actions = makeActions();
+    const a = makeResult({ id: 'a', prompt: '甲图' });
+    const b = makeResult({ id: 'b', prompt: '乙图' });
+    const { rerender } = render(<ResultGrid results={[a]} hasRunning={false} appMode={false} actions={actions} />);
+    expect(screen.getByText('输出图库')).toBeTruthy();
+    expect(screen.getByText('1')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '全部下载' })).toBeNull();
+    rerender(<ResultGrid results={[a, b]} hasRunning={false} appMode={false} actions={actions} />);
+    fireEvent.click(screen.getByRole('button', { name: '全部下载' }));
+    expect(actions.onDownloadAll).toHaveBeenCalledWith([a, b]);
+    expect(actions.onSaveAll).not.toHaveBeenCalled();
+    rerender(<ResultGrid results={[a, b]} hasRunning={false} appMode actions={actions} />);
+    fireEvent.click(screen.getByRole('button', { name: '全部保存' }));
+    expect(actions.onSaveAll).toHaveBeenCalledWith([a, b]);
+    expect(screen.queryByRole('button', { name: '全部下载' })).toBeNull();
+  });
+
+  it('[UI-32] uses the old adaptive grid columns and the single-image max width', () => {
+    const actions = makeActions();
+    const make = (n: number) => Array.from({ length: n }, (_, i) => makeResult({ id: `grid-${i}`, prompt: `图 ${i}` }));
+    const { container, rerender } = render(<ResultGrid results={make(1)} hasRunning={false} appMode={false} actions={actions} />);
+    const grid = () => container.querySelector('[data-testid="result-grid"]') as HTMLElement;
+    expect(grid().className).toContain('grid-cols-1');
+    expect(grid().className).toContain('max-w-2xl');
+    expect(grid().style.maxWidth).toContain('68dvh');
+    rerender(<ResultGrid results={make(2)} hasRunning={false} appMode={false} actions={actions} />);
+    expect(grid().className).toContain('grid-cols-2');
+    expect(grid().className).toContain('max-w-3xl');
+    rerender(<ResultGrid results={make(3)} hasRunning={false} appMode={false} actions={actions} />);
+    expect(grid().className).toContain('lg:grid-cols-3');
+    rerender(<ResultGrid results={make(4)} hasRunning={false} appMode={false} actions={actions} />);
+    expect(grid().className).toContain('xl:grid-cols-4');
+  });
+});
