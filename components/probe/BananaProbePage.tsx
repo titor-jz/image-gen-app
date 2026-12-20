@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CopyButton } from "@/components/controls/CopyButton";
 import { ProbeResultCard } from "@/components/probe/ProbeResultCard";
 import { useRuntime } from "@/components/app/EngineProvider";
@@ -21,9 +21,32 @@ const STEPS: Array<{ id: BananaProbeStep; label: string; hint: string; cost: str
 
 const MODEL_PRESETS = ["gemini-nano-banana-3", "gemini-nano-banana-2.1"];
 
+function buildReport(
+  model: string,
+  baseUrl: string,
+  results: Partial<Record<BananaProbeStep, BananaProbeResult>>,
+  alpha: Partial<Record<BananaProbeStep, AlphaMeasurement>>
+): { at: string; model: string; baseUrl: string; results: Record<string, unknown> } {
+  const byStep: Record<string, unknown> = {};
+  for (const step of STEPS) {
+    const result = results[step.id];
+    if (!result) continue;
+    byStep[step.id] = {
+      ok: result.ok,
+      status: result.status,
+      ms: result.ms,
+      detail: result.detail,
+      errorText: result.errorText,
+      modelCount: result.modelCount,
+      candidates: result.candidates,
+      alpha: alpha[step.id],
+    };
+  }
+  return { at: new Date().toISOString(), model, baseUrl, results: byStep };
+}
+
 export function BananaProbePage(): React.ReactElement {
   const { runtime, ready, initError } = useRuntime();
-  const hydrated = useConfigStore((state) => state.hydrated);
   const profiles = useConfigStore((state) => state.profiles);
   const activeId = useConfigStore((state) => state.activeId);
   const activeProfile = profiles.find((profile) => profile.id === activeId) ?? null;
@@ -48,33 +71,8 @@ export function BananaProbePage(): React.ReactElement {
     };
   }, []);
 
-  const executed = useMemo(
-    () => STEPS.filter((step) => results[step.id]).map((step) => step.id),
-    [results]
-  );
-
-  const reportText = useMemo(() => {
-    const byStep: Record<string, unknown> = {};
-    for (const step of STEPS) {
-      const result = results[step.id];
-      if (!result) continue;
-      byStep[step.id] = {
-        ok: result.ok,
-        status: result.status,
-        ms: result.ms,
-        detail: result.detail,
-        errorText: result.errorText,
-        modelCount: result.modelCount,
-        candidates: result.candidates,
-        alpha: alpha[step.id],
-      };
-    }
-    return JSON.stringify(
-      { at: new Date().toISOString(), model, baseUrl, results: byStep },
-      null,
-      2
-    );
-  }, [alpha, baseUrl, model, results]);
+  const executed = STEPS.filter((step) => results[step.id]).map((step) => step.id);
+  const reportText = JSON.stringify(buildReport(model, baseUrl, results, alpha), null, 2);
 
   async function run(step: BananaProbeStep) {
     if (inFlightRef.current) return;

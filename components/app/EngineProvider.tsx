@@ -42,9 +42,6 @@ export function EngineProvider({
   useEffect(() => {
     const active = runtime ?? getBrowserRuntime();
     let cancelled = false;
-    setValue((previous) =>
-      previous.runtime === active ? previous : { runtime: active, ready: false, initError: null }
-    );
     active.ready.then(
       () => {
         if (!cancelled) setValue({ runtime: active, ready: true, initError: null });
