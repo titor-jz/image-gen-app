@@ -55,10 +55,10 @@ function ResultCardImpl({
   className,
 }: ResultCardProps) {
   const objectUrl = useObjectUrl(result.blob);
-  const [natural, setNatural] = useState<{ id: string; ratio: number } | null>(null);
+  const [natural, setNatural] = useState<{ src: string; ratio: number } | null>(null);
   const fixedRatio = SIZE_RATIOS[result.size];
   const ratio =
-    fixedRatio ?? (result.size === 'auto' && natural?.id === result.id ? natural.ratio : 1);
+    fixedRatio ?? (result.size === 'auto' && objectUrl && natural?.src === objectUrl ? natural.ratio : 1);
   const info = `${result.nodeName ? `${result.nodeName} · ${result.model}` : result.model}${
     result.actualWidth && result.actualHeight ? ` · ${result.actualWidth}×${result.actualHeight}` : ''
   }`;
@@ -89,7 +89,7 @@ function ResultCardImpl({
             src={objectUrl}
             alt={result.prompt}
             className='w-full h-full object-contain'
-            onRatio={result.size === 'auto' ? (next) => setNatural({ id: result.id, ratio: next }) : undefined}
+            onRatio={result.size === 'auto' ? (next) => setNatural({ src: objectUrl, ratio: next }) : undefined}
           />
         ) : (
           <span aria-hidden='true' className='block h-full w-full' />

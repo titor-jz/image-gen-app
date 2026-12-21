@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
-import { memo, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { cleanup, fireEvent, render, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ResultGrid, type ResultGridActions, type ResultGridProps } from '@/components/results/ResultGrid';
-import { TaskList, taskProgressWidth, type TaskListProps } from '@/components/results/TaskList';
+import { ResultGrid, type ResultGridActions } from '@/components/results/ResultGrid';
+import { TaskList, taskErrorText, taskProgressWidth, type TaskListProps } from '@/components/results/TaskList';
 import type { ClientResult, GenTask } from '@/lib/client/state';
 
 const originalCreateObjectURL = URL.createObjectURL;
@@ -67,6 +68,8 @@ describe('taskProgressWidth', () => {
     expect(taskProgressWidth('polling', -1)).toBe(20);
     expect(taskProgressWidth('polling', Number.NaN)).toBe(20);
     expect(Number.isNaN(taskProgressWidth('polling', Number.NaN))).toBe(false);
+    expect(taskProgressWidth('polling', Number.POSITIVE_INFINITY)).toBe(90);
+    expect(taskProgressWidth('polling', Number.NEGATIVE_INFINITY)).toBe(20);
   });
 });
 
@@ -154,34 +157,142 @@ describe('TaskList', () => {
     expect(row(container, 'stable-b')).toBe(before.get('stable-b'));
     expect(within(row(container, 'stable-b')).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('90');
   });
+
+  it('[UI-31] failed rows surface the per-task error text and keep the 失败 status and progressbar aria intact', () => {
+    const failed = makeTask({
+      id: 'failed-detail',
+      status: 'failed',
+      slot: 2,
+      error: '任务执行失败（上游返回 500）',
+      progress: 0.7,
+      elapsedSec: 8,
+    });
+    const failedWithoutError = makeTask({ id: 'failed-fallback', status: 'failed', slot: 3, error: '   ' });
+    const polling = makeTask({ id: 'polling-stale-error', status: 'polling', slot: 4, error: '旧错误不显示' });
+    const { container } = render(<TaskList tasks={[failed, failedWithoutError, polling]} {...callbacks()} />);
+    const failedRow = row(container, 'failed-detail');
+    expect(within(failedRow).getByText('失败')).toBeTruthy();
+    expect(within(failedRow).getByText('任务执行失败（上游返回 500）')).toBeTruthy();
+    expect(failedRow.querySelector('[data-task-error]')?.textContent).toBe('任务执行失败（上游返回 500）');
+    expect(within(failedRow).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('100');
+    expect(within(row(container, 'failed-fallback')).getByText('任务执行失败')).toBeTruthy();
+    expect(within(row(container, 'polling-stale-error')).queryByText('旧错误不显示')).toBeNull();
+    expect(within(row(container, 'polling-stale-error')).queryByText('失败')).toBeNull();
+    expect(within(row(container, 'polling-stale-error')).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('30');
+    expect(taskErrorText(failed)).toBe('任务执行失败（上游返回 500）');
+    expect(taskErrorText(polling)).toBeNull();
+  });
+
+  it('[P-05] updating one of 20 concurrent tasks stays within 4ms p95 and re-renders only that row', () => {
+    resultGridRenders = 0;
+    const initialTasks = Array.from({ length: 20 }, (_, i) =>
+      makeTask({ id: `p05-task-${i}`, batchId: 'p05-batch', slot: i, progress: 0.2, elapsedSec: 0 }),
+    );
+    const results = Array.from({ length: 4 }, (_, i): ClientResult => ({
+      id: `p05-result-${i}`,
+      imageId: `p05-image-${i}`,
+      blob: new Blob([`p05-${i}`], { type: 'image/png' }),
+      mime: 'image/png',
+      prompt: `P-05 结果 ${i}`,
+      model: 'gpt-image-2',
+      size: '1:1',
+      createdAt: 1,
+    }));
+    const actions: ResultGridActions = {
+      onPreview: vi.fn(),
+      onDownload: vi.fn(),
+      onSaveToGallery: vi.fn(),
+      onRemove: vi.fn(),
+      onShowLog: vi.fn(),
+      onUpscale: vi.fn(),
+      onRepaint: vi.fn(),
+      onDownloadAll: vi.fn(),
+      onSaveAll: vi.fn(),
+    };
+    const cb = callbacks();
+    const { container } = render(
+      <P05Harness initialTasks={initialTasks} results={results} actions={actions} callbacks={cb} />,
+    );
+    expect(resultGridRenders).toBe(1);
+    const otherRows = initialTasks.slice(1).map((task) => row(container, task.id));
+    let current = initialTasks;
+    let step = 0;
+
+    const updateProgress = (): number => {
+      step += 1;
+      const next = current.slice();
+      next[0] = { ...next[0], progress: 0.2 + (step % 7) * 0.1, elapsedSec: step };
+      current = next;
+      const startedAt = performance.now();
+      flushSync(() => setTasksForP05?.(next));
+      return performance.now() - startedAt;
+    };
+
+    // Warm up the state update + committed render path before sampling.
+    for (let i = 0; i < 400; i += 1) updateProgress();
+
+    const durations: number[] = [];
+    for (let i = 0; i < 29; i += 1) durations.push(updateProgress());
+
+    expect(within(row(container, initialTasks[0].id)).getByRole('progressbar').getAttribute('aria-valuenow')).toBe(
+      String(taskProgressWidth('polling', current[0].progress)),
+    );
+
+    // The 30th sample is the terminal status transition of that same task.
+    step += 1;
+    const finished = current.slice();
+    finished[0] = { ...finished[0], status: 'success', elapsedSec: step };
+    current = finished;
+    const finishStartedAt = performance.now();
+    flushSync(() => setTasksForP05?.(finished));
+    durations.push(performance.now() - finishStartedAt);
+
+    const sorted = [...durations].sort((a, b) => a - b);
+    const p95 = sorted[Math.ceil(sorted.length * 0.95) - 1];
+    console.info(
+      `[P-05] samples(ms)=${durations.map((d) => d.toFixed(2)).join(',')} p95=${p95.toFixed(2)}ms results-renders=${resultGridRenders - 1}`,
+    );
+    expect(p95).toBeLessThanOrEqual(4);
+    expect(resultGridRenders).toBe(1);
+    expect(initialTasks.slice(1).every((task, i) => row(container, task.id) === otherRows[i])).toBe(true);
+    const target = row(container, initialTasks[0].id);
+    expect(within(target).getByText('完成')).toBeTruthy();
+    expect(within(target).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('100');
+    expect(within(target).queryByRole('button', { name: '取消第 1 张' })).toBeNull();
+  });
 });
 
-let setTasksForTest: ((tasks: GenTask[]) => void) | null = null;
-let resultGridProbeRenders = 0;
+type P05Callbacks = Pick<TaskListProps, 'onCancelTask' | 'onResumeTask' | 'onDismissTask'>;
 
-const ResultGridProbe = memo(function ResultGridProbe(props: ResultGridProps) {
-  resultGridProbeRenders += 1;
-  return <ResultGrid {...props} />;
-});
-
-const TaskListProbe = memo(function TaskListProbe(props: TaskListProps) {
-  return <TaskList {...props} />;
-});
-
-type HarnessProps = {
+type P05HarnessProps = {
   initialTasks: GenTask[];
   results: ClientResult[];
   actions: ResultGridActions;
-  callbacks: Pick<TaskListProps, 'onCancelTask' | 'onResumeTask' | 'onDismissTask'>;
+  callbacks: P05Callbacks;
 };
 
-function P05Harness({ initialTasks, results, actions, callbacks }: HarnessProps) {
+let setTasksForP05: ((tasks: GenTask[]) => void) | null = null;
+let resultGridRenders = 0;
+
+const ResultGridProbe = memo(function ResultGridProbe({
+  results,
+  actions,
+}: Pick<P05HarnessProps, 'results' | 'actions'>) {
+  useEffect(() => {
+    resultGridRenders += 1;
+  });
+  return <ResultGrid results={results} hasRunning={false} appMode={false} actions={actions} />;
+});
+
+function P05Harness({ initialTasks, results, actions, callbacks }: P05HarnessProps) {
   const [tasks, setTasks] = useState(initialTasks);
-  setTasksForTest = setTasks;
+  useEffect(() => {
+    setTasksForP05 = setTasks;
+  }, [setTasks]);
   return (
     <>
-      <TaskListProbe tasks={tasks} {...callbacks} />
-      <ResultGridProbe results={results} hasRunning={false} appMode={false} actions={actions} />
+      <TaskList tasks={tasks} {...callbacks} />
+      <ResultGridProbe results={results} actions={actions} />
     </>
   );
 }

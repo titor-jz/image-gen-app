@@ -1,7 +1,8 @@
 'use client';
 
 import { memo, useMemo, type ReactElement } from 'react';
-import { Ban, CheckCircle2, Clock, Loader2, X, XCircle } from 'lucide-react';
+import { Loader2, X } from 'lucide-react';
+import { getErrorMessage } from '@/lib/core/errors';
 import type { GenTask, GenTaskStatus } from '@/lib/client/state';
 
 export type TaskListProps = {
@@ -15,10 +16,16 @@ export type TaskListProps = {
 export function taskProgressWidth(status: GenTask['status'], progress: number): number {
   if (status === 'submitting') return 15;
   if (status === 'polling') {
-    if (!Number.isFinite(progress)) return 20;
+    if (Number.isNaN(progress)) return 20;
     return Math.min(90, Math.max(20, Math.round(progress * 100)));
   }
   return 100;
+}
+
+export function taskErrorText(task: Pick<GenTask, 'status' | 'error'>): string | null {
+  if (task.status !== 'failed') return null;
+  const message = task.error?.trim();
+  return message || getErrorMessage('TASK_FAILED');
 }
 
 function statusText(status: GenTaskStatus, elapsedSec: number): string {
@@ -38,6 +45,14 @@ type TaskRowProps = {
   onDismissTask: (id: string) => void;
 };
 
+const TaskIcon = memo(function TaskIcon({ status }: { status: GenTaskStatus }): ReactElement | null {
+  if (status === 'submitting' || status === 'polling') {
+    return <Loader2 aria-hidden='true' className='h-3.5 w-3.5 animate-spin' />;
+  }
+  const glyph = status === 'success' ? '✓' : status === 'failed' ? '✕' : status === 'timeout' ? '⏱' : '⊘';
+  return <span aria-hidden='true' className='h-3.5 w-3.5 text-center leading-3.5'>{glyph}</span>;
+});
+
 const TaskRow = memo(function TaskRow({ task, onCancelTask, onResumeTask, onDismissTask }: TaskRowProps): ReactElement {
   const running = task.status === 'submitting' || task.status === 'polling';
   const width = taskProgressWidth(task.status, task.progress);
@@ -45,11 +60,7 @@ const TaskRow = memo(function TaskRow({ task, onCancelTask, onResumeTask, onDism
   return (
     <div data-task-id={task.id} className='flex min-w-0 flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-xs'>
       <span className='inline-flex shrink-0 items-center justify-center' aria-hidden='true'>
-        {running ? <Loader2 aria-hidden='true' className='h-3.5 w-3.5 animate-spin' /> : null}
-        {task.status === 'success' ? <CheckCircle2 aria-hidden='true' className='h-3.5 w-3.5' /> : null}
-        {task.status === 'failed' ? <XCircle aria-hidden='true' className='h-3.5 w-3.5' /> : null}
-        {task.status === 'timeout' ? <Clock aria-hidden='true' className='h-3.5 w-3.5' /> : null}
-        {task.status === 'cancelled' ? <Ban aria-hidden='true' className='h-3.5 w-3.5' /> : null}
+        <TaskIcon status={task.status} />
       </span>
       <span className='shrink-0 font-medium tabular-nums'>#{task.slot + 1}</span>
       <div className='h-1.5 min-w-12 flex-1 overflow-hidden rounded-full bg-muted'>
@@ -64,6 +75,11 @@ const TaskRow = memo(function TaskRow({ task, onCancelTask, onResumeTask, onDism
         />
       </div>
       <span className='shrink-0 tabular-nums text-muted-foreground'>{statusText(task.status, task.elapsedSec)}</span>
+      {task.status === 'failed' ? (
+        <p data-task-error className='w-full min-w-0 break-words text-xs leading-4 text-destructive'>
+          {taskErrorText(task)}
+        </p>
+      ) : null}
       {running ? (
         <button
           type='button'
