@@ -44,11 +44,6 @@ export function RegionRepaintDialog({ result, onClose, onSubmit }: RegionRepaint
   }, []);
   const previewUrl = useObjectUrl(result.blob);
 
-  const updateDraft = React.useCallback((next: MaskDraft) => {
-    draftRef.current = next;
-    setDraft(next);
-  }, []);
-
   const scheduleDraw = React.useCallback(() => {
     if (rafRef.current !== null) return;
     rafRef.current = requestAnimationFrame(() => {
@@ -57,8 +52,25 @@ export function RegionRepaintDialog({ result, onClose, onSubmit }: RegionRepaint
       if (!canvas) return;
       const ctx = canvas.getContext("2d");
       if (ctx) drawMaskPreview(ctx, draftRef.current, canvas.width, canvas.height);
+      // pointermove 期间只更新 ref，UI 状态随这一帧一起提交，避免每次
+      // pointermove 都触发整个对话框重渲染。
+      const latest = draftRef.current;
+      setDraft((previous) => (previous === latest ? previous : latest));
     });
   }, []);
+
+  const updateDraft = React.useCallback(
+    (next: MaskDraft, defer = false) => {
+      draftRef.current = next;
+      if (defer) {
+        scheduleDraw();
+        return;
+      }
+      setDraft(next);
+      scheduleDraw();
+    },
+    [scheduleDraw],
+  );
 
   const syncCanvasSize = React.useCallback(() => {
     const canvas = canvasRef.current;
@@ -80,10 +92,6 @@ export function RegionRepaintDialog({ result, onClose, onSubmit }: RegionRepaint
     observer.observe(canvasNode);
     return () => observer.disconnect();
   }, [canvasNode, syncCanvasSize]);
-
-  React.useEffect(() => {
-    scheduleDraw();
-  }, [draft, scheduleDraw]);
 
   React.useEffect(() => {
     return () => {
@@ -131,6 +139,7 @@ export function RegionRepaintDialog({ result, onClose, onSubmit }: RegionRepaint
       gesture.mode === "brush"
         ? extendStroke(draftRef.current, point.x, point.y)
         : addRect(draftRef.current, gesture.anchor.x, gesture.anchor.y, point.x, point.y),
+      true,
     );
   };
 

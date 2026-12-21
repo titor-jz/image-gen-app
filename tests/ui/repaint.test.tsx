@@ -7,6 +7,7 @@ import { RegionRepaintDialog, drawMaskPreview } from "@/components/overlays/Regi
 import type { MaskDraft } from "@/lib/client/mask";
 import type { ClientResult } from "@/lib/client/state";
 import { getErrorMessage, toApiError } from "@/lib/core/errors";
+import { percentile95, reportPerf } from "../helpers/perf-report";
 
 const toastMock = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toastMock }));
@@ -247,7 +248,7 @@ describe("drawMaskPreview", () => {
 });
 
 describe("[UI-11] modal shell", () => {
-  it("renders a labelled dialog with the exact helper copy, a close button and a disabled start button", () => {
+  it("[UI-11] renders a labelled dialog with the exact helper copy, a close button and a disabled start button", () => {
     renderDialog();
     const dialog = screen.getByRole("dialog", { name: "局部重绘" });
     expect(dialog.getAttribute("aria-label")).toBe("局部重绘");
@@ -385,7 +386,7 @@ describe("[UI-11] editing controls", () => {
     expect(screen.getByText("1 笔涂抹")).toBeTruthy();
   });
 
-  it("discards an in-progress stroke on pointercancel and leaves nothing submittable", () => {
+  it("[UI-11] discards an in-progress stroke on pointercancel and leaves nothing submittable", () => {
     renderDialog();
     setInstruction("改成玻璃");
     const canvas = getCanvas();
@@ -453,7 +454,7 @@ describe("[UI-11] submission", () => {
 
   it("clamps pointer coordinates into 0..1 before rendering the mask", async () => {
     const onSubmit = mockSubmit();
-    renderDialog({ onSubmit });
+    renderDialog({ onSubmit, result: makeResult({ actualWidth: 4096, actualHeight: 4096 }) });
     setInstruction("改成玻璃");
     const canvas = getCanvas();
     fireEvent.pointerDown(canvas, { clientX: -50, clientY: -50, pointerId: 1 });
@@ -504,7 +505,7 @@ describe("[UI-11] submission", () => {
     await waitFor(() => expect(startButton().disabled).toBe(false));
   });
 
-  it("catches an onSubmit rejection: toasts, stays open and preserves the draft for retry", async () => {
+  it("[UI-11] catches an onSubmit rejection: toasts, stays open and preserves the draft for retry", async () => {
     const onClose = vi.fn();
     const onSubmit = mockSubmit(async () => {
       throw new Error("boom");
@@ -524,7 +525,7 @@ describe("[UI-11] submission", () => {
     expect((screen.getByLabelText("这块要改成什么") as HTMLTextAreaElement).value).toBe("改成玻璃");
   });
 
-  it("marks the dialog busy while pending, disables editing, and lets cancel and close still work", async () => {
+  it("[UI-11] marks the dialog busy while pending, disables editing, and lets cancel and close still work", async () => {
     let resolveSubmit: () => void = () => {};
     const onSubmit = mockSubmit(
       () =>
@@ -567,11 +568,15 @@ describe("[UI-11] submission", () => {
 
   it("[P-07] does not render a mask during editing and renders exactly once for a double click", async () => {
     let resolveSubmit: () => void = () => {};
+    let submitStartedAt = 0;
+    let submitMs = Number.NaN;
     const onSubmit = mockSubmit(
-      () =>
-        new Promise<void>((resolve) => {
+      async () => {
+        submitMs = performance.now() - submitStartedAt;
+        await new Promise<void>((resolve) => {
           resolveSubmit = resolve;
-        }),
+        });
+      },
     );
     renderDialog({ onSubmit });
     setInstruction("改成玻璃");
@@ -582,13 +587,30 @@ describe("[UI-11] submission", () => {
     expect(maskRender.fn).not.toHaveBeenCalled();
     fireEvent.pointerUp(canvas, { clientX: 160, clientY: 140, pointerId: 1 });
     expect(maskRender.fn).not.toHaveBeenCalled();
+    const moveSamples: number[] = [];
+    fireEvent.pointerDown(canvas, { clientX: 20, clientY: 20, pointerId: 2 });
+    for (let i = 0; i < 30; i += 1) {
+      const startedAt = performance.now();
+      fireEvent.pointerMove(canvas, { clientX: 30 + i * 2, clientY: 30 + (i % 5), pointerId: 2 });
+      moveSamples.push(performance.now() - startedAt);
+    }
+    fireEvent.pointerUp(canvas, { clientX: 90, clientY: 50, pointerId: 2 });
+    const pointermoveP95Ms = percentile95(moveSamples);
     await act(async () => {
       const button = startButton();
+      submitStartedAt = performance.now();
       button.click();
       button.click();
       await Promise.resolve();
     });
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    reportPerf("P-07", {
+      pointermoveP95Ms: Number(pointermoveP95Ms.toFixed(3)),
+      submitMs: Number(submitMs.toFixed(3)),
+      moveSamplesMs: moveSamples.map((n) => Number(n.toFixed(3))),
+    });
+    expect(pointermoveP95Ms).toBeLessThanOrEqual(2);
+    expect(submitMs).toBeLessThanOrEqual(400);
     expect(maskRender.fn).toHaveBeenCalledTimes(1);
     await act(async () => {
       resolveSubmit();
