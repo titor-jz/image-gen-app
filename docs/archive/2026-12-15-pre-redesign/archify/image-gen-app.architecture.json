@@ -1,0 +1,158 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "image-gen-app 架构总览",
+    "locale": "zh-CN",
+    "quality_profile": "showcase",
+    "output": "image-gen-app.architecture.html",
+    "repository": {
+      "url": "https://github.com/titor-jz/image-gen-app",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "7e53fd81cc8e7caa61c8405108639672de1c0e7e"
+    },
+    "views": [
+      {
+        "id": "main-path",
+        "label": "生图主链路",
+        "focus": ["users", "webapp", "api-generate", "api-task", "upstream"],
+        "note": "提交任务 → 轮询状态 → 取回成图的完整请求路径。"
+      },
+      {
+        "id": "local-state",
+        "label": "本地状态",
+        "focus": ["webapp", "local-store"],
+        "note": "Key、历史、缓存与防重占位全部留在浏览器本地。"
+      },
+      {
+        "id": "upstream-fit",
+        "label": "上游适配",
+        "focus": ["api-generate", "api-task", "api-aux", "upstream"],
+        "note": "BYO 端点、同步回落与 /v1/images/edits 图生图适配。"
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "users",
+      "type": "external",
+      "label": "用户",
+      "sublabel": "浏览器 / 桌面端",
+      "pos": [40, 300],
+      "size": [124, 64]
+    },
+    {
+      "id": "webapp",
+      "type": "frontend",
+      "label": "生图前端",
+      "sublabel": "React 19 · Next.js 16",
+      "pos": [252, 296],
+      "size": [164, 76],
+      "sources": [
+        { "path": "app/page.tsx", "label": "页面" },
+        { "path": "components/UnifiedInputCard.tsx", "label": "输入卡片" },
+        { "path": "components/ResultGrid.tsx", "label": "结果网格" }
+      ]
+    },
+    {
+      "id": "api-generate",
+      "type": "backend",
+      "label": "POST /api/generate",
+      "sublabel": "提交异步任务 · 同步回落",
+      "pos": [498, 164],
+      "size": [210, 72],
+      "sources": [{ "path": "app/api/generate/route.ts", "label": "提交与回落" }]
+    },
+    {
+      "id": "api-task",
+      "type": "backend",
+      "label": "GET /api/task/[taskId]",
+      "sublabel": "轮询状态 · 取图",
+      "pos": [498, 296],
+      "size": [210, 72],
+      "sources": [
+        { "path": "app/api/task/[taskId]/route.ts", "label": "轮询" },
+        { "path": "app/api/task/[taskId]/content/route.ts", "label": "取图" }
+      ]
+    },
+    {
+      "id": "api-aux",
+      "type": "backend",
+      "label": "models / balance / test-key",
+      "sublabel": "模型列表 · Key 校验",
+      "pos": [498, 428],
+      "size": [210, 72],
+      "sources": [
+        { "path": "app/api/models/route.ts", "label": "模型列表" },
+        { "path": "app/api/test-key/route.ts", "label": "Key 校验" },
+        { "path": "app/api/balance/route.ts", "label": "余额占位" }
+      ]
+    },
+    {
+      "id": "upstream",
+      "type": "external",
+      "label": "上游图像 API",
+      "sublabel": "OpenAI 兼容 /v1/images/*",
+      "tag": "BYO 端点",
+      "pos": [826, 292],
+      "size": [190, 84]
+    },
+    {
+      "id": "local-store",
+      "type": "database",
+      "label": "浏览器本地存储",
+      "sublabel": "localStorage · IndexedDB",
+      "pos": [242, 428],
+      "size": [184, 72],
+      "sources": [
+        { "path": "lib/db.ts", "label": "历史 / 缓存 / in-flight" },
+        { "path": "lib/user-settings.ts", "label": "用户偏好" },
+        { "path": "lib/api-config-context.tsx", "label": "Key / 节点配置" }
+      ]
+    }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "浏览器 · 用户设备", "wraps": ["webapp", "local-store"] },
+    { "kind": "region", "label": "Next.js 服务端运行时", "wraps": ["api-generate", "api-task", "api-aux"] }
+  ],
+  "connections": [
+    { "id": "c-users-webapp", "from": "users", "to": "webapp", "label": "HTTPS", "variant": "emphasis" },
+    { "id": "c-webapp-gen", "from": "webapp", "to": "api-generate", "label": "提交生图" },
+    { "id": "c-webapp-task", "from": "webapp", "to": "api-task", "label": "轮询取图", "labelDy": 12 },
+    { "id": "c-webapp-aux", "from": "webapp", "to": "api-aux", "label": "模型 · 校验" },
+    { "id": "c-webapp-store", "from": "webapp", "to": "local-store", "label": "历史 · 缓存 · 占位", "fromSide": "bottom", "toSide": "top", "labelDy": 24 },
+    { "id": "c-gen-up", "from": "api-generate", "to": "upstream", "label": "提交任务" },
+    { "id": "c-task-up", "from": "api-task", "to": "upstream", "label": "状态 / 取图", "labelDy": 14 },
+    { "id": "c-aux-up", "from": "api-aux", "to": "upstream", "label": "GET /models" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "请求主链路",
+      "items": [
+        "POST /api/generate → 上游 /images/generations/async 提交异步任务",
+        "GET /api/task/[taskId] 轮询状态，/content 取回成图",
+        "无 async 端点回落同步；图生图按用途走 /v1/images/edits"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "本地状态 · 服务端零存储",
+      "items": [
+        "API Key 与节点配置存 localStorage，经 x-api-key / x-base-url / x-proxy-url 透传",
+        "IndexedDB 存历史与 60s 提示词缓存（lib/db.ts）",
+        "in-flight 原子抢占占位，防止重复提交"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "部署形态",
+      "items": [
+        "Vercel：hkg1 区域 · 函数 maxDuration 60s",
+        "Cloudflare Workers：OpenNext 适配（open-next.config.ts）",
+        "Electron 桌面端：打包 Next standalone，本地运行同构服务"
+      ]
+    }
+  ]
+}
