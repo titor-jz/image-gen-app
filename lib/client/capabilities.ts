@@ -22,6 +22,8 @@ export type SizeState = "supported" | "degraded" | "unsupported";
 export const PROBE_PROMPT = "白色背景正中央一个红色圆点";
 export const PROBE_TIMEOUT_MS = 60_000;
 export const PROBE_SUPPORT_RATIO = 0.9;
+/** 探测响应体的硬上限，避免异常/恶意上游把整张图读进内存。 */
+export const PROBE_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 
 /** Low → high. The single ordering used for inference and summaries. */
 const TIER_ORDER: readonly SizeTier[] = ["1k", "2k", "4k"];
@@ -227,10 +229,15 @@ async function readResponseText(res: Response, signal: AbortSignal): Promise<str
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let out = "";
+  let total = 0;
   try {
     for (;;) {
       const { done, value } = await withAbort(reader.read(), signal);
       if (done) break;
+      total += value.byteLength;
+      if (total > PROBE_MAX_RESPONSE_BYTES) {
+        throw new ProbeFailure("GEN_UPSTREAM_BAD_RESPONSE");
+      }
       out += decoder.decode(value, { stream: true });
     }
     out += decoder.decode();
@@ -238,6 +245,19 @@ async function readResponseText(res: Response, signal: AbortSignal): Promise<str
   } finally {
     void reader.cancel().catch(() => {});
   }
+}
+
+function parseProbeJson(text: string): unknown {
+  const trimmed = text.trim();
+  if (!trimmed) throw new ProbeFailure("GEN_UPSTREAM_BAD_RESPONSE");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    throw new ProbeFailure("GEN_UPSTREAM_BAD_RESPONSE");
+  }
+  if (isRecord(parsed) && parsed.type === "error") throw frameFailure(parsed);
+  return parsed;
 }
 
 function parseProbeText(text: string): unknown {
@@ -284,7 +304,11 @@ function extractProbeImage(payload: unknown): { b64: string; mime?: string } {
   throw new ProbeFailure("GEN_UPSTREAM_BAD_RESPONSE");
 }
 
-async function measureProbeImage(image: { b64: string; mime?: string }): Promise<{ width: number; height: number }> {
+async function measureProbeImage(
+  image: { b64: string; mime?: string },
+  signal: AbortSignal,
+): Promise<{ width: number; height: number }> {
+  if (signal.aborted) throw abortError();
   let raw: Blob;
   try {
     raw = base64ToBlob(image.b64, image.mime || "image/png");
@@ -297,12 +321,15 @@ async function measureProbeImage(image: { b64: string; mime?: string }): Promise
   } catch {
     throw new ProbeFailure("GEN_UPSTREAM_BAD_RESPONSE");
   }
+  if (signal.aborted) throw abortError();
   const mime = sniffImageMime(bytes.subarray(0, 512));
   if (!mime) throw new ProbeFailure("GEN_UPSTREAM_BAD_RESPONSE");
   try {
     const dims = await imageDims(new Blob([bytes], { type: mime }));
+    if (signal.aborted) throw abortError();
     return { width: dims.width, height: dims.height };
-  } catch {
+  } catch (error) {
+    if (signal.aborted) throw error;
     throw new ProbeFailure("GEN_UPSTREAM_BAD_RESPONSE");
   }
 }
@@ -350,8 +377,12 @@ async function probeTier(
     if (signal.aborted) throw error;
     throw new ProbeFailure("GEN_UPSTREAM_BAD_RESPONSE");
   }
-  const image = extractProbeImage(parseProbeText(text));
-  const dims = await measureProbeImage(image);
+  const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+  const payload = contentType.includes("application/json") && !contentType.includes("ndjson")
+    ? parseProbeJson(text)
+    : parseProbeText(text);
+  const image = extractProbeImage(payload);
+  const dims = await measureProbeImage(image, signal);
   const expected = pixelSizeFor("1:1", tier);
   if (!expected) throw new ProbeFailure("GEN_UPSTREAM_BAD_RESPONSE");
   const supported =
@@ -388,6 +419,7 @@ export async function probeMaxTier(deps: ProbeDeps): Promise<ProbeResult | null>
       if (controller.signal.aborted) break;
       try {
         const status = await probeTier(deps, tier, controller.signal);
+        if (controller.signal.aborted) break;
         try {
           await recordSizeCapability(deps.storage, deps.baseKey, tier, status, deps.now());
         } catch {

@@ -3,6 +3,7 @@ import * as images from "@/lib/client/images";
 import { ApiError, getErrorMessage } from "@/lib/core/errors";
 import {
   buildNodeHeaders,
+  createEngine,
   deriveResultsMeta,
   parseNdjsonStream,
   requestKey,
@@ -10,6 +11,8 @@ import {
   type NdjsonFrame,
 } from "@/lib/client/engine";
 import { hydrateStores, resetStoresForTests, useConfigStore, type ClientResult } from "@/lib/client/state";
+import { readAsyncCapability, readSizeCapabilities, rememberAsyncCapability } from "@/lib/client/capabilities";
+import { capabilityKey } from "@/lib/client/storage";
 import type { HistoryRecordV5, InFlightTask } from "@/lib/client/db";
 import {
   NOW,
@@ -485,6 +488,7 @@ describe("generate — multipart, compare, banana and sync NDJSON", () => {
     expect(busy.code).toBe("CLIENT_INFLIGHT");
     expect(busy.details).toMatch(/秒前已发起相同任务/);
     expect(getErrorMessage("CLIENT_INFLIGHT", busy.details)).toContain("已有相同请求在进行中");
+    expect(h.toast).toHaveBeenCalledWith(expect.objectContaining({ title: getErrorMessage("CLIENT_INFLIGHT"), description: busy.details, variant: "warning" }));
     expect(release).not.toBeNull();
     (release as unknown as () => void)();
     await first;
@@ -904,6 +908,265 @@ describe("history failures, state lifecycle, heartbeat and dispose", () => {
   });
 });
 
+describe("68a5336 + T23 regressions: recovery, deadlines, ordering and subscriptions", () => {
+  it("[ENG-01] locked recovery is skipped and a second engine reuses the module-level single-flight", async () => {
+    const locks = new FakeLockManager();
+    const h1 = await startHarness({ locks });
+    h1.http.on("POST", "/api/generate", () => json({ task_id: "t-lock" }));
+    h1.http.on("GET", "/api/task/t-lock", () => json({ task_id: "t-lock", status: "PENDING" }));
+    await h1.engine.generate(makeRequest());
+    h1.engine.dispose();
+    locks.held.add("image-gen-recover");
+    const h2 = await startHarness({ db: h1.db, locks });
+    expect(await h2.engine.recover()).toBe(0);
+    expect(locks.requests).toBe(1);
+    expect(h2.engine.getState().tasks).toHaveLength(0);
+    expect(h2.http.calls).toHaveLength(0);
+    expect(await h2.db.listActiveInFlight(undefined, h2.now())).toHaveLength(1);
+    locks.held.clear();
+    const first = h2.engine.recover();
+    const second = createEngine(h2.deps);
+    const shared = second.recover();
+    expect(shared).toBe(first);
+    expect(await first).toBe(1);
+    expect(h2.engine.getState().tasks).toHaveLength(1);
+    expect(second.getState().tasks).toHaveLength(0);
+    second.dispose();
+  });
+
+  it("[ENG-01] the 20s poll timeout also covers a response body that never finishes", async () => {
+    const h = await startHarness();
+    h.http.on("POST", "/api/generate", () => json({ task_id: "t-body" }));
+    let calls = 0;
+    h.http.on("GET", "/api/task/t-body", () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Response(new ReadableStream({ start() {} }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return json({ task_id: "t-body", status: "PENDING" });
+    });
+    await h.engine.generate(makeRequest());
+    const taskId = h.engine.getState().tasks[0].id;
+    await h.advance(1500);
+    await settle();
+    expect(calls).toBe(1);
+    await h.advance(19999);
+    await settle();
+    expect(calls).toBe(1);
+    expect(getTask(h, taskId)?.status).toBe("polling");
+    await h.advance(1);
+    await settle();
+    await h.advance(2249);
+    await settle();
+    expect(calls).toBe(1);
+    await h.advance(1);
+    await settle();
+    expect(calls).toBe(2);
+    expect(getTask(h, taskId)?.status).toBe("polling");
+  });
+
+  it("[ENG-01] the 20s timeout covers image download body and fails TASK_DOWNLOAD_FAILED", async () => {
+    const h = await startHarness();
+    h.http.on("POST", "/api/generate", () => json({ task_id: "t-dl" }));
+    h.http.on("GET", "/api/task/t-dl", () => json({ task_id: "t-dl", status: "SUCCESS" }));
+    h.http.on("GET", "/api/task/t-dl/content", () =>
+      new Response(new ReadableStream({ start() {} }), { status: 200, headers: { "content-type": "image/png" } })
+    );
+    await h.engine.generate(makeRequest());
+    const taskId = h.engine.getState().tasks[0].id;
+    await h.advance(1500);
+    await settle();
+    expect(h.http.count("GET", "/api/task/t-dl/content")).toBe(1);
+    await h.advance(19999);
+    await settle();
+    expect(getTask(h, taskId)?.status).toBe("polling");
+    await h.advance(1);
+    await settle();
+    await eventually(async () => (getTask(h, taskId)?.status === "failed" ? true : null));
+    expect(h.engine.getState().errorCode).toBe("TASK_DOWNLOAD_FAILED");
+    expect(getTask(h, taskId)?.error).toContain("下载超时");
+    await eventually(async () => ((await h.db.listActiveInFlight(undefined, h.now())).length === 0 ? true : null));
+  });
+
+  it("[ENG-01] resumeTask and timeout recovery reset progress, elapsedSec and stale error", async () => {
+    const h = await startHarness();
+    h.http.on("POST", "/api/generate", () => json({ task_id: "t-reset" }));
+    h.http.on("GET", "/api/task/t-reset", () => json({ task_id: "t-reset", status: "PENDING" }));
+    await h.engine.generate(makeRequest());
+    const taskId = h.engine.getState().tasks[0].id;
+    await h.advance(300000);
+    await settle();
+    await eventually(async () => (getTask(h, taskId)?.status === "timeout" ? true : null));
+    const stale = getTask(h, taskId) as unknown as { error?: string; progress: number; elapsedSec: number };
+    stale.error = "previous failure";
+    stale.progress = 0.6;
+    stale.elapsedSec = 77;
+    expect(await h.engine.recover()).toBe(1);
+    let task = getTask(h, taskId);
+    expect(task?.status).toBe("polling");
+    expect(task?.progress).toBe(0);
+    expect(task?.elapsedSec).toBe(0);
+    expect(task?.error).toBeUndefined();
+    await h.advance(300000);
+    await settle();
+    await eventually(async () => (getTask(h, taskId)?.status === "timeout" ? true : null));
+    const again = getTask(h, taskId) as unknown as { error?: string; progress: number; elapsedSec: number };
+    again.error = "previous failure";
+    again.progress = 0.6;
+    again.elapsedSec = 77;
+    await h.engine.resumeTask(taskId);
+    task = getTask(h, taskId);
+    expect(task?.status).toBe("polling");
+    expect(task?.progress).toBe(0);
+    expect(task?.elapsedSec).toBe(0);
+    expect(task?.error).toBeUndefined();
+  });
+
+  it("[ENG-14] recovered history keeps the full snapshot params (existing fields win) and writes one addHistoryBatch", async () => {
+    const h1 = await startHarness();
+    h1.http.on("POST", "/api/generate", () => json({ task_id: "t-full" }));
+    h1.http.on("GET", "/api/task/t-full", () => json({ task_id: "t-full", status: "PENDING" }));
+    await h1.engine.generate(makeRequest({ prompt: "恢复全文", size: "16:9", quality: "2k" }));
+    const original = h1.engine.getState().tasks[0];
+    h1.engine.dispose();
+    const h2 = await startHarness({ db: h1.db });
+    await h2.db.addHistoryBatch(
+      { id: original.batchId, params: { prompt: "旧记录" }, results: [], createdAt: NOW - 1, mode: "standard", referenceCount: 0 } as unknown as HistoryRecordV5,
+      {}
+    );
+    const spy = vi.spyOn(h2.db, "addHistoryBatch");
+    h2.http.on("GET", "/api/task/t-full", () => json({ task_id: "t-full", status: "SUCCESS", request_id: "rq-full" }));
+    h2.http.on("GET", "/api/task/t-full/content", () => new Response(PNG_SIGNATURE, { status: 200, headers: { "content-type": "image/png" } }));
+    expect(await h2.engine.recover()).toBe(1);
+    await h2.advance(1500);
+    await settle();
+    await eventually(async () => (getTask(h2, original.id)?.status === "success" ? true : null));
+    await eventually(async () => (spy.mock.calls.length >= 1 ? true : null));
+    expect(spy).toHaveBeenCalledTimes(1);
+    const record = await h2.db.getHistoryRecord(original.batchId);
+    expect(record?.results).toHaveLength(1);
+    expect(record?.params).toMatchObject({
+      prompt: "旧记录",
+      model: "gpt-image-2",
+      size: "16:9",
+      quality: "2k",
+      n: 1,
+      compareMode: false,
+      mode: "standard",
+      outputFormat: "static",
+      refQuality: "auto",
+    });
+  });
+
+  it("[ENG-17] cross-batch results are newest-first and startedAtSec uses task.createdAt, not now", async () => {
+    const h = await startHarness();
+    const stream = controlledStream();
+    let posts = 0;
+    h.http.on("POST", "/api/generate", () => {
+      posts += 1;
+      return posts === 1 ? ndjsonResponse([resultFrame()]) : stream.response;
+    });
+    await h.engine.generate(makeRequest({ prompt: "批次一" }));
+    await h.advance(5000);
+    await settle();
+    const generating = h.engine.generate(makeRequest({ prompt: "批次二" }));
+    await waitFor(() => h.http.count("POST", "/api/generate") === 2);
+    await h.advance(7000);
+    await settle();
+    stream.push(JSON.stringify(resultFrame()) + "\n");
+    await generating;
+    const results = h.engine.getState().results;
+    expect(results.map((item) => item.prompt)).toEqual(["批次二", "批次一"]);
+    const task = h.engine.getState().tasks.at(-1)!;
+    expect(results[0].startedAtSec).toBe(Math.floor(task.createdAt / 1000));
+    expect(results[0].startedAtSec).not.toBe(Math.floor(h.now() / 1000));
+  });
+
+  it("[ENG-09] an NDJSON result frame resolves without EOF and cancels the reader", async () => {
+    const h = await startHarness();
+    const stream = controlledStream();
+    h.http.on("POST", "/api/generate", () => stream.response);
+    const generating = h.engine.generate(makeRequest({ prompt: "不等 EOF" }));
+    await waitFor(() => h.http.count("POST", "/api/generate") === 1);
+    stream.push(JSON.stringify(resultFrame("rq-stop")) + "\n");
+    await generating;
+    expect(h.engine.getState().tasks[0].status).toBe("success");
+    expect(h.engine.getState().results[0].requestId).toBe("rq-stop");
+    expect(stream.wasCancelled()).toBe(true);
+  });
+
+  it("[ENG-03][ENG-07] banana n is normalized to 1 before requestKey, so n=4 collides with n=1", async () => {
+    const h = await startHarness({ full: true });
+    let release: (() => void) | null = null;
+    h.http.on("POST", "/api/generate", () => new Promise<Response>((resolve) => { release = () => resolve(ndjsonResponse([resultFrame()])); }));
+    const base = { mode: "banana" as const, model: "nano-banana-3", outputFormat: "static" as const, banana: { transparent: false, svgLayer: false } };
+    const first = h.engine.generate(makeRequest({ ...base, prompt: "香蕉归一", n: 4 }));
+    await waitFor(() => h.http.count("POST", "/api/generate") === 1);
+    await h.engine.generate(makeRequest({ ...base, prompt: "香蕉归一", n: 1 }));
+    expect(h.engine.getState().errorCode).toBe("CLIENT_INFLIGHT");
+    expect(h.http.count("POST", "/api/generate")).toBe(1);
+    (release as unknown as () => void)();
+    await first;
+  });
+
+  it("[ENG-01][T23-M3] a stalled standard sync NDJSON stream hits TASK_TIMEOUT, cancels the reader and releases the claim", async () => {
+    const h = await startHarness();
+    const stream = controlledStream();
+    h.http.on("POST", "/api/generate", () => stream.response);
+    const generating = h.engine.generate(makeRequest({ prompt: "标准卡流" }));
+    await waitFor(() => h.http.count("POST", "/api/generate") === 1);
+    const taskId = h.engine.getState().tasks[0].id;
+    await h.advance(299999);
+    await settle();
+    expect(getTask(h, taskId)?.status).toBe("submitting");
+    expect(stream.wasCancelled()).toBe(false);
+    await h.advance(1);
+    await settle();
+    await generating;
+    expect(getTask(h, taskId)?.status).toBe("failed");
+    expect(getTask(h, taskId)?.error).toContain(getErrorMessage("TASK_TIMEOUT"));
+    expect(h.engine.getState().errorCode).toBe("TASK_TIMEOUT");
+    expect(stream.wasCancelled()).toBe(true);
+    await eventually(async () => ((await h.db.listActiveInFlight(undefined, h.now())).length === 0 ? true : null));
+  });
+
+  it("[ENG-01][T23-M3] a stalled banana NDJSON stream also hits TASK_TIMEOUT, cancels the reader and releases the claim", async () => {
+    const h = await startHarness({ full: true });
+    const stream = controlledStream();
+    h.http.on("POST", "/api/generate", () => stream.response);
+    const generating = h.engine.generate(makeRequest({ mode: "banana", model: "nano-banana-3", outputFormat: "static", prompt: "香蕉卡流" }));
+    await waitFor(() => h.http.count("POST", "/api/generate") === 1);
+    const taskId = h.engine.getState().tasks[0].id;
+    await h.advance(300000);
+    await settle();
+    await generating;
+    expect(getTask(h, taskId)?.status).toBe("failed");
+    expect(h.engine.getState().errorCode).toBe("TASK_TIMEOUT");
+    expect(stream.wasCancelled()).toBe(true);
+    await eventually(async () => ((await h.db.listActiveInFlight(undefined, h.now())).length === 0 ? true : null));
+  });
+
+  it("[ENG-11] subscribe is idempotent for double-subscribe and StrictMode unsubscribe→subscribe cycles", async () => {
+    const h = await startHarness();
+    let notified = 0;
+    const listener = () => { notified += 1; };
+    const un1 = h.engine.subscribe(listener);
+    const un2 = h.engine.subscribe(listener);
+    h.engine.replaceResults([]);
+    expect(notified).toBe(1);
+    un1();
+    un2();
+    h.engine.replaceResults([]);
+    expect(notified).toBe(1);
+    const un3 = h.engine.subscribe(listener);
+    un3();
+    const un4 = h.engine.subscribe(listener);
+    h.engine.replaceResults([]);
+    expect(notified).toBe(2);
+    un4();
+  });
+});
+
 describe("performance contract", () => {
   it("[P-06] 20 sequential 4-reference generates keep pre-fetch latency p95 at or below 30ms and never hash a Blob", async () => {
     const h = await startHarness({ useFakeTimers: false });
@@ -936,4 +1199,70 @@ describe("performance contract", () => {
     expect(p95).toBeLessThanOrEqual(30);
     expect(h.engine.getState().results).toHaveLength(20);
   }, 30000);
+});
+
+describe("T24 capability integration", () => {
+  async function baseKeyOf(): Promise<string> {
+    return capabilityKey(PROFILE_A.id, PROFILE_A.baseUrl, PROFILE_A.apiKey);
+  }
+
+  it("[ENG-12] sync fallback remembers async:false and the next request sends asyncMode skip", async () => {
+    const h = await startHarness();
+    h.http.on("POST", "/api/generate", () => ndjsonResponse([heartbeatFrame(), resultFrame()]));
+    await h.engine.generate(makeRequest({ prompt: "同步判定" }));
+    const key = await baseKeyOf();
+    await eventually(async () => (readAsyncCapability(h.storage, key, h.now()) === false ? true : null));
+    h.http.on("POST", "/api/generate", () => ndjsonResponse([resultFrame()]));
+    await h.engine.generate(makeRequest({ prompt: "跳过异步探测" }));
+    const posts = h.http.calls.filter((call) => call.method === "POST" && call.path === "/api/generate");
+    expect(posts).toHaveLength(2);
+    expect(metaOf(asForm(posts[0])).asyncMode).toBe("auto");
+    expect(metaOf(asForm(posts[1])).asyncMode).toBe("skip");
+  });
+
+  it("[ENG-12] async task_id response remembers async:true and keeps asyncMode auto", async () => {
+    const h = await startHarness();
+    h.http.on("POST", "/api/generate", () => json({ task_id: "t-cap-async" }));
+    h.http.on("GET", "/api/task/t-cap-async", () => json({ task_id: "t-cap-async", status: "SUCCESS" }));
+    h.http.on("GET", "/api/task/t-cap-async/content", () => new Response(PNG_SIGNATURE, { status: 200, headers: { "content-type": "image/png" } }));
+    await h.engine.generate(makeRequest({ prompt: "异步能力" }));
+    const key = await baseKeyOf();
+    await eventually(async () => (readAsyncCapability(h.storage, key, h.now()) === true ? true : null));
+    h.http.on("POST", "/api/generate", () => ndjsonResponse([resultFrame()]));
+    await h.engine.generate(makeRequest({ prompt: "仍走自动" }));
+    const posts = h.http.calls.filter((call) => call.method === "POST" && call.path === "/api/generate");
+    expect(posts).toHaveLength(2);
+    expect(metaOf(asForm(posts[1])).asyncMode).toBe("auto");
+    await h.advance(1500);
+    await settle();
+    await eventually(async () => (h.engine.getState().tasks.find((task) => task.model === "gpt-image-2" && task.prompt === "异步能力")?.status === "success" ? true : null));
+    await eventually(async () => ((await h.db.listActiveInFlight(undefined, h.now())).length === 0 ? true : null));
+  });
+
+  it("[ENG-12] standard success records measured size outcome, while GIF is never recorded", async () => {
+    const h = await startHarness();
+    vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ width: 1024, height: 1024, close: vi.fn() })));
+    h.http.on("POST", "/api/generate", () => ndjsonResponse([resultFrame()]));
+    await h.engine.generate(makeRequest({ prompt: "2K 偏小", quality: "2k", size: "1:1", outputFormat: "static" }));
+    const key = await baseKeyOf();
+    await eventually(async () => (readSizeCapabilities(h.storage, key, h.now())["2k"]?.status === "degraded" ? true : null));
+    const before = h.storage.readNodeSizeCapabilities();
+    await h.engine.generate(makeRequest({ prompt: "GIF 不记录", quality: "2k", size: "1:1", outputFormat: "gif" }));
+    await settle();
+    await settle();
+    expect(h.storage.readNodeSizeCapabilities()).toEqual(before);
+    expect(Object.values(readSizeCapabilities(h.storage, key, h.now())).filter((cap) => cap.tier === "2k")).toHaveLength(1);
+  });
+
+  it("[ENG-12] a pre-existing sync memory is honored only on the matching node", async () => {
+    const h = await startHarness();
+    const key = await baseKeyOf();
+    await rememberAsyncCapability(h.storage, key, false, h.now());
+    h.http.on("POST", "/api/generate", () => ndjsonResponse([resultFrame()]));
+    await h.engine.generate(makeRequest({ prompt: "节点 A 同步", node: NODE_A }));
+    await h.engine.generate(makeRequest({ prompt: "节点 B 默认", node: NODE_B }));
+    const posts = h.http.calls.filter((call) => call.method === "POST" && call.path === "/api/generate");
+    expect(metaOf(asForm(posts[0])).asyncMode).toBe("skip");
+    expect(metaOf(asForm(posts[1])).asyncMode).toBe("auto");
+  });
 });

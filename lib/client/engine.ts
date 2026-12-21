@@ -14,10 +14,11 @@ import type {
   InFlightV5,
   ResultMeta,
 } from "@/lib/client/db";
-import { base64ToBlob, createThumbnail, extOf, imageDims, sha256Hex } from "@/lib/client/images";
+import { base64ToBlob, createThumbnail, extOf, imageDims, imageHasAlpha, sha256Hex } from "@/lib/client/images";
 import { paintQualityFor } from "@/lib/client/mask";
 import { useConfigStore, whenHydrated, type ClientResult, type GenTask, type GenTaskStatus } from "@/lib/client/state";
-import type { ClientStorage } from "@/lib/client/storage";
+import { capabilityKey, type ClientStorage } from "@/lib/client/storage";
+import { observeSizeOutcome, rememberAsyncCapability, shouldSkipAsync } from "@/lib/client/capabilities";
 import {
   ApiError,
   ERROR_MESSAGES,
@@ -257,6 +258,23 @@ export function buildNodeHeaders(node: NodeRef): Record<string, string> {
   );
   if (!profile) throw new ApiError("AUTH_MISSING_KEY");
   return buildApiHeaders(profile);
+}
+
+/** 能力记忆的 baseKey：按任务实际节点匹配 profile 并带上凭据指纹；找不到/失败返回 null。 */
+async function nodeCapabilityBaseKey(node: NodeRef): Promise<string | null> {
+  const profiles = useConfigStore.getState().profiles;
+  const profile = profiles.find(
+    (item) =>
+      item.id === node.id &&
+      normalizeBaseUrl(item.baseUrl) === normalizeBaseUrl(node.baseUrl) &&
+      item.apiKey.trim() !== ""
+  );
+  if (!profile) return null;
+  try {
+    return await capabilityKey(profile.id, profile.baseUrl, profile.apiKey);
+  } catch {
+    return null;
+  }
 }
 
 /** 结果元信息：imageDims 失败不影响成功；mime 用 sniff 后的规范化值。 */
@@ -721,6 +739,13 @@ function buildEngine(deps: EngineDeps): Engine {
     } as Omit<GenerateResult, "b64_json" | "imageUrl">;
     if (requestId) base.requestId = requestId;
     const meta = await deriveResultsMeta(image.blob, { imageId, ...(thumbId ? { thumbId } : {}) }, base);
+    if (ctx.req?.mode === "banana" && ctx.req.banana.transparent && !ctx.req.banana.svgLayer) {
+      try {
+        if (await imageHasAlpha(image.blob, meta.mime)) meta.hasAlpha = true;
+      } catch {
+        /* alpha 检测失败不阻塞结果。 */
+      }
+    }
     return { ...meta, blob: image.blob, ...(thumbBlob ? { thumbBlob } : {}) };
   }
 
@@ -760,6 +785,33 @@ function buildEngine(deps: EngineDeps): Engine {
     for (let i = 0; i < built.length; i += 1) addResultToState(ctx, built[i], current.slot * 1000 + i);
     queueHistory(ctx);
     maybeRelease(ctx);
+    if (ctx.req?.mode === "standard" && !ctx.derived && task.node) {
+      const node = task.node as NodeRef;
+      const request = ctx.req;
+      void (async () => {
+        const baseKey = await nodeCapabilityBaseKey(node);
+        const tier = task.quality === "1k" || task.quality === "2k" || task.quality === "4k" ? task.quality : null;
+        if (!baseKey || !tier) return;
+        for (const result of built) {
+          try {
+            await observeSizeOutcome(
+              deps.storage,
+              baseKey,
+              {
+                tier,
+                format: request.outputFormat,
+                size: request.size,
+                actualWidth: result.actualWidth ?? 0,
+                actualHeight: result.actualHeight ?? 0,
+              },
+              deps.now()
+            );
+          } catch (error) {
+            safeReport(error, "capability");
+          }
+        }
+      })();
+    }
     if (ctx.derived) {
       try {
         deps.toast?.(
@@ -905,6 +957,19 @@ function buildEngine(deps: EngineDeps): Engine {
     const object = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
     const upstreamTaskId = typeof object.task_id === "string" ? object.task_id.trim() : "";
     if (!upstreamTaskId) throw new ApiError("GEN_UPSTREAM_NO_TASK_ID");
+    if (ctx.req?.mode === "standard") {
+      const task = getTask(taskId);
+      if (task?.node) {
+        const baseKey = await nodeCapabilityBaseKey(task.node as NodeRef);
+        if (baseKey) {
+          try {
+            await rememberAsyncCapability(deps.storage, baseKey, true, deps.now());
+          } catch (error) {
+            safeReport(error, "capability");
+          }
+        }
+      }
+    }
     const requestId = typeof object.request_id === "string" && object.request_id ? object.request_id : undefined;
     updateTask(taskId, (task) => ({
       ...task,
@@ -1129,9 +1194,19 @@ function buildEngine(deps: EngineDeps): Engine {
     const req = ctx.req;
     if (!req && !ctx.derived) return;
     const controller = ensureController(taskId);
+    let submitTimedOut = false;
+    const submitTimer = setTimeout(() => {
+      submitTimedOut = true;
+      controller.abort();
+    }, Math.max(0, task.createdAt + TOTAL_WAIT_MS - deps.now()));
     try {
       const headers = buildNodeHeaders(task.node as NodeRef);
       const form = new FormData();
+      let asyncMode: "auto" | "skip" = "auto";
+      if (req?.mode === "standard") {
+        const baseKey = await nodeCapabilityBaseKey(task.node as NodeRef);
+        if (baseKey && shouldSkipAsync(deps.storage, baseKey, deps.now())) asyncMode = "skip";
+      }
       if (ctx.derived) {
         const derived = ctx.derived;
         form.append(
@@ -1161,7 +1236,7 @@ function buildEngine(deps: EngineDeps): Engine {
           outputFormat: req.outputFormat,
           refLabels: req.references.map((reference) => reference.label),
           primaryRef: req.references.some((reference) => reference.label === req.primaryRefLabel) ? req.primaryRefLabel : null,
-          asyncMode: "auto",
+          asyncMode,
           ...(req.mode === "banana"
             ? {
                 banana: {
@@ -1182,7 +1257,12 @@ function buildEngine(deps: EngineDeps): Engine {
       try {
         res = await deps.fetch("/api/generate", { method: "POST", headers, body: form, signal: controller.signal });
       } catch (error) {
-        if (disposed || controller.signal.aborted) return;
+        if (disposed) return;
+        if (submitTimedOut) {
+          failTask(taskId, "TASK_TIMEOUT");
+          return;
+        }
+        if (controller.signal.aborted) return;
         const still = getTask(taskId);
         if (!still || still.status !== "submitting") return;
         failTask(taskId, "GEN_UPSTREAM_NETWORK", errorMessageText(error));
@@ -1200,6 +1280,19 @@ function buildEngine(deps: EngineDeps): Engine {
       }
       const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
       if (ctx.derived || contentType.includes("application/x-ndjson") || req?.mode === "banana") {
+        if (req?.mode === "standard") {
+          const still = getTask(taskId);
+          if (still?.node) {
+            const baseKey = await nodeCapabilityBaseKey(still.node as NodeRef);
+            if (baseKey) {
+              try {
+                await rememberAsyncCapability(deps.storage, baseKey, false, deps.now());
+              } catch (error) {
+                safeReport(error, "capability");
+              }
+            }
+          }
+        }
         await consumeNdjson(taskId, ctx, res);
       } else {
         await consumeAsyncResponse(taskId, ctx, res);
@@ -1208,9 +1301,15 @@ function buildEngine(deps: EngineDeps): Engine {
       if (disposed) return;
       const current = getTask(taskId);
       if (!current || isTerminal(current.status)) return;
+      if (submitTimedOut) {
+        failTask(taskId, "TASK_TIMEOUT");
+        return;
+      }
       const apiError = error instanceof ApiError ? error : new ApiError("GEN_UPSTREAM_NETWORK");
       failTask(taskId, apiError.code, apiError.details);
       safeReport(error, "generate");
+    } finally {
+      clearTimeout(submitTimer);
     }
   }
 
@@ -1315,6 +1414,15 @@ function buildEngine(deps: EngineDeps): Engine {
       const seconds = Math.max(0, Math.floor((deps.now() - claim.busy.startedAt) / 1000));
       const busy = new ApiError("CLIENT_INFLIGHT", `${seconds} 秒前已发起相同任务`);
       setState({ error: getErrorMessage(busy.code, busy.details), errorCode: busy.code });
+      try {
+        deps.toast?.({
+          title: getErrorMessage("CLIENT_INFLIGHT"),
+          description: busy.details,
+          variant: "warning",
+        });
+      } catch {
+        /* toast 自身抛错不能破坏主流程。 */
+      }
       safeReport(busy, "generate");
       return;
     }
@@ -1479,6 +1587,15 @@ function buildEngine(deps: EngineDeps): Engine {
         const seconds = Math.max(0, Math.floor((deps.now() - claim.busy.startedAt) / 1000));
         const busy = new ApiError("CLIENT_INFLIGHT", `${seconds} 秒前已发起相同任务`);
         setState({ error: getErrorMessage(busy.code, busy.details), errorCode: busy.code });
+        try {
+          deps.toast?.({
+            title: getErrorMessage("CLIENT_INFLIGHT"),
+            description: busy.details,
+            variant: "warning",
+          });
+        } catch {
+          /* toast 自身抛错不能破坏主流程。 */
+        }
         safeReport(busy, kind);
         return;
       }

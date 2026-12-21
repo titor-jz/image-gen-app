@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiProfile, ClientStorage } from "@/lib/client/storage";
 import { createStorage } from "@/lib/client/storage";
 import {
+  PROBE_MAX_RESPONSE_BYTES,
   PROBE_PROMPT,
   PROBE_SUPPORT_RATIO,
   PROBE_TIMEOUT_MS,
@@ -431,5 +432,48 @@ describe("probeMaxTier", () => {
     const fetchMock = vi.fn(async () => jsonImageResponse(3072, 3072));
     await probeMaxTier(probeDeps(fetchMock as unknown as typeof fetch));
     expect(vi.getTimerCount()).toBe(0);
+  });
+  it("[DATA-03] oversized probe responses fail without writing capabilities", async () => {
+    const oversized = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array(PROBE_MAX_RESPONSE_BYTES + 1));
+            controller.close();
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    const fetchMock = vi.fn(async () => oversized());
+    const steps: ProbeStep[] = [];
+    const result = await probeMaxTier(probeDeps(fetchMock as unknown as typeof fetch, {
+      onStep: (step) => { steps.push(step); },
+    }));
+    expect(result).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(steps).toEqual([
+      { tier: "4k", status: "failed", errorCode: "GEN_UPSTREAM_BAD_RESPONSE" },
+      { tier: "2k", status: "failed", errorCode: "GEN_UPSTREAM_BAD_RESPONSE" },
+      { tier: "1k", status: "failed", errorCode: "GEN_UPSTREAM_BAD_RESPONSE" },
+    ]);
+    expect(storage.readNodeSizeCapabilities()).toEqual({});
+  });
+
+  it("[DATA-03] abort during image measurement is cancelled and never records a tier", async () => {
+    const ctl = new AbortController();
+    vi.stubGlobal("createImageBitmap", vi.fn(async () => {
+      ctl.abort();
+      return { width: 3072, height: 3072, close: vi.fn() };
+    }));
+    const fetchMock = vi.fn(async () => jsonImageResponse(3072, 3072));
+    const steps: ProbeStep[] = [];
+    const pending = probeMaxTier(probeDeps(fetchMock as unknown as typeof fetch, {
+      signal: ctl.signal,
+      onStep: (step) => { steps.push(step); },
+    }));
+    await expect(pending).resolves.toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(steps).toEqual([{ tier: "4k", status: "failed", errorCode: "CLIENT_CANCELLED" }]);
+    expect(storage.readNodeSizeCapabilities()).toEqual({});
   });
 });
