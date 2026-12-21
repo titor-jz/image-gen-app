@@ -10,6 +10,7 @@ import {
   toErrorFrame,
 } from "@/lib/server/generate";
 import type { GenerateInput, GenerateMeta, GenerationContext } from "@/lib/server/generate";
+import { percentile95, reportPerf } from "../helpers/perf-report";
 
 vi.mock("@/lib/server/http", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/server/http")>();
@@ -298,6 +299,33 @@ describe("runStandardGeneration", () => {
     expect(calls[1].init.body).toBe(calls[0].init.body);
     expect(calls[0].init.headers?.["Content-Type"]).toBe(calls[1].init.headers?.["Content-Type"]);
     expect(spy).toHaveBeenCalledTimes(1);
+
+    const bigBytes = new Uint8Array(4 * 1024 * 1024);
+    bigBytes.set(PNG_BYTES);
+    const samples: number[] = [];
+    for (let i = 0; i < 20; i += 1) {
+      const { http: bigHttp } = mockHttp([{ json: { data: { task_id: "t-big-" + i } } }]);
+      const before = spy.mock.calls.length;
+      const startedAt = performance.now();
+      await runStandardGeneration(
+        input({
+          images: [{ filename: "big.png", mime: "image/png", bytes: bigBytes }],
+          refLabels: [1],
+          prompt: "大图",
+        }),
+        ctx(bigHttp),
+      );
+      samples.push(performance.now() - startedAt);
+      expect(spy.mock.calls.length - before).toBe(1);
+    }
+    const p95Ms = percentile95(samples);
+    reportPerf("P-09", {
+      p95Ms: Number(p95Ms.toFixed(3)),
+      bodyReads: 1,
+      inputBytes: bigBytes.byteLength,
+      samplesMs: samples.map((n) => Number(n.toFixed(3))),
+    });
+    expect(p95Ms).toBeLessThanOrEqual(30);
   });
 
   it("builds multipart async edits in legacy order with charset, legend and ordered images", async () => {
@@ -569,6 +597,67 @@ describe("streamNdjson", () => {
     await vi.runOnlyPendingTimersAsync();
     expect(seen?.aborted).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("[P-10] measures first byte, result frame and abort latencies", async () => {
+    const ac = new AbortController();
+    const startedAt = performance.now();
+    const res = streamNdjson(
+      async (signal) => {
+        await new Promise((_, reject) =>
+          signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))),
+        );
+        return { images: [] };
+      },
+      { requestSignal: ac.signal, heartbeatMs: 60_000 },
+    );
+    const reader = res.body!.getReader();
+    const first = await reader.read();
+    const firstByteMs = performance.now() - startedAt;
+    expect(first.done).toBe(false);
+    expect(new TextDecoder().decode(first.value)).toBe('{"type":"heartbeat"}\n');
+    await reader.cancel();
+
+    const ac2 = new AbortController();
+    let resolveOutcome!: (value: { images: never[] }) => void;
+    const res2 = streamNdjson(
+      () => new Promise<{ images: never[] }>((resolve) => { resolveOutcome = resolve; }),
+      { requestSignal: ac2.signal, heartbeatMs: 60_000 },
+    );
+    const reader2 = res2.body!.getReader();
+    await reader2.read();
+    const resultStartedAt = performance.now();
+    resolveOutcome({ images: [] });
+    const frame = await reader2.read();
+    const resultFrameMs = performance.now() - resultStartedAt;
+    expect(new TextDecoder().decode(frame.value)).toContain('"type":"result"');
+    await reader2.cancel();
+
+    const ac3 = new AbortController();
+    let resolveAborted!: () => void;
+    const aborted = new Promise<void>((resolve) => { resolveAborted = resolve; });
+    const res3 = streamNdjson(
+      (signal) => {
+        signal.addEventListener("abort", () => resolveAborted());
+        return new Promise<{ images: never[] }>(() => {});
+      },
+      { requestSignal: ac3.signal, heartbeatMs: 60_000 },
+    );
+    const reader3 = res3.body!.getReader();
+    await reader3.read();
+    const abortStartedAt = performance.now();
+    await reader3.cancel();
+    await aborted;
+    const abortMs = performance.now() - abortStartedAt;
+
+    reportPerf("P-10", {
+      firstByteMs: Number(firstByteMs.toFixed(3)),
+      resultFrameMs: Number(resultFrameMs.toFixed(3)),
+      abortMs: Number(abortMs.toFixed(3)),
+    });
+    expect(firstByteMs).toBeLessThanOrEqual(20);
+    expect(resultFrameMs).toBeLessThanOrEqual(50);
+    expect(abortMs).toBeLessThanOrEqual(200);
   });
 
   it("emits a result line with request_id and clears timers", async () => {

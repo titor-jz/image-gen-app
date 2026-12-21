@@ -13,6 +13,7 @@ import {
 import { hydrateStores, resetStoresForTests, useConfigStore, type ClientResult } from "@/lib/client/state";
 import { readAsyncCapability, readSizeCapabilities, rememberAsyncCapability } from "@/lib/client/capabilities";
 import { capabilityKey } from "@/lib/client/storage";
+import { reportPerf } from "../helpers/perf-report";
 import type { HistoryRecordV5, InFlightTask } from "@/lib/client/db";
 import {
   NOW,
@@ -1196,6 +1197,12 @@ describe("performance contract", () => {
     expect(prepareReference).not.toHaveBeenCalled();
     const sorted = [...deltas].sort((a, b) => a - b);
     const p95 = sorted[Math.ceil(sorted.length * 0.95) - 1];
+    reportPerf("P-06", {
+      p95Ms: Number(p95.toFixed(3)),
+      rehashCalls: contentHash.mock.calls.length + sha256Hex.mock.calls.length,
+      recompressCalls: prepareReference.mock.calls.length,
+      samplesMs: deltas.map((d) => Number(d.toFixed(3))),
+    });
     expect(p95).toBeLessThanOrEqual(30);
     expect(h.engine.getState().results).toHaveLength(20);
   }, 30000);

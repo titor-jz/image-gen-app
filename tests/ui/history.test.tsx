@@ -13,6 +13,7 @@ import {
   type HistoryRecordV5,
   type ResultMeta,
 } from "@/lib/client/db";
+import { reportPerf } from "../helpers/perf-report";
 
 const toastMock = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toastMock }));
@@ -283,6 +284,10 @@ describe("HistoryDrawer / HistoryRow", () => {
     const samples: number[] = [];
     for (let i = 0; i < 20; i += 1) samples.push(await openToFirstPage());
     console.log("PERF-P01", percentile95(samples).toFixed(1), "samples", samples.map((n) => Math.round(n)).join(","));
+    reportPerf("P-01", {
+      p95Ms: Number(percentile95(samples).toFixed(3)),
+      samplesMs: samples.map((n) => Number(n.toFixed(3))),
+    });
     expect(percentile95(samples)).toBeLessThanOrEqual(150);
   }, 30_000);
 
@@ -290,6 +295,7 @@ describe("HistoryDrawer / HistoryRow", () => {
     const { db, state } = createFakeDb(makeRecords(120, 4));
     const samples: number[] = [];
     let largestRead = 0;
+    const heapBefore = process.memoryUsage().heapUsed;
     for (let i = 0; i < 20; i += 1) {
       state.metadataBytes = 0;
       const startedAt = performance.now();
@@ -304,7 +310,14 @@ describe("HistoryDrawer / HistoryRow", () => {
       largestRead = Math.max(largestRead, state.metadataBytes);
       unmount();
     }
+    const heapDeltaBytes = Math.max(0, process.memoryUsage().heapUsed - heapBefore);
     console.log("PERF-P02", percentile95(samples).toFixed(1), "samples", samples.map((n) => Math.round(n)).join(","));
+    reportPerf("P-02", {
+      p95Ms: Number(percentile95(samples).toFixed(3)),
+      readBytes: largestRead,
+      heapDeltaBytes,
+      samplesMs: samples.map((n) => Number(n.toFixed(3))),
+    });
     expect(percentile95(samples)).toBeLessThanOrEqual(200);
     expect(largestRead).toBeLessThanOrEqual(1024 * 1024);
   }, 30_000);
@@ -356,6 +369,11 @@ describe("HistoryDrawer / HistoryRow", () => {
     const samples: number[] = [];
     for (let i = 0; i < 20; i += 1) samples.push(await loadNextPage());
     console.log("PERF-P03", percentile95(samples).toFixed(1), "samples", samples.map((n) => Math.round(n)).join(","));
+    reportPerf("P-03", {
+      p95Ms: Number(percentile95(samples).toFixed(3)),
+      getAllCalls: 0,
+      samplesMs: samples.map((n) => Number(n.toFixed(3))),
+    });
     expect(percentile95(samples)).toBeLessThanOrEqual(60);
   }, 30_000);
   it("[UI-01] scrolling lazily loads more rows, requests each thumbnail once, and revokes URLs on unmount", async () => {

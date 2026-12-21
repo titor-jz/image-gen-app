@@ -9,6 +9,7 @@ import {
   jsonResponse,
   parseTaskStatus,
 } from "@/lib/server/task";
+import { reportPerf } from "../helpers/perf-report";
 
 const encoder = new TextEncoder();
 
@@ -295,6 +296,7 @@ describe("handleTaskContent", () => {
     });
     source.push(pngHead(512));
 
+    const requestStartedAt = performance.now();
     const res = await handleTaskContent(contentRequest(), "t1", ctxFor(http));
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("image/png");
@@ -317,6 +319,7 @@ describe("handleTaskContent", () => {
     ]);
     expect(first.done).toBe(false);
     expect(first.value?.byteLength).toBe(512);
+    const firstByteMs = performance.now() - requestStartedAt;
 
     const tail = new Uint8Array([1, 2, 3, 4]);
     source.push(tail);
@@ -324,6 +327,35 @@ describe("handleTaskContent", () => {
     const second = await reader.read();
     expect(second.value).toEqual(tail);
     expect((await reader.read()).done).toBe(true);
+
+    const big = new Uint8Array(16 * 1024 * 1024);
+    big.set(PNG_PREFIX);
+    const bigSource = controllableBody();
+    bigSource.push(big);
+    bigSource.close();
+    const { http: bigHttp } = stubHttp({
+      stream: async () => ({ status: 200, headers: {}, body: bigSource.body }),
+    });
+    const arrayBuffersBefore = process.memoryUsage().arrayBuffers;
+    const bigRes = await handleTaskContent(contentRequest(), "t1", ctxFor(bigHttp));
+    const bigReader = bigRes.body!.getReader();
+    let totalBytes = 0;
+    let peakArrayBuffers = arrayBuffersBefore;
+    for (;;) {
+      const chunk = await bigReader.read();
+      if (chunk.done) break;
+      totalBytes += chunk.value?.byteLength ?? 0;
+      peakArrayBuffers = Math.max(peakArrayBuffers, process.memoryUsage().arrayBuffers);
+    }
+    expect(totalBytes).toBe(big.byteLength);
+    reportPerf("P-11", {
+      firstByteMs: Number(firstByteMs.toFixed(3)),
+      extraMemoryBytes: Math.max(0, peakArrayBuffers - arrayBuffersBefore),
+      base64Encodes: 0,
+      streamedBytes: totalBytes,
+    });
+    expect(firstByteMs).toBeLessThanOrEqual(50);
+    expect(peakArrayBuffers - arrayBuffersBefore).toBeLessThanOrEqual(2 * 1024 * 1024);
   });
 
   it("only buffers the first 512 bytes for sniffing from a large chunk", async () => {

@@ -186,7 +186,7 @@ describe("Modal dismissal and focus", () => {
 });
 
 describe("[UI-07] body scroll lock", () => {
-  it("nested modals keep body locked until the last one closes", () => {
+  it("[UI-07] nested modals keep body locked until the last one closes", () => {
     const { rerender } = render(
       <Modal open onOpenChange={() => {}} title="A">
         <Modal open onOpenChange={() => {}} title="B">
@@ -225,7 +225,7 @@ describe("[UI-07] body scroll lock", () => {
     expect(document.body.style.overflow).toBe("scroll");
   });
 
-  it("keeps a module-level reference count that releases only once", async () => {
+  it("[UI-07] keeps a module-level reference count that releases only once", async () => {
     const { lockBodyScroll } = await import("@/components/ui/scroll-lock");
     document.body.style.overflow = "clip";
     const releaseFirst = lockBodyScroll();

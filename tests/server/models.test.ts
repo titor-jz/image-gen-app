@@ -89,7 +89,7 @@ describe("handleModels", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("returns source upstream image models with imagen support and fixed supportedSizes", async () => {
+  it("[SRV-16] returns source upstream image models with imagen support and fixed supportedSizes", async () => {
     const { http, calls } = stubHttp(
       jsonBody(200, {
         data: [
@@ -171,7 +171,7 @@ describe("handleModels", () => {
     });
   });
 
-  it("maps 401/403/other non-2xx, bad JSON and unknown shapes to contract errors", async () => {
+  it("[SRV-16] maps 401/403/other non-2xx, bad JSON and unknown shapes to contract errors", async () => {
     for (const [status, code] of [
       [401, "AUTH_INVALID_KEY"],
       [403, "AUTH_FORBIDDEN"],

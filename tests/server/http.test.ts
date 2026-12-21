@@ -10,6 +10,7 @@ import {
 } from "@/lib/server/http";
 import type { DnsResolver } from "@/lib/server/guard";
 import { createMockUpstream, type MockUpstream } from "../helpers/mockUpstream";
+import { reportPerf } from "../helpers/perf-report";
 
 const env = { NODE_ENV: "production", SSRF_ALLOW_LOOPBACK: "1" };
 const allowedResolve = async () => [{ address: "93.184.216.34", family: 4 as const }];
@@ -587,6 +588,31 @@ describe("dispatchers, proxy LRU and close()", () => {
     const afterClose = await c.request(url, baseInit()).catch((e) => e);
     expect(afterClose).toBeInstanceOf(HttpError);
     expect(afterClose.code).toBe("NETWORK");
+  });
+
+  it("[P-12] reuses one ProxyAgent across 50 sequential proxied requests", async () => {
+    let constructions = 0;
+    class FakeAgent {
+      close = vi.fn(async () => undefined);
+    }
+    class FakeProxyAgent {
+      close = vi.fn(async () => undefined);
+      constructor() { constructions += 1; }
+    }
+    const undiciFetch = vi.fn(async () => new Response("ok"));
+    const c = createHttpClient(env, {
+      loadUndici: async () => ({ Agent: FakeAgent, ProxyAgent: FakeProxyAgent, fetch: undiciFetch }),
+      resolveHost: allowedResolve,
+    });
+    const url = "https://api.example.com/v1/ping";
+    const proxy = "http://127.0.0.1:9200";
+    for (let i = 0; i < 50; i += 1) {
+      await c.request(url, baseInit({ proxyUrl: proxy }));
+    }
+    expect(constructions).toBe(1);
+    expect(undiciFetch).toHaveBeenCalledTimes(50);
+    reportPerf("P-12", { proxyAgentConstructions: constructions, requests: 50 });
+    await c.close();
   });
 
   it("[P-12] sends a request through the shared Agent when no proxy is given", async () => {

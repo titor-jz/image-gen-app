@@ -158,7 +158,7 @@ describe("optimize handler messages and validation", () => {
 });
 
 describe("optimize handler candidate and failure handling", () => {
-  it("uses /models pickChatModel then fallback models in order, probing /models with 8s timeout", async () => {
+  it("[SRV-31] uses /models pickChatModel then fallback models in order, probing /models with 8s timeout", async () => {
     const { http, calls } = makeHttp((url) => {
       if (pathOf(url) === "/v1/models") {
         return { body: { data: [{ id: "gpt-image-1" }, { id: "some-chat" }, { id: "deepseek-chat" }] } };

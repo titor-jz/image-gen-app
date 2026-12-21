@@ -6,6 +6,7 @@ import { ImageViewer, type ImageViewerProps } from "@/components/overlays/ImageV
 import { SvgLayerPanel } from "@/components/overlays/SvgLayerPanel";
 import * as svgModule from "@/lib/client/svg";
 import type { ClientResult } from "@/lib/client/state";
+import { percentile95, reportPerf } from "../helpers/perf-report";
 
 const mocks = vi.hoisted(() => ({ toastError: vi.fn(), downloadBlob: vi.fn() }));
 
@@ -407,7 +408,7 @@ describe("ImageViewer gestures (UI-28)", () => {
     expect(props.onClose).not.toHaveBeenCalled();
   });
 
-  it("pinch zooms, ignores the remaining finger after a lift, and works again after all fingers are gone", () => {
+  it("[UI-28] pinch zooms, ignores the remaining finger after a lift, and works again after all fingers are gone", () => {
     const a = makeResult("pinch-a");
     const b = makeResult("pinch-b");
     const props = propsFor([a, b], "pinch-a");
@@ -518,7 +519,16 @@ describe("SvgLayerPanel and SVG behavior", () => {
     fireEvent.click(screen.getByRole("button", { name: "SVG 图层" }));
     const checkboxA = screen.getByRole("checkbox", { name: "显示图层 layer-a" }) as HTMLInputElement;
     expect(checkboxA.checked).toBe(true);
-    fireEvent.click(checkboxA);
+    const toggleSamples: number[] = [];
+    let objectUrlCreates = 0;
+    const timedToggle = (element: HTMLElement) => {
+      const before = createObjectURL.mock.calls.length;
+      const startedAt = performance.now();
+      fireEvent.click(element);
+      toggleSamples.push(performance.now() - startedAt);
+      objectUrlCreates = Math.max(objectUrlCreates, createObjectURL.mock.calls.length - before);
+    };
+    timedToggle(checkboxA);
     await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(2));
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:mock-1");
     expect(checkboxA.checked).toBe(false);
@@ -533,14 +543,14 @@ describe("SvgLayerPanel and SVG behavior", () => {
     expect(firstHiddenText).toContain("layer-b");
 
     const checkboxB = screen.getByRole("checkbox", { name: "显示图层 layer-b" });
-    fireEvent.click(checkboxB);
+    timedToggle(checkboxB);
     await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(3));
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:mock-2");
     expect((screen.getByRole("checkbox", { name: "显示图层 layer-b" }) as HTMLInputElement).checked).toBe(false);
 
     const showAll = screen.getByRole("button", { name: "全部显示" }) as HTMLButtonElement;
     expect(showAll.disabled).toBe(false);
-    fireEvent.click(showAll);
+    timedToggle(showAll);
     await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(4));
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:mock-3");
     expect((screen.getByRole("checkbox", { name: "显示图层 layer-a" }) as HTMLInputElement).checked).toBe(true);
@@ -549,6 +559,15 @@ describe("SvgLayerPanel and SVG behavior", () => {
     expect(textSpy).toHaveBeenCalledTimes(1);
     expect(parseSpy).toHaveBeenCalledTimes(1);
     expect(fetchSpy).not.toHaveBeenCalled();
+    reportPerf("P-08", {
+      p95Ms: Number(percentile95(toggleSamples).toFixed(3)),
+      parseCount: parseSpy.mock.calls.length,
+      networkRequests: fetchSpy.mock.calls.length,
+      objectUrlCreates,
+      toggleSamplesMs: toggleSamples.map((n) => Number(n.toFixed(3))),
+    });
+    expect(percentile95(toggleSamples)).toBeLessThanOrEqual(50);
+    expect(objectUrlCreates).toBeLessThanOrEqual(1);
 
     unmount();
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:mock-4");

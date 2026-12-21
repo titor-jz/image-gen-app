@@ -194,7 +194,7 @@ describe("[UI-21] test connection", () => {
     expect(useConfigStore.getState().activeId).toBe("p1");
   });
 
-  it("clears the success state and aborts an in-flight test when a credential changes", async () => {
+  it("[UI-21] clears the success state and aborts an in-flight test when a credential changes", async () => {
     const user = userEvent.setup();
     await seed();
     const signals: AbortSignal[] = [];
@@ -212,7 +212,7 @@ describe("[UI-21] test connection", () => {
     expect(screen.getByRole("button", { name: "测试连接" }).hasAttribute("disabled")).toBe(false);
   });
 
-  it("clears the previous success after base URL or proxy URL edits", async () => {
+  it("[UI-21] clears the previous success after base URL or proxy URL edits", async () => {
     const user = userEvent.setup();
     await seed();
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ ok: true, message: "API Key 验证通过" }));
@@ -397,7 +397,7 @@ describe("[UI-33] saving and deleting node profiles", () => {
 describe("[UI-12] chat model suggestions", () => {
   const optimize: OptimizeConfig = { baseUrl: "https://opt.example/v1", apiKey: "opt-key", model: "", proxyUrl: "" };
 
-  it("debounces endpoint changes, ignores model input and fills the datalist with fetched ids", async () => {
+  it("[UI-12] debounces endpoint changes, ignores model input and fills the datalist with fetched ids", async () => {
     vi.useFakeTimers();
     await seed({ optimize });
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ models: [{ id: "deepseek-chat", name: "deepseek-chat" }] }));
@@ -431,7 +431,7 @@ describe("[UI-12] chat model suggestions", () => {
     expect(fetchMock.mock.calls[0][1].headers["x-base-url"]).toBe("https://three.example/v1");
   });
 
-  it("aborts the previous request on endpoint change and aborts/clears timers on unmount", async () => {
+  it("[UI-12] aborts the previous request on endpoint change and aborts/clears timers on unmount", async () => {
     vi.useFakeTimers();
     await seed({ optimize });
     const signals: AbortSignal[] = [];
@@ -496,7 +496,7 @@ describe("[UI-12] chat model suggestions", () => {
     expect(datalist.querySelector("option[value=late-model]")).toBeNull();
   });
 
-  it("drops a late response from a superseded endpoint request", async () => {
+  it("[UI-12] drops a late response from a superseded endpoint request", async () => {
     vi.useFakeTimers();
     await seed({ optimize });
     const signals: AbortSignal[] = [];

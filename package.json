@@ -19,7 +19,7 @@
     "typecheck": "tsc --noEmit",
     "loc": "node tools/loc.mjs",
     "loc:gate": "node tools/loc.mjs --gate",
-    "perf": "node tools/perf/run.mjs",
+    "perf": "node tools/perf/measure-new.mjs && node tools/perf/run.mjs",
     "perf:ci": "node tools/perf/run.mjs --ci",
     "check": "npm run lint && npm run typecheck && npm run test:coverage && npm run loc:gate"
   },

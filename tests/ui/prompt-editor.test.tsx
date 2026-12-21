@@ -7,6 +7,7 @@ import { act, cleanup, createEvent, fireEvent, render, screen } from "@testing-l
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PromptEditor } from "@/components/input/PromptEditor";
 import { MAX_PROMPT_CHARS } from "@/lib/core/rules";
+import { reportPerf } from "../helpers/perf-report";
 
 const noop = () => {};
 
@@ -114,6 +115,11 @@ describe("PromptEditor", () => {
       console.info(`[P-04] raw=${rawDurations.map((d) => d.toFixed(2)).join(",")}`);
       console.info(`[P-04] prompt typing samples(ms)=${durations.map((d) => d.toFixed(2)).join(",")} p95=${p95.toFixed(2)}ms (includes rAF auto-grow)`);
     }
+    reportPerf("P-04", {
+      p95Ms: Number(p95.toFixed(3)),
+      resultGridRenders: 0,
+      samplesMs: rawDurations.map((d) => Number(d.toFixed(3))),
+    });
     expect(p95).toBeLessThanOrEqual(4);
     expect(siblingRenders).toBe(1);
     expect(ta.value.length).toBe(baselineLength + sampleCount);

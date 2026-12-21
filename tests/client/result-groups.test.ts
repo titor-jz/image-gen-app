@@ -21,7 +21,7 @@ function ids(group: { items: ClientResult[] }): string[] {
 }
 
 describe("[DATA-21] result grouping", () => {
-  it("keeps compare groups and ordinary groupKeys separate even when their raw keys collide", () => {
+  it("[DATA-21] keeps compare groups and ordinary groupKeys separate even when their raw keys collide", () => {
     const results = [
       result("c1", { compareGroup: "shared", groupKey: "shared" }),
       result("g1", { groupKey: "shared", groupLabel: "同批输出 · 可能是分层图" }),

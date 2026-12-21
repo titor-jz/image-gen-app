@@ -33,6 +33,15 @@ const toastMock = vi.hoisted(() => ({
 }));
 vi.mock("sonner", () => ({ toast: toastMock }));
 
+const probeMock = vi.hoisted(() => ({ probeMaxTier: vi.fn() }));
+vi.mock("@/lib/client/capabilities", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/client/capabilities")>();
+  return {
+    ...actual,
+    probeMaxTier: (...args: Parameters<typeof actual.probeMaxTier>) => probeMock.probeMaxTier(...args),
+  };
+});
+
 const overlayProps = vi.hoisted(() => ({ current: null as null | Record<string, unknown> }));
 vi.mock("@/components/app/StudioOverlays", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/components/app/StudioOverlays")>();
@@ -171,6 +180,7 @@ beforeEach(() => {
   toastMock.success.mockReset();
   toastMock.warning.mockReset();
   overlayProps.current = null;
+  probeMock.probeMaxTier.mockReset();
   readyProbeRuns = 0;
   window.localStorage.clear();
   document.documentElement.className = "";
@@ -499,6 +509,33 @@ describe("[ENG-06] ComposerPanel generate", () => {
       description: "请在「设置 → 提示词优化」填写 Base URL 与 API Key，或先配置生图节点",
     });
     expect(runtime.fetch).not.toHaveBeenCalled();
+  });
+
+  it("[UI-23] resets the size probe state and toasts when probeMaxTier rejects", async () => {
+    useConfigStore.setState({
+      profiles: [profile("a", { name: "节点 A" })],
+      activeId: "a",
+      catalog: [{ modelId: "gpt-image-2", name: "GPT Image 2", nodes: [{ nodeId: "a", nodeName: "节点 A" }] }],
+      catalogLoading: false,
+    });
+    useSettingsStore.setState({ prompt: "画一只猫", model: "gpt-image-2", mode: "standard" });
+    let rejectProbe: ((error: unknown) => void) | undefined;
+    probeMock.probeMaxTier.mockImplementation(
+      () => new Promise((_resolve, reject) => { rejectProbe = reject; })
+    );
+    const { runtime } = makeRuntime();
+    render(<ComposerPanel runtime={runtime} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "探测档位" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认？最多 3 次生成" }));
+    await waitFor(() => expect(probeMock.probeMaxTier).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("button", { name: "探测中…" })).toBeTruthy();
+
+    rejectProbe?.(new Error("probe blew up"));
+    await waitFor(() =>
+      expect(toastMock.error).toHaveBeenCalledWith("探测失败", { description: "probe blew up" })
+    );
+    await waitFor(() => expect(screen.getByRole("button", { name: "探测档位" })).toBeTruthy());
   });
 });
 

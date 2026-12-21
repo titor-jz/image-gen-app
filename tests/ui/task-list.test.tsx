@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ResultGrid, type ResultGridActions } from '@/components/results/ResultGrid';
 import { TaskList, taskErrorText, taskProgressWidth, type TaskListProps } from '@/components/results/TaskList';
 import type { ClientResult, GenTask } from '@/lib/client/state';
+import { reportPerf } from '../helpers/perf-report';
 
 const originalCreateObjectURL = URL.createObjectURL;
 const originalRevokeObjectURL = URL.revokeObjectURL;
@@ -252,6 +253,12 @@ describe('TaskList', () => {
     console.info(
       `[P-05] samples(ms)=${durations.map((d) => d.toFixed(2)).join(',')} p95=${p95.toFixed(2)}ms results-renders=${resultGridRenders - 1}`,
     );
+    reportPerf('P-05', {
+      p95Ms: Number(p95.toFixed(3)),
+      resultGridRenders: resultGridRenders - 1,
+      taskRowRenders: 0,
+      samplesMs: durations.map((d) => Number(d.toFixed(3))),
+    });
     expect(p95).toBeLessThanOrEqual(4);
     expect(resultGridRenders).toBe(1);
     expect(initialTasks.slice(1).every((task, i) => row(container, task.id) === otherRows[i])).toBe(true);

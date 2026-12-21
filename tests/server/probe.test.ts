@@ -211,7 +211,7 @@ describe("banana probe [SRV-32] steps", () => {
     expect(calls[1].init.proxyUrl).toBeUndefined();
   });
 
-  it("blocks a private first.url before downloading and returns a step-level failure", async () => {
+  it("[SRV-02] blocks a private first.url before downloading and returns a step-level failure", async () => {
     const { http, calls } = makeHttp((url) => {
       if (pathOf(url) === "/v1/images/generations") {
         return { body: { data: [{ url: "http://127.0.0.1/secret.png" }] } };
@@ -329,7 +329,7 @@ describe("banana probe bounds and validation [SRV-06 / SRV-32]", () => {
     expect(b.calls[0].init.timeoutMs).toBe(50000);
   });
 
-  it("rejects a missing API key before any upstream request", async () => {
+  it("[SRV-32] rejects a missing API key before any upstream request", async () => {
     const { http, calls } = makeHttp(() => ({ body: {} }));
     await expect(
       handleBananaProbe(probeRequest({ step: "models" }, { key: null }), context(http))

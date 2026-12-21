@@ -118,7 +118,7 @@ const USER_PAYLOAD = {
 };
 
 describe("relay-log handler [SRV-28]", () => {
-  it("fetches log and currency together in parallel and preserves result fields", async () => {
+  it("[SRV-28] fetches log and currency together in parallel and preserves result fields", async () => {
     const { http, calls, stats } = makeHttp((url) => {
       return pathOf(url) === "/api/log/self" ? { body: LOG_PAYLOAD } : { body: STATUS_PAYLOAD };
     }, 15);
@@ -165,7 +165,7 @@ describe("relay-log handler [SRV-28]", () => {
     }
   });
 
-  it("falls back to approximate default currency on every status failure", async () => {
+  it("[SRV-10] falls back to approximate default currency on every status failure", async () => {
     const failures: Array<[string, Reply]> = [
       ["empty 200", { body: "" }],
       ["bad JSON", { body: "<html>not json</html>" }],
@@ -210,7 +210,7 @@ describe("relay-log handler [SRV-28]", () => {
 });
 
 describe("relay-balance handler [SRV-28]", () => {
-  it("fetches account and currency in parallel and returns normalized balance", async () => {
+  it("[SRV-28] fetches account and currency in parallel and returns normalized balance", async () => {
     const { http, calls, stats } = makeHttp((url) =>
       pathOf(url) === "/api/user/self" ? { body: USER_PAYLOAD } : { body: STATUS_PAYLOAD }, 15
     );

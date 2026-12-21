@@ -72,7 +72,7 @@ describe("[UI-03][UI-22] NodeSwitcher", () => {
     expect(useConfigStore.getState().activeId).toBe("p1");
   });
 
-  it("opens with ArrowDown, selects with Space, and Escape closes while focus returns to the trigger", async () => {
+  it("[UI-22] opens with ArrowDown, selects with Space, and Escape closes while focus returns to the trigger", async () => {
     await seed([profile("p1"), profile("p2")]);
     const user = userEvent.setup();
     render(<NodeSwitcher />);
@@ -139,7 +139,7 @@ describe("[UI-03][UI-22] NodeSwitcher", () => {
     expect(trigger.hasAttribute("disabled")).toBe(true);
   });
 
-  it("clears the displayed active name when profiles are emptied directly", async () => {
+  it("[UI-22] clears the displayed active name when profiles are emptied directly", async () => {
     await seed([profile("p1"), profile("p2")]);
     render(<NodeSwitcher />);
     const trigger = screen.getByRole("combobox", { name: "切换节点" });
