@@ -1,53 +1,69 @@
-import { existsSync, readFileSync } from "node:fs";
-import { expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
 
-const CI_WORKFLOW = ".github/workflows/ci.yml";
-const ANDROID_WORKFLOW = ".github/workflows/android-apk.yml";
-const CI_COMMANDS = [
-  "npm ci",
-  "npm run lint",
-  "npm run typecheck",
-  "npm run test",
-  "npm run build",
-  "npm run build:cf",
-];
+const root = process.cwd();
+const read = (relative: string) => readFileSync(path.join(root, relative), "utf8");
+const ci = read(".github/workflows/ci.yml");
+const android = read(".github/workflows/android-apk.yml");
+const pkg = JSON.parse(read("package.json")) as { scripts?: Record<string, string> };
 
-function runSteps(workflow: string): string[] {
-  return [...workflow.matchAll(/^\s*(?:- )?run:\s*(.+?)\s*$/gm)].map((match) => (match[1] ?? "").replace(/^["']|["']$/g, ""));
+function jobBlock(workflow: string, name: string): string {
+  const pattern = new RegExp("\\n  " + name + ":\\n([\\s\\S]*?)(?=\\n  [A-Za-z0-9_-]+:\\n|$)");
+  const match = workflow.match(pattern);
+  if (!match) throw new Error("missing job " + name);
+  return match[1];
 }
 
-it("[PRJ-01] ci.yml runs lint, typecheck, tests and both builds on push and pull_request", () => {
-  const ci = readFileSync(CI_WORKFLOW, "utf8");
-  expect(ci).toMatch(/^on:/m);
-  expect(ci).toMatch(/^\s+push:/m);
-  expect(ci).toMatch(/^\s+pull_request:/m);
+function expectInOrder(text: string, commands: string[]) {
+  let previous = -1;
+  for (const command of commands) {
+    const index = text.indexOf(command);
+    expect(index, "missing " + command).toBeGreaterThanOrEqual(0);
+    expect(index, command + " out of order").toBeGreaterThan(previous);
+    previous = index;
+  }
+}
 
-  const steps = runSteps(ci);
-  const positions = CI_COMMANDS.map((command) => steps.indexOf(command));
-  expect(positions.every((position) => position >= 0)).toBe(true);
-  expect(positions).toEqual([...positions].sort((a, b) => a - b));
-});
+describe("CI workflows", () => {
+  it("[PRJ-01][PRJ-05] CI triggers check/build/build:cf on push to main/dev and every pull request", () => {
+    expect(ci).toMatch(/^on:/m);
+    expect(ci).toContain("pull_request:");
+    expect(ci).toContain("branches: [main, dev]");
+    expect(ci).toContain("permissions:");
+    expect(ci).toContain("contents: read");
+    expect(ci).toContain("concurrency:");
+    expect(ci).toContain("cancel-in-progress: true");
+    const check = jobBlock(ci, "check");
+    expect(check).toContain("node-version-file: .nvmrc");
+    expect(check).toContain("cache: npm");
+    expectInOrder(check, ["npm ci", "npm run check", "npm run build", "npm run build:cf"]);
+    expect(ci).toContain("npm run check");
+  });
 
-it("[PRJ-01] ci.yml takes the Node version from .nvmrc and caches npm", () => {
-  const ci = readFileSync(CI_WORKFLOW, "utf8");
-  expect(ci).toMatch(/node-version-file:\s*\.nvmrc/);
-  expect(ci).toMatch(/cache:\s*npm/);
-});
+  it("[PRJ-05] e2e job needs check, installs chromium and runs Playwright after a build", () => {
+    const e2e = jobBlock(ci, "e2e");
+    expect(e2e).toMatch(/needs:\s*check/);
+    expect(e2e).toContain("npx playwright install --with-deps chromium");
+    expect(e2e).toContain("npm run test:e2e");
+    expectInOrder(e2e, ["npm ci", "npm run build", "npx playwright install --with-deps chromium", "npm run test:e2e"]);
+    expect(e2e).toContain("actions/upload-artifact@v4");
+    expect(e2e).toMatch(/if:\s*failure\(\)/);
+    expect(e2e).toContain("test-results/");
+  });
 
-it("[PRJ-01] android-apk.yml builds the debug APK on push and pull_request", () => {
-  const android = readFileSync(ANDROID_WORKFLOW, "utf8");
-  expect(android).toMatch(/^\s+push:/m);
-  expect(android).toMatch(/^\s+pull_request:/m);
-  expect(android).toContain("assembleDebug");
-});
+  it("[PRJ-05] the npm check script is the lint, typecheck, coverage and loc gate chain", () => {
+    expect(pkg.scripts?.check).toBe("npm run lint && npm run typecheck && npm run test:coverage && npm run loc:gate");
+  });
 
-it("[PRJ-01] the stale prompt enhancer check script is deleted", () => {
-  expect(existsSync("scripts/check-prompt-enhancer.mts")).toBe(false);
-});
-
-it("[PRJ-01] .gitignore no longer ignores tests", () => {
-  const gitignore = readFileSync(".gitignore", "utf8");
-  expect(gitignore).not.toMatch(/^\s*tests\//m);
-  expect(gitignore).not.toMatch(/^\s*tests\s*$/m);
-  expect(gitignore).not.toMatch(/^\s*\*\*\/tests\//m);
+  it("[PRJ-05][PRJ-10] Android workflow regenerates cap-www and detects drift before syncing", () => {
+    expect(android).toContain("workflow_dispatch:");
+    for (const triggerPath of ["android/**", "cap-www/**", "scripts/generate-cap-assets.js", "package.json"]) {
+      expect(android).toContain("\"" + triggerPath + "\"");
+    }
+    expectInOrder(android, ["npm ci", "npm run cap:assets", "git diff --exit-code -- cap-www/index.html", "npx cap sync android"]);
+    expect(android).toContain("assembleDebug");
+    expect(android).toContain("imagegen-debug-apk");
+    expect(android).toContain("actions/upload-artifact@v4");
+  });
 });

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- WebView 的 Cookie/缓存不参与备份（allowBackup=false 之外的双保险）。 -->
+    <exclude domain="root" path="app_webview" />
+</full-backup-content>

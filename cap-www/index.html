@@ -24,11 +24,11 @@
       }
       h1 { font-size: 20px; font-weight: 600; margin-bottom: 8px; }
       p { font-size: 14px; opacity: 0.7; margin-bottom: 24px; line-height: 1.6; }
-      button {
-        padding: 12px 40px; border: none; border-radius: 999px;
-        background: #3287ff; color: #fff; font-size: 16px;
+      a.retry {
+        display: inline-block; padding: 12px 40px; border-radius: 999px;
+        background: #3287ff; color: #fff; font-size: 16px; text-decoration: none;
       }
-      button:active { transform: scale(0.97); }
+      a.retry:active { transform: scale(0.97); }
     </style>
   </head>
   <body>
@@ -45,7 +45,7 @@
       <p>网络未连接，无法加载应用。<br />请检查网络后重试；若重试仍失败，请退出应用重新打开。</p>
       <!-- 必须跳回远程站点：本页是 server.errorPath 的本地兜底页，
            reload 只会重新加载本页自身，永远出不去（评审 A-3 修复） -->
-      <button onclick="location.replace('https://image-gen-app-rho.vercel.app')">重试</button>
+      <a class="retry" href="https://ineedjz.us.ci">重试</a>
     </div>
   </body>
 </html>

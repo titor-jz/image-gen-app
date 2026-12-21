@@ -1,0 +1,49 @@
+# RUNBOOK — 运行、部署、回滚与冒烟
+
+## 本地开发
+
+1. 安装 Node >= 22.19（`.nvmrc` 为 22）并 `npm ci`。
+2. `npm run dev`；`.env.local` 可参考 `.env.example`。
+3. 改代码后按需 `npm run lint` / `npm run typecheck` / `npm run test`；合入门禁为 `npm run check`（含 `loc:gate`）。
+4. 若个别 API 路由 404 但生产 build 正常：先怀疑 **Turbopack** dev 路由表失效。查 `.next/dev/logs` 是否缺少该 route 的编译记录，然后 `touch` 对应 route 文件或重启 dev（必要时删 `.next`）。
+
+## 构建与部署
+
+- **Web 生产构建**：`npm run build`，再 `npm start` 自托管。
+- **Vercel**：推送到已连接仓库；`vercel.json` 锁 `hkg1`、API maxDuration 60s。有效生成预算取 `GEN_TIMEOUT_MS` 与平台上限 50s 的较小值。
+- **Cloudflare Workers**：`npm run build:cf` → `npm run preview:cf` 本地验证 → `npm run deploy:cf`。`wrangler.jsonc` 自定义域为 https://ineedjz.us.ci。Worker 平台生成上限 90s。
+- **Android**：`npm run cap:assets`（生成图标并重写 `cap-www/index.html`）→ `npx cap sync android` → Android Studio 构建。不要说手改离线页；CI 用 `git diff --exit-code -- cap-www/index.html` 检测漂移。manifest 已关 `allowBackup` / `usesCleartextTraffic`，备份规则排除 `app_webview`。返回键由 `BackStackProvider` 管理（先关 overlay，再退）。
+- **CI**：`.github/workflows/ci.yml`：`check` job 为 `npm ci` → `npm run check` → `npm run build` → `npm run build:cf`；`e2e` job 依赖 check，装 chromium 后 `npm run test:e2e`。`android-apk.yml` 在 cap sync 前跑 `npm run cap:assets` 并校验离线页。
+
+## 环境变量
+
+完整说明和默认值见 `README.md` 的「环境变量」表（`GEN_TIMEOUT_MS`、`BANANA_TIMEOUT_MS`、`OPT_*`、`HTTP_*`、`NEXT_PUBLIC_*`、`SSRF_ALLOW_LOOPBACK`、`OPENAI_*` 等）。要点：
+
+- Vercel 环境不设 `OPENAI_API_KEY` 回落值；公开部署也不能设 `OPENAI_BASE_URL` / `OPENAI_PROXY_URL`。
+- `SSRF_ALLOW_LOOPBACK` 本地 dev 默认开，自托管生产需显式 `=1`，Vercel / Workers 强制关闭；169.254 / 云元数据永远拒绝。
+- 修改 env 后要重启 dev / 重新部署；`NEXT_PUBLIC_*` 是构建期内联。
+
+## 回滚（rollback）
+
+1. 优先在 Vercel / Cloudflare 控制台或 GitHub 回滚到上一个已验证的部署 / commit（重新部署前一版本）。
+2. **数据兼容**：新版本的 IndexedDB v5（`image-gen-db-v5`）是从 v4 **移动**迁移而来的记录，不是复制；回滚到旧版本后，旧版本只看 v4，已迁移的记录不会显示。数据仍安全留在 v5；重新升级会再次看到。不要为了回滚删除 v5 或手工清库。
+3. 迁移会清空旧 `in_flight` 快照（旧版本不会恢复在途任务）；新版本才认识的 localStorage 设置字段旧版本会忽略；旧版本也不会写坏 v5。
+4. 在至少两个稳定版本前不要删除 v4→v5 迁移代码。上线前做一次回滚演练：用旧版构建打开被迁移了一半的 v4 fixture，确认仍可读、不丢数据，再升级确认 v5 可用。
+5. 有问题立即停止继续部署，记录 commit SHA 与错误；不要用「清数据」作为回滚方案。
+
+## 上线前真实上游冒烟（手动，需自己 Key，注意费用）
+
+逐项在预览 / 生产界面确认：标准异步生成；无异步端点时 NDJSON 同步回退（看心跳后出结果）；双参考图「第2张=图2」图例；GIF 实际动画；SVG 矢量文本；Banana 透明背景；SVG 图层；4K 局部重绘；本地 mask 重绘流程；中继日志详情 / 余额；失败时统一错误码。要**看画面内容**，不能只看 HTTP 200 / 文件大小 / mime。
+
+当前上游已知限制：
+
+- **mask 上游不遵守**：`/images/edits` 接受 mask 但结果不按 mask 局限（局部范围外的内容也会变）。局部重绘只能在客户端合成兜底，不能指望上游 mask。
+- **透明背景**：当前中转忽略透明参数，返回图 alpha≈240 基本不透明；不要当成真透明。
+- GIF 依赖模型与提示词（基础版 2.6 只出静图）；SVG 仅纯文生图，SVG + 参考图在官方端点不支持。
+- Vercel 请求体约 4.5MB 平台上限；大参考图会直接被平台拒。
+
+## 其他
+
+- `/api/banana/probe` 未鉴权且消耗 credit，公开部署要自行限制。
+- BYO 开放中继没有内建鉴权 / 限流；不要用 middleware Basic Auth（Android WebView 401 不可用）。
+- 详细架构见 `README.md`；当前 spec / plan 在 `docs/superpowers/`，旧文档在 `docs/archive/2026-12-15-pre-redesign/`。

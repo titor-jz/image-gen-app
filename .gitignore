@@ -70,17 +70,25 @@ test-output.png
 # 测试运行产物
 scripts/.tmp-*.png
 
+# playwright 报告与产物
+/playwright-report/
+/test-results/
+/blob-report/
+
 # 正式版签名密钥（绝不入库）
 android/keystore/
 android/keystore.properties
 
 # CDP 自动化浏览器实例（含 DNSHe/Cloudflare 登录态，绝不入库）
-.cf-browser-profile/
+/.cf-browser-profile/
 
 # 仅本地资产（绝不入库、不删除）
 design-demos/
-docs/archify/
+shots-tmp/
+/archify/
 public/shots-tmp/
 /scaled_*.png
 /tmp-*.png
 .zcodeignore
+/.ptc-*
+*.tmp

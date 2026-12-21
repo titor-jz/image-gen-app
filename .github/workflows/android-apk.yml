@@ -6,7 +6,19 @@ name: Android APK
 on:
   workflow_dispatch:
   push:
+    paths:
+      - "android/**"
+      - "cap-www/**"
+      - "scripts/generate-cap-assets.js"
+      - "package.json"
+      - "package-lock.json"
   pull_request:
+    paths:
+      - "android/**"
+      - "cap-www/**"
+      - "scripts/generate-cap-assets.js"
+      - "package.json"
+      - "package-lock.json"
 
 jobs:
   build:
@@ -26,6 +38,12 @@ jobs:
 
       - name: 安装依赖
         run: npm ci
+
+      - name: 生成离线页与图标资产（cap-www 单一来源）
+        run: npm run cap:assets
+
+      - name: 校验 cap-www 离线页无漂移
+        run: git diff --exit-code -- cap-www/index.html
 
       - name: 同步 Capacitor（web 资源与插件引用）
         run: npx cap sync android
