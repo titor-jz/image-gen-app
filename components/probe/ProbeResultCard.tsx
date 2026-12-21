@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import type { BananaProbeResult, BananaProbeStep } from "@/lib/banana/types";
+import type { BananaProbeResult, BananaProbeStep } from "@/lib/server/probe";
 import { base64ToBlob, downloadBlob, extOf } from "@/lib/client/images";
 import type { AlphaMeasurement } from "@/lib/client/probe-alpha";
 import { useObjectUrl } from "@/lib/client/use-object-url";
