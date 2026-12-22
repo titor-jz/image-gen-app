@@ -7,7 +7,7 @@ import { RegionRepaintDialog, drawMaskPreview } from "@/components/overlays/Regi
 import type { MaskDraft } from "@/lib/client/mask";
 import type { ClientResult } from "@/lib/client/state";
 import { getErrorMessage, toApiError } from "@/lib/core/errors";
-import { percentile95, reportPerf } from "../helpers/perf-report";
+import { perfLatencyBudget, percentile95, reportPerf } from "../helpers/perf-report";
 
 const toastMock = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toastMock }));
@@ -609,8 +609,8 @@ describe("[UI-11] submission", () => {
       submitMs: Number(submitMs.toFixed(3)),
       moveSamplesMs: moveSamples.map((n) => Number(n.toFixed(3))),
     });
-    expect(pointermoveP95Ms).toBeLessThanOrEqual(2);
-    expect(submitMs).toBeLessThanOrEqual(400);
+    expect(pointermoveP95Ms).toBeLessThanOrEqual(perfLatencyBudget(2));
+    expect(submitMs).toBeLessThanOrEqual(perfLatencyBudget(400));
     expect(maskRender.fn).toHaveBeenCalledTimes(1);
     await act(async () => {
       resolveSubmit();

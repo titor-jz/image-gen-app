@@ -9,7 +9,7 @@ import {
   jsonResponse,
   parseTaskStatus,
 } from "@/lib/server/task";
-import { reportPerf } from "../helpers/perf-report";
+import { perfLatencyBudget, reportPerf } from "../helpers/perf-report";
 
 const encoder = new TextEncoder();
 
@@ -354,7 +354,7 @@ describe("handleTaskContent", () => {
       base64Encodes: 0,
       streamedBytes: totalBytes,
     });
-    expect(firstByteMs).toBeLessThanOrEqual(50);
+    expect(firstByteMs).toBeLessThanOrEqual(perfLatencyBudget(50));
     expect(peakArrayBuffers - arrayBuffersBefore).toBeLessThanOrEqual(2 * 1024 * 1024);
   });
 

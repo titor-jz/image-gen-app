@@ -12,3 +12,10 @@ export function percentile95(samples: number[]): number {
   const sorted = [...samples].sort((a, b) => a - b);
   return sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1)];
 }
+
+// Strict SLO budgets apply to normal runs (npm test / npm run perf). Under v8
+// coverage instrumentation the same code path runs several times slower, so
+// coverage runs verify a scaled ceiling while still recording the real p95.
+export function perfLatencyBudget(strictMs: number): number {
+  return process.env.PERF_INSTRUMENTED === "1" ? strictMs * 5 : strictMs;
+}

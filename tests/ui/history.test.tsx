@@ -13,7 +13,7 @@ import {
   type HistoryRecordV5,
   type ResultMeta,
 } from "@/lib/client/db";
-import { reportPerf } from "../helpers/perf-report";
+import { perfLatencyBudget, reportPerf } from "../helpers/perf-report";
 
 const toastMock = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toastMock }));
@@ -288,7 +288,7 @@ describe("HistoryDrawer / HistoryRow", () => {
       p95Ms: Number(percentile95(samples).toFixed(3)),
       samplesMs: samples.map((n) => Number(n.toFixed(3))),
     });
-    expect(percentile95(samples)).toBeLessThanOrEqual(150);
+    expect(percentile95(samples)).toBeLessThanOrEqual(perfLatencyBudget(150));
   }, 30_000);
 
   it("[P-02] H2 first open p95 ≤ 200ms and the metadata read stays under 1MB", async () => {
@@ -318,7 +318,7 @@ describe("HistoryDrawer / HistoryRow", () => {
       heapDeltaBytes,
       samplesMs: samples.map((n) => Number(n.toFixed(3))),
     });
-    expect(percentile95(samples)).toBeLessThanOrEqual(200);
+    expect(percentile95(samples)).toBeLessThanOrEqual(perfLatencyBudget(200));
     expect(largestRead).toBeLessThanOrEqual(1024 * 1024);
   }, 30_000);
 
@@ -374,7 +374,7 @@ describe("HistoryDrawer / HistoryRow", () => {
       getAllCalls: 0,
       samplesMs: samples.map((n) => Number(n.toFixed(3))),
     });
-    expect(percentile95(samples)).toBeLessThanOrEqual(60);
+    expect(percentile95(samples)).toBeLessThanOrEqual(perfLatencyBudget(60));
   }, 30_000);
   it("[UI-01] scrolling lazily loads more rows, requests each thumbnail once, and revokes URLs on unmount", async () => {
     let urlSeq = 0;

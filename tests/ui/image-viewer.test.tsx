@@ -6,7 +6,7 @@ import { ImageViewer, type ImageViewerProps } from "@/components/overlays/ImageV
 import { SvgLayerPanel } from "@/components/overlays/SvgLayerPanel";
 import * as svgModule from "@/lib/client/svg";
 import type { ClientResult } from "@/lib/client/state";
-import { percentile95, reportPerf } from "../helpers/perf-report";
+import { perfLatencyBudget, percentile95, reportPerf } from "../helpers/perf-report";
 
 const mocks = vi.hoisted(() => ({ toastError: vi.fn(), downloadBlob: vi.fn() }));
 
@@ -566,7 +566,7 @@ describe("SvgLayerPanel and SVG behavior", () => {
       objectUrlCreates,
       toggleSamplesMs: toggleSamples.map((n) => Number(n.toFixed(3))),
     });
-    expect(percentile95(toggleSamples)).toBeLessThanOrEqual(50);
+    expect(percentile95(toggleSamples)).toBeLessThanOrEqual(perfLatencyBudget(50));
     expect(objectUrlCreates).toBeLessThanOrEqual(1);
 
     unmount();

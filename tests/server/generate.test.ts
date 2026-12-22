@@ -10,7 +10,7 @@ import {
   toErrorFrame,
 } from "@/lib/server/generate";
 import type { GenerateInput, GenerateMeta, GenerationContext } from "@/lib/server/generate";
-import { percentile95, reportPerf } from "../helpers/perf-report";
+import { perfLatencyBudget, percentile95, reportPerf } from "../helpers/perf-report";
 
 vi.mock("@/lib/server/http", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/server/http")>();
@@ -325,7 +325,7 @@ describe("runStandardGeneration", () => {
       inputBytes: bigBytes.byteLength,
       samplesMs: samples.map((n) => Number(n.toFixed(3))),
     });
-    expect(p95Ms).toBeLessThanOrEqual(30);
+    expect(p95Ms).toBeLessThanOrEqual(perfLatencyBudget(30));
   });
 
   it("builds multipart async edits in legacy order with charset, legend and ordered images", async () => {
@@ -655,9 +655,9 @@ describe("streamNdjson", () => {
       resultFrameMs: Number(resultFrameMs.toFixed(3)),
       abortMs: Number(abortMs.toFixed(3)),
     });
-    expect(firstByteMs).toBeLessThanOrEqual(20);
-    expect(resultFrameMs).toBeLessThanOrEqual(50);
-    expect(abortMs).toBeLessThanOrEqual(200);
+    expect(firstByteMs).toBeLessThanOrEqual(perfLatencyBudget(20));
+    expect(resultFrameMs).toBeLessThanOrEqual(perfLatencyBudget(50));
+    expect(abortMs).toBeLessThanOrEqual(perfLatencyBudget(200));
   });
 
   it("emits a result line with request_id and clears timers", async () => {
