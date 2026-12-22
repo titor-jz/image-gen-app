@@ -186,6 +186,7 @@ describe("project config", () => {
     const lock = read("package-lock.json");
     expect(lock).not.toContain('"node_modules/next-themes"');
     expect(lock).not.toContain('"node_modules/shadcn"');
+    expect(read("app/globals.css")).not.toMatch(/@import\s+["']shadcn\//);
   });
 
   it("[PRJ-13] old docs live in the archive while this release docs stay in place", () => {
@@ -244,5 +245,21 @@ describe("project config", () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+
+  it("configures baseline security headers for every route", async () => {
+    const config = (await import("../../next.config")).default;
+    const rules = (await config.headers?.()) ?? [];
+    const all = rules.find((rule) => rule.source === "/(.*)");
+    expect(all).toBeDefined();
+    const headers = new Map((all?.headers ?? []).map((h) => [h.key.toLowerCase(), h.value]));
+    expect(headers.get("x-content-type-options")).toBe("nosniff");
+    expect(headers.get("x-frame-options")).toBe("DENY");
+    expect(headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin");
+    expect(headers.get("permissions-policy")).toBe("camera=(), microphone=(), geolocation=()");
+    const csp = headers.get("content-security-policy") ?? "";
+    for (const directive of ["frame-ancestors 'none'", "base-uri 'self'", "object-src 'none'"]) {
+      expect(csp).toContain(directive);
+    }
   });
 });

@@ -57,6 +57,21 @@ async function swipe(page: Page, dx: number, dy: number): Promise<void> {
   );
 }
 
+test("security headers are applied to pages and API responses", async ({ request }) => {
+  for (const path of ["/", "/api/models"]) {
+    const response = await request.get(path);
+    const headers = response.headers();
+    expect(headers["x-content-type-options"], path).toBe("nosniff");
+    expect(headers["x-frame-options"], path).toBe("DENY");
+    expect(headers["referrer-policy"], path).toBe("strict-origin-when-cross-origin");
+    expect(headers["permissions-policy"], path).toBe("camera=(), microphone=(), geolocation=()");
+    const csp = headers["content-security-policy"] ?? "";
+    for (const directive of ["frame-ancestors 'none'", "base-uri 'self'", "object-src 'none'"]) {
+      expect(csp, path).toContain(directive);
+    }
+  }
+});
+
 async function generateTwoSyncResults(page: Page): Promise<void> {
   const png = pngBytes(64, 64);
   upstream.setRoute("/v1/images/generations/async", { status: 404, body: "not found" });
