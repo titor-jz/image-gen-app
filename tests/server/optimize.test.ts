@@ -337,3 +337,102 @@ describe("optimize handler candidate and failure handling", () => {
     expect(calls).toHaveLength(1);
   });
 });
+
+describe("optimize response and error parsing edge cases", () => {
+  it("discovers models from array and models payload shapes", async () => {
+    const payloads = [
+      ["models/gpt-4o-mini", { name: "gpt-4.1-mini" }, 7, null, { id: "" }, "models/gpt-4o-mini"],
+      { models: [{ name: "gpt-4o-mini" }] },
+      { data: [{ id: "gpt-4o-mini" }] },
+    ];
+    for (const payload of payloads) {
+      const { http, calls } = makeHttp((url) =>
+        url.endsWith("/models") ? { body: payload } : chatReply()
+      );
+      const response = await handleOptimize(optimizeRequest({ prompt: "一只猫" }), context(http));
+      expect(response.status).toBe(200);
+      expect(calls[0].url).toContain("/models");
+      expect(calls[1].url).toContain("/chat/completions");
+    }
+  });
+
+  it("stops with OPT_UPSTREAM_FAILED when the total budget is already spent", async () => {
+    let calls = 0;
+    const now = () => {
+      calls += 1;
+      return calls === 1 ? 1000 : 6000;
+    };
+    const { http, calls: httpCalls } = makeHttp(() => chatReply());
+    await expect(
+      handleOptimize(
+        optimizeRequest({ prompt: "一只猫" }),
+        context(http, { OPT_TOTAL_BUDGET_MS: "4000" }, now)
+      )
+    ).rejects.toMatchObject({ code: "OPT_UPSTREAM_FAILED" });
+    expect(httpCalls).toHaveLength(0);
+  });
+
+  it("extracts optimized content from alternative response shapes", async () => {
+    const cases: Array<[unknown, string]> = [
+      [{ choices: [{ message: { content: ["a", { text: "b" }, { nope: 1 }, 7] } }] }, "ab"],
+      [{ choices: [{ text: "direct" }] }, "direct"],
+      [{ choices: [{ message: "not-an-object", text: "top-level" }] }, "top-level"],
+      [{ choices: [{ message: {}, text: "choice-level" }] }, "choice-level"],
+    ];
+    for (const [body, expected] of cases) {
+      const { http } = makeHttp(() => ({ body }));
+      const response = await handleOptimize(
+        optimizeRequest({ prompt: "一只猫", model: pin }),
+        context(http)
+      );
+      expect(response.status).toBe(200);
+      expect(((await response.json()) as { prompt: string }).prompt).toContain(expected);
+    }
+  });
+
+  it("rejects empty or malformed choices with OPT_BAD_RESPONSE", async () => {
+    for (const body of [{ choices: [] }, { choices: [null] }, { choices: "nope" }, null, "text"]) {
+      const { http } = makeHttp(() => ({ body }));
+      await expect(
+        handleOptimize(optimizeRequest({ prompt: "一只猫", model: pin }), context(http))
+      ).rejects.toMatchObject({ code: "OPT_BAD_RESPONSE" });
+    }
+  });
+
+  it("reports upstream error details from JSON and non-JSON bodies", async () => {
+    const bodies: Array<[unknown, string]> = [
+      [{ error: "string-error" }, "string-error"],
+      [{ error: { message: "object-error" } }, "object-error"],
+      [{ message: "top-message" }, "top-message"],
+      [{ error: { nope: true } }, "500"],
+      ["plain text error", "500"],
+    ];
+    for (const [body, expected] of bodies) {
+      const { http } = makeHttp(() => ({ status: 500, body }));
+      let caught: { details?: string } | undefined;
+      try {
+        await handleOptimize(optimizeRequest({ prompt: "一只猫", model: pin }), context(http));
+      } catch (error) {
+        caught = error as { details?: string };
+      }
+      expect(caught?.details ?? "").toContain(expected);
+    }
+  });
+
+  it("maps transport errors, nested codes and timeout shapes", async () => {
+    const errors: Array<unknown> = [
+      "plain-string-error",
+      { code: "ECONNRESET", message: "connection reset" },
+      { errors: [{ code: "NESTED_CODE" }] },
+      { code: "ABORTED", message: "cancelled" },
+      { code: "TIMEOUT", message: "too slow" },
+      { name: "TimeoutError", message: "named timeout" },
+    ];
+    for (const thrown of errors) {
+      const { http } = makeHttp(() => ({ error: thrown as Error }));
+      await expect(
+        handleOptimize(optimizeRequest({ prompt: "一只猫", model: pin }), context(http))
+      ).rejects.toMatchObject({ code: "OPT_UPSTREAM_FAILED" });
+    }
+  });
+});

@@ -376,3 +376,146 @@ describe("banana probe bounds and validation [SRV-06 / SRV-32]", () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe("banana probe payload parsing edge cases", () => {
+  const dataUrl = "data:image/png;base64," + PNG_B64;
+
+  async function run(step: string, reply: Reply | Handler) {
+    const { http } = makeHttp(typeof reply === "function" ? reply : () => reply);
+    const response = await handleBananaProbe(probeRequest({ step, model: "gemini-nano-banana-3" }), context(http));
+    return (await response.json()) as Record<string, unknown>;
+  }
+
+  it("models step handles array/models/string/name entries and malformed payloads", async () => {
+    const arrayPayload = await run("models", { body: ["gpt-image-1", { name: "nano-banana-pro" }, 42, { id: "" }] });
+    expect(arrayPayload.ok).toBe(true);
+    expect(arrayPayload.candidates).toEqual(["nano-banana-pro"]);
+
+    const modelsPayload = await run("models", { body: { models: [{ name: "gemini-nano-banana-3" }] } });
+    expect(modelsPayload.candidates).toEqual(["gemini-nano-banana-3"]);
+
+    const malformed = await run("models", { body: "this is not json", status: 400 });
+    expect(malformed.ok).toBe(false);
+    expect(malformed.errorText).toContain("this is not json");
+
+    const jsonErrorMsg = await run("models", { body: { error: { msg: "nested-msg" } }, status: 401 });
+    expect(jsonErrorMsg.errorText).toContain("nested-msg");
+    const jsonErrorText = await run("models", { body: { error: { message: "nested-text" } }, status: 401 });
+    expect(jsonErrorText.errorText).toContain("nested-text");
+    const messageOnly = await run("models", { body: { message: "top-level-message" }, status: 401 });
+    expect(messageOnly.errorText).toContain("top-level-message");
+  });
+
+  it("image step parses b64, data URLs, downloaded urls and reports missing images", async () => {
+    const b64 = await run("image", { body: { data: [{ b64_json: PNG_B64 }] } });
+    expect(b64.ok).toBe(true);
+    expect(b64.mime).toBe("image/png");
+
+    const badB64 = await run("image", { body: { data: [{ b64_json: "!!!not-base64!!!" }] } });
+    expect(badB64.ok).toBe(true);
+    expect(badB64.mime).toBe("image/png");
+
+    const missing = await run("image", { body: { data: [] } });
+    expect(missing.ok).toBe(false);
+    expect(missing.detail).toContain("没有解析到图片");
+    const missing2 = await run("image", { body: {} });
+    expect(missing2.ok).toBe(false);
+
+    let calls = 0;
+    const downloaded = await run("image", () => {
+      calls += 1;
+      if (calls === 1) return { body: { data: [{ url: "https://cdn.example/img" }] } };
+      return { bytes: PNG, headers: { "Content-Type": "image/png; charset=binary" } };
+    });
+    expect(downloaded.ok).toBe(true);
+    expect(downloaded.mime).toBe("image/png");
+
+    let calls2 = 0;
+    const fallback = await run("image", () => {
+      calls2 += 1;
+      if (calls2 === 1) return { body: { data: [{ url: "https://cdn.example/img" }] } };
+      return { bytes: new Uint8Array([]), headers: { "content-type": "image/png" } };
+    });
+    expect(fallback.ok).toBe(false);
+
+    let calls3 = 0;
+    const noContentType = await run("transparent", () => {
+      calls3 += 1;
+      if (calls3 === 1) return { body: { data: [{ url: "https://cdn.example/img" }] } };
+      return { bytes: new Uint8Array([1, 2, 3]), headers: {} };
+    });
+    expect(noContentType.ok).toBe(true);
+    expect(noContentType.mime).toBe("image/png");
+
+    const transparentB64 = await run("transparent", { body: { data: [{ b64_json: PNG_B64 }] } });
+    expect(transparentB64.ok).toBe(true);
+    expect(transparentB64.mime).toBe("image/png");
+
+    const badUrl = await run("image", { body: { data: [{ url: "http://127.0.0.1/x" }] } });
+    expect(badUrl.ok).toBe(false);
+  });
+
+  it("chat step extracts images from nested messages and handles empty responses", async () => {
+    const contentArray = await run("chat", {
+      body: { choices: [{ message: { content: [{ type: "text", text: "hi" }, { type: "image_url", image_url: { url: dataUrl } }] } }] },
+    });
+    expect(contentArray.ok).toBe(true);
+    expect(contentArray.mime).toBe("image/png");
+
+    const imageUrlString = await run("chat", { body: { choices: [{ message: { image_url: dataUrl } }] } });
+    expect(imageUrlString.ok).toBe(true);
+    const urlString = await run("chat", { body: { choices: [{ message: { url: dataUrl } }] } });
+    expect(urlString.ok).toBe(true);
+    const imagesArray = await run("chat", { body: { choices: [{ message: { images: [{ b64_json: PNG_B64 }] } }] } });
+    expect(imagesArray.ok).toBe(true);
+    const fallbackMime = await run("chat", { body: { choices: [{ message: { content: { b64_json: "!!!" } } }] } });
+    expect(fallbackMime.ok).toBe(true);
+    expect(fallbackMime.mime).toBe("image/png");
+
+    const emptyChoices = await run("chat", { body: { choices: [] } });
+    expect(emptyChoices.ok).toBe(false);
+    const nonArrayChoices = await run("chat", { body: { choices: {} } });
+    expect(nonArrayChoices.ok).toBe(false);
+    const deep = await run("chat", {
+      body: { choices: [{ message: { images: [{ images: [{ images: [{ images: [{ images: [{ images: [{ b64_json: PNG_B64 }] }] }] }] }] }] } }] },
+    });
+    expect(deep.ok).toBe(false);
+    const badUrlInMessage = await run("chat", { body: { choices: [{ message: { image_url: { url: "http://127.0.0.1/x" }, url: "not-a-data-url" } }] } });
+    expect(badUrlInMessage.ok).toBe(false);
+
+    const httpError = await run("chat", { status: 502, body: { error: { message: "upstream down" } } });
+    expect(httpError.ok).toBe(false);
+    expect(httpError.errorText).toContain("upstream down");
+  });
+
+  it("gemini step parses inlineData variants and reports empty candidates", async () => {
+    const camel = await run("gemini", {
+      body: { candidates: [{ content: { parts: [{ inlineData: { data: PNG_B64, mimeType: "image/png" } }] } }] },
+    });
+    expect(camel.ok).toBe(true);
+    expect(camel.mime).toBe("image/png");
+
+    const snake = await run("gemini", {
+      body: { candidates: [{ content: { parts: [null, { text: "x" }, { inline_data: { data: "!!!", mime_type: "image/webp" } }] } }] },
+    });
+    expect(snake.ok).toBe(true);
+    expect(snake.mime).toBe("image/webp");
+
+    const noDeclared = await run("gemini", {
+      body: { candidates: [{ content: { parts: [{ inline_data: { data: "!!!" } }] } }] },
+    });
+    expect(noDeclared.ok).toBe(true);
+    expect(noDeclared.mime).toBe("image/png");
+
+    const noParts = await run("gemini", { body: { candidates: [] } });
+    expect(noParts.ok).toBe(false);
+    expect(noParts.detail).toContain("candidates 里没有 inlineData");
+    const emptyInline = await run("gemini", { body: { candidates: [{ content: { parts: [{ inlineData: { data: "" } }] } }] } });
+    expect(emptyInline.ok).toBe(false);
+    const nonArrayParts = await run("gemini", { body: { candidates: [{ content: { parts: "x" } }] } });
+    expect(nonArrayParts.ok).toBe(false);
+    const httpError = await run("gemini", { status: 400, body: { error: { message: "bad gemini" } } });
+    expect(httpError.ok).toBe(false);
+    expect(httpError.errorText).toContain("bad gemini");
+  });
+});

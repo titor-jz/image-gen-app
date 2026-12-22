@@ -299,3 +299,121 @@ describe("env helpers", () => {
     expect(allowedLoopback({ NODE_ENV: "development", SSRF_ALLOW_LOOPBACK: "1" })).toBe(false);
   });
 });
+
+describe("guard edge cases", () => {
+  it("blocks additional IPv6 special-purpose prefixes and non-embedded NAT64 forms", () => {
+    for (const host of ["[2001:10::1]", "[2001:20::1]", "[2001:2::1]", "[3fff::1]", "[fec0::1]", "[64:ff9b:1::1]"]) {
+      expect(upstreamUrlError("http://" + host + "/", production), host).not.toBeNull();
+    }
+    expect(upstreamUrlError("http://[2606:4700:4700::1111]/", production)).toBeNull();
+  });
+
+  it("resolveSafeHost rejects malformed hostnames and IPv6 literals before DNS", async () => {
+    const resolve = vi.fn<DnsResolver>(publicResolver);
+    const cases: Array<[unknown, string]> = [
+      [123, "主机名不能为空"],
+      ["", "主机名不能为空"],
+      ["api.example.com/x", "主机名不合法"],
+      ["user@example.com", "主机名不合法"],
+      ["example.com?a=1", "主机名不合法"],
+      ["example.com#frag", "主机名不合法"],
+      ["api.example.com..", "主机名不合法"],
+      ["[::1", "IPv6 地址不合法"],
+      ["[gggg::1]", "IPv6 地址不合法"],
+      ["[2001:db8::1]", "不允许访问该 IPv6 地址"],
+      ["2001:db8::1", "不允许访问该 IPv6 地址"],
+      ["gggg::1", "IPv6 地址不合法"],
+      ["1.2.3", "IP 地址写法不合法"],
+      ["0x7f.1", "IP 地址写法不合法"],
+      ["169.254.169.254", "不允许访问该 IPv4 地址"],
+    ];
+    for (const [host, message] of cases) {
+      await expect(resolveSafeHost(host as string, production, resolve)).rejects.toThrow(message);
+    }
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it("resolveSafeHost trims and strips the trailing dot, strips brackets in DNS answers and handles localhost/Workers", async () => {
+    const seen: string[] = [];
+    const out = await resolveSafeHost("API.Example.COM.", production, async (host) => {
+      seen.push(host);
+      return [{ address: "[2606:4700:4700::1111]", family: 6 }];
+    });
+    expect(seen).toEqual(["api.example.com"]);
+    expect(out).toEqual([{ address: "2606:4700:4700::1111", family: 6 }]);
+
+    await expect(resolveSafeHost("localhost", development)).resolves.toEqual([
+      { address: "127.0.0.1", family: 4 },
+      { address: "::1", family: 6 },
+    ]);
+
+    vi.stubGlobal("navigator", { userAgent: "Cloudflare-Workers" });
+    await expect(resolveSafeHost("api.example.com", production)).resolves.toEqual([]);
+  });
+
+  it("resolveSafeHost reports DNS failures and invalid answers with clear errors", async () => {
+    await expect(resolveSafeHost("api.example.com", production, async () => { throw "plain-text"; })).rejects.toThrow("DNS 解析失败");
+    await expect(resolveSafeHost("api.example.com", production, (async () => null) as unknown as DnsResolver)).rejects.toThrow("DNS 解析结果为空");
+    await expect(resolveSafeHost("api.example.com", production, async () => [{ address: "", family: 4 }])).rejects.toThrow("DNS 返回了非法地址");
+    await expect(resolveSafeHost("api.example.com", production, async () => [{ address: "not-an-ip", family: 4 }])).rejects.toThrow("DNS 返回了非法地址");
+    await expect(resolveSafeHost("api.example.com", production, async () => [{ address: "2606:4700:4700::1111", family: 6 }]))
+      .resolves.toEqual([{ address: "2606:4700:4700::1111", family: 6 }]);
+    await expect(resolveSafeHost("api.example.com", production, async () => [{ address: "10.0.0.1", family: 4 }])).rejects.toThrow("DNS 解析结果包含被禁止的地址");
+  });
+
+  it("resolveSafeHost aborts in-flight DNS resolution and handles abort reasons", async () => {
+    let release: (value: Array<{ address: string; family: 4 }>) => void = () => undefined;
+    const pending = new Promise<Array<{ address: string; family: 4 }>>((resolve) => { release = resolve; });
+    const controller = new AbortController();
+    const call = resolveSafeHost("api.example.com", production, () => pending, controller.signal);
+    controller.abort(new Error("stop-now"));
+    await expect(call).rejects.toThrow("stop-now");
+    release([{ address: "93.184.216.34", family: 4 }]);
+
+    const stringAbort = new AbortController();
+    stringAbort.abort("string-reason");
+    await expect(resolveSafeHost("api.example.com", production, publicResolver, stringAbort.signal)).rejects.toThrow("string-reason");
+
+    const lateController = new AbortController();
+    let rejectLate: (error: Error) => void = () => undefined;
+    const late = resolveSafeHost("api.example.com", production, () => new Promise((_, reject) => { rejectLate = reject; }), lateController.signal);
+    lateController.abort(new Error("abort-late"));
+    await expect(late).rejects.toThrow("abort-late");
+    rejectLate(new Error("late-dns-error"));
+    await Promise.resolve();
+  });
+
+  it("guarded lookup supports numeric/string family filters, empty filters and non-Error failures", async () => {
+    const lookup = createGuardedLookup(production, async () => [
+      { address: "93.184.216.34", family: 4 },
+      { address: "2606:2800:220:1:248:1893:25c8:1946", family: 6 },
+    ]);
+    const call = (host: string, options: unknown, resolver = lookup) =>
+      new Promise<{ err: Error | null; address?: unknown; family?: unknown }>((resolve) => {
+        (resolver as unknown as (h: string, o: unknown, cb: (e: Error | null, a?: unknown, f?: unknown) => void) => void)(
+          host, options, (err, address, family) => resolve({ err, address, family }));
+      });
+
+    const numeric = await call("api.example.com", 4);
+    expect(numeric.err).toBeNull();
+    expect(numeric.address).toBe("93.184.216.34");
+    expect(numeric.family).toBe(4);
+
+    const stringFamily = await call("api.example.com", { family: "6" });
+    expect(stringFamily.address).toBe("2606:2800:220:1:248:1893:25c8:1946");
+
+    const missing = await call("api.example.com", { family: 4 }, createGuardedLookup(production, async () => [{ address: "2606:2800:220:1:248:1893:25c8:1946", family: 6 }]));
+    expect(missing.err?.message).toContain("无法解析主机");
+
+    const all = await call("api.example.com", { all: true, family: 4 });
+    expect(all.address).toEqual([{ address: "93.184.216.34", family: 4 }]);
+
+    const arbitraryFamily = await call("api.example.com", { family: 0 });
+    expect(arbitraryFamily.address).toBe("93.184.216.34");
+
+    const failing = createGuardedLookup(production, (async () => { throw "string-dns-failure"; }) as unknown as DnsResolver);
+    const failure = await call("api.example.com", {}, failing);
+    expect(failure.err).toBeInstanceOf(Error);
+    expect(failure.err?.message).toContain("string-dns-failure");
+  });
+});
