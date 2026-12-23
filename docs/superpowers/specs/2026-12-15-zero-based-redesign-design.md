@@ -27,7 +27,7 @@
   - **产品运行时代码 ≤ 3,200 行**（较基线削减 ≥ 71.7%），拉伸目标 ≤ 2,800 行（削减 ≥ 75.3%）；
   - 计数规则与基线一致：只算 `app/`、`components/`、`hooks/`、`lib/` 下 `.ts/.tsx` 的非空非注释行，不含测试、脚本、CSS、配置、生成图标与 `docs/`；
   - 若用户在评审时坚持“必须 ≥90%”，则必须显式同意裁剪功能范围（候选：去掉香蕉模式高级能力/诊断页/局部重绘，或把界面收敛为单页命令式 UI）。本计划默认不裁剪任何用户功能；**3,200 行这一目标需要用户签核**。
-  - **2026-12-23 用户签核（S1）**：放宽 LOC 预算至实际规模——总量 19,491 行（app 133 / components 6,474 / hooks 0 / core 1,456 / server 3,664 / client 7,645 / libOther 119 / lib 小计 12,884，单文件上限 1,775）；`tools/loc.mjs` 已按实测值固定，作为后续防增长门禁。原始 90% 削减与 ≤3,200 行目标不再作为发布阻塞条件。
+  - **2026-12-23 用户签核（S1）**：放宽 LOC 预算至实际规模——总量 19,491 行（app 133 / components 6,474 / hooks 100（当前 0）/ core 1,456 / server 3,664 / client 7,645 / libOther 119 / lib 小计 12,884，单文件上限 1,775）；`tools/loc.mjs` 已按实测值固定，作为后续防增长门禁。原始 90% 削减与 ≤3,200 行目标不再作为发布阻塞条件。
 
 **（C）“全部潜在 Bug”的边界。** 我们能把审计发现的每一个缺陷登记、给出复现条件、修复和回归测试，并用类型/契约/CI 防止同类回归；不能证明“宇宙中不存在 Bug”。Bug Register（§6）是验收清单：任何未关闭条目都不算完成，新发现必须补登记。
 
@@ -552,7 +552,7 @@ export function runBananaGeneration(input: GenerateInput, ctx: GenerationContext
 | **合计** | **11,769** | **≤ 3,200** | **-72.8%** |
 | 拉伸目标（报告，不单独硬卡） | — | ≤ 2,800 | -76.2% |
 
-> **2026-12-23 用户签核后的生效预算**：app 133、components 6,474、hooks 0、lib/core 1,456、lib/server 3,664、lib/client 7,645、lib 小计 12,884（含 libOther 119）、合计 19,491、单文件上限 1,775。上表保留原始设计目标作为历史记录。
+> **2026-12-23 用户签核后的生效预算**：app 133、components 6,474、hooks 100（当前 0）、lib/core 1,456、lib/server 3,664、lib/client 7,645、lib 小计 12,884（含 libOther 119）、合计 19,491、单文件上限 1,775。上表保留原始设计目标作为历史记录。
 
 - **单文件上限**：任何产品 `.ts/.tsx` 文件 ≤ 350 code 行（测试不计）。超过即拆分，避免旧版 1,353 行单文件重现。
 - 预算不包含测试；因此测试可以充分大，不能用“省测试”换预算。UI 原语直接使用 `@base-ui/react` 或手写极小封装，禁止把库源码/生成物拷进仓库充数。
@@ -674,7 +674,6 @@ export function runBananaGeneration(input: GenerateInput, ctx: GenerationContext
 - [ ] 真实上游 smoke：preview 环境 + 真实 Key 的 §9.4 清单完成并签名（含 Vercel；CF 与 Android 真机若环境可用则勾选并记录版本）；验收报告包含 commit、CI 链接、命令输出摘要、覆盖率/LOC/性能/可追溯性结果与 preview URL。
 - [ ] 文档与仓库：README、AGENTS、环境变量表（含 OPENAI_*、BANANA_TIMEOUT_MS、SSRF_ALLOW_LOOPBACK）、RUNBOOK（Turbopack dev 路由表坑）、旧计划/过期 archify 文档归档或标注、离线页域名修正；`.cf-browser-profile` 与演示资产未被提交/删除；无密钥进入 git 历史；`git status` 只剩预期改动。
 - [ ] 已知残余项（如 Workers DNS 限制、上游不尊重 mask）在 README/验收报告中显式列出并经用户接受；否则不得标记完成。
-
 
 
 

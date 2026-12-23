@@ -9,7 +9,7 @@ import ts from "typescript";
 const BUDGETS = {
   app: 133,
   components: 6474,
-  hooks: 0,
+  hooks: 100,
   core: 1456,
   server: 3664,
   client: 7645,

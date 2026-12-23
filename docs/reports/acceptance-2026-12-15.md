@@ -15,6 +15,7 @@
 | 定向 `npx vitest run tests/traceability.test.ts tests/config/ci.test.ts tests/config/project-config.test.ts tests/ui/repaint.test.tsx tests/ui/shell.test.tsx tests/client/result-groups.test.ts` | 0 | 6 files，68 passed |
 | `npm run test`（全量，严格非插桩） | 0 | **72 files / 1282 tests passed**（EXIT=0）；P-04 p95 1.737 ms、P-05 p95 2.100 ms。P-04/P-05 已改为每样本 3 次重复取最小值；`perfLatencyBudget` 仍只在 `--coverage` 下放宽 |
 | `npm run test:coverage -- --maxWorkers=1` | 0 | **72 files / 1282 tests passed**（约 237s）；覆盖率见 §2，全部 thresholds 通过 |
+| `npm run check`（lint + typecheck + test:coverage + loc:gate） | 0 | 2026-12-23 全量通过：72 files / 1282 tests passed，coverage 92.46% stmts / 87.61% branch / 92.67% funcs / 95.01% lines，`loc:gate` 通过（11 warnings，0 errors） |
 | `npm run loc:gate` | 0 | 通过：用户签核后预算固定为实测实际规模（total 19,491 / 单文件 1,775 / 各模块实测值）；见 §3 |
 | `npm run build` | 0 | Next 16.5.3 Turbopack 编译 + TS 通过；路由 `/`、`/_not-found`、`/api/[[...path]]`、`/banana-probe`、`/manifest.webmanifest` |
 | `npm run build:cf` | 0 | OpenNext 1.20.2 / @opennextjs/aws 4.1.0 生成 `.open-next/worker.js`；仅有 Windows 兼容告警与 workerd `compatibility_date: 2024-12-30` 提示 |
@@ -41,7 +42,7 @@ E2E 覆盖：standard（async 全流程+历史持久化回填、同步 NDJSON �
 
 - 旧应用基线（重构前测量）：81 文件，**11,319 code 行** / 14,513 物理行（`docs/reports/loc-baseline.json` 为基线口径）。
 - 当前：**92 文件，19,491 code 行**，比旧基线**增加 8,172 行（+72%）**，未达到原始「砍掉 90%」（≤约 1,132 行）与 spec 原硬目标 ≤3,200 行——该目标已被用户 2026-12-23 的 S1 签核豁免：**功能保留优先，LOC 预算放宽至实测实际规模**。
-- 签核后的固定预算（`tools/loc.mjs`）：app 133 / components 6,474 / hooks 0 / core 1,456 / server 3,664 / client 7,645 / lib subtotal 12,884（含 libOther 119）/ total 19,491 / 单文件 1,775。预算等于当前实测值，后续任何增长仍会被 `loc:gate` 拦下。`npm run loc:gate` exit 0。
+- 签核后的固定预算（`tools/loc.mjs`）：app 133 / components 6,474 / hooks 100（当前 0）/ core 1,456 / server 3,664 / client 7,645 / lib subtotal 12,884（含 libOther 119）/ total 19,491 / 单文件 1,775。除 hooks 保留原 100 上限外，预算等于当前实测值，后续任何增长仍会被 `loc:gate` 拦下。`npm run loc:gate` exit 0。
 - 超过原单文件 350 行的 17 个文件中，最大为 `lib/client/engine.ts` 1,775、`lib/client/db.ts` 1,307、`lib/client/svg.ts` 738、`lib/server/generate.ts` 699、`lib/client/state.ts` 682；它们已纳入签核后的 1,775 单文件上限。
 - 原因判断：新的分层（zustand stores、引擎/恢复/能力/图层/重试/超时/迁移/错误契约）在保留全部旧功能并补齐测试的同时引入大量代码；按 S1 决定不再为行数删功能或压行，后续如需缩减应单独安排架构合并（优先 `engine.ts` / `db.ts` / `svg.ts` / `server/generate.ts`）。
 
@@ -86,7 +87,7 @@ E2E 覆盖：standard（async 全流程+历史持久化回填、同步 NDJSON �
 ## 8. 未完成项与残余风险（不隐藏）
 
 1. **LOC**：用户已按 S1 签核放宽至实际规模 19,491 行，`loc:gate` 通过；原始 90% 削减目标不再作为阻塞条件，但仍如实记录超基线 +72%。
-2. **`npm run check`**：见 §1 更新（check 全量复跑结果）；~~仅 `loc:gate` 失败~~ 已随 S1 签核解决。
+2. **`npm run check`**：2026-12-23 全量复跑 **exit 0**（lint + typecheck + test:coverage + loc:gate 全通过）；原 `loc:gate` 失败已随 S1 签核解决。
 3. **E2E**：2026-12-23 全量复跑 **23 passed (45.1s)**；前一日 `relay-migration.spec.ts:74` 时序 flake 已通过复跑确认不再阻塞。
 4. **`npm audit --omit=dev`**：2026-12-23 复跑 **0 vulnerabilities**（上轮 undici 6 漏洞已不再命中）。
 5. **P-11 首字节临界**：49.932 ms / 50 ms，且需 attempts=2；属单机测量风险。
