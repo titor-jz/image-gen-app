@@ -1,15 +1,15 @@
 # 验收报告（2026-12-15 zero-based redesign）
 
-- 日期：2026-12-23（Asia/Shanghai；更新于 2026-12-22 终测，2026-12-23 补记 S1 签核与复测）
+- 日期：2026-12-23（Asia/Shanghai；更新于 2026-12-22 终测，2026-12-23 补记 S1/S2 签核与复测）
 - 分支：`redesign/zero-based`；本报告所对应代码基线：`2f422b7`（2026-12-23 的 LOC 预算签核、复测与报告更新随后提交）
 - 基线：`wip/pre-redesign-2026-12-15` 快照（旧性能基线 commit `cb09e58b9c261d099bb84f66ae710c081c787f2e`）
-- 结论：**原有 90% 代码削减目标已由用户于 2026-12-23 按 S1 签核豁免**（LOC 预算放宽至实测实际规模 19,491 行，`tools/loc.mjs` 已固定该预算作为防增长门禁，`loc:gate` 通过）。新架构已落地；`lint` / `typecheck` / 全量单元与集成测试（72 files / 1282 tests）/ `test:coverage`（全部阈值）通过；`build` / `build:cf` 通过；`npm run perf` 写入 `final.json` 后 `perf:ci` 12/12 通过；traceability 0 缺失；`test:e2e` 2026-12-23 全量复跑 **23 passed**；`npm audit --omit=dev` **0 vulnerabilities**。仍有真实上游 smoke、preview 部署、Android 真机、独立复审与部分性能夹具/口径差距等残余项，详见下文；未删功能或测试。
+- 结论：**原有 90% 代码削减目标已由用户于 2026-12-23 按 S1 签核豁免**（LOC 预算放宽至实测实际规模 19,491 行，`tools/loc.mjs` 已固定该预算作为防增长门禁，`loc:gate` 通过）；**性能指标用户同日确认「各项指标尽力了即可」，接受当前 P-01..P-12 SLO 全部通过的结果，性能夹具/口径差距与 P-12 仅 50× 记录在案、不再作为阻塞项**。新架构已落地；`lint` / `typecheck` / 全量单元与集成测试（72 files / 1282 tests）/ `test:coverage`（全部阈值）通过；`build` / `build:cf` 通过；`npm run perf` 写入 `final.json` 后 `perf:ci` 12/12 通过；traceability 0 缺失；`test:e2e` 2026-12-23 全量复跑 **23 passed**；`npm audit --omit=dev` **0 vulnerabilities**。仍有真实上游 smoke、preview 部署、Android 真机、独立复审等非性能残余项，详见下文；未删功能或测试。
 
 ## 1. 命令与结果
 
 | 命令 | 退出码 | 结果 / 说明 |
 | --- | --- | --- |
-| `npm run lint` | 0 | 0 errors，13 warnings（E2E 未使用导入、测试 `_blob`、`no-img-element` 等） |
+| `npm run lint` | 0 | 0 errors（最新 `npm run check` 为 11 warnings；含 E2E 未使用导入、测试 `_blob`、`no-img-element` 等） |
 | `npm run typecheck` | 0 | 通过 |
 | `npx vitest run tests/traceability.test.ts` | 0 | 4 passed |
 | 定向 `npx vitest run tests/traceability.test.ts tests/config/ci.test.ts tests/config/project-config.test.ts tests/ui/repaint.test.tsx tests/ui/shell.test.tsx tests/client/result-groups.test.ts` | 0 | 6 files，68 passed |
@@ -74,7 +74,7 @@ E2E 覆盖：standard（async 全流程+历史持久化回填、同步 NDJSON �
 | 项 | 状态 / 需要用户决定 |
 | --- | --- |
 | S1 LOC 90% 与功能保留冲突 | **2026-12-23 用户已签核：放宽 LOC 预算至实测实际规模 19,491 行**（`tools/loc.mjs` 固定 total 19,491、模块实测值、单文件 1,775）；原始 ≤3,200（90% 约 ≤1,132）目标豁免；未删功能/测试，spec 已记录签核 |
-| S2 100× 仅应用自有开销、按 P 表比值 | 按 spec 口径测量；P-02 读取锚点达标；P-12 仅 50×，需知悉该锚点未达 |
+| S2 100× 仅应用自有开销、按 P 表比值 | **2026-12-23 用户确认「各项指标尽力了即可」**：接受 P-01..P-12 SLO 全部通过；P-02 读取字节 33,674×，P-12 仅 50× 及夹具/口径差距已如实记录、不阻塞 |
 | S3 真实上游 smoke | **未执行**（无用户真实 Key / 未产生费用）。步骤：配置节点 Key/BaseURL → 标准文生图与参考图各 1 次 → 香蕉透明/4K 各 1 次 → 查看日志与余额；预期无错误块、结果入历史、日志/余额显示正常；上游已知 mask/部分透明/动图限制不承诺修复 |
 | S4 基线功能与行为变更（models 错误信封、BANANA_TIMEOUT 平台预算、原生 ColorField） | 已按默认方案实现；需用户签核确认 |
 | S5 Workers 无 DNS pin | 已文档化；仅词法 guard + 平台 fetch |
@@ -90,9 +90,9 @@ E2E 覆盖：standard（async 全流程+历史持久化回填、同步 NDJSON �
 2. **`npm run check`**：2026-12-23 全量复跑 **exit 0**（lint + typecheck + test:coverage + loc:gate 全通过）；原 `loc:gate` 失败已随 S1 签核解决。
 3. **E2E**：2026-12-23 全量复跑 **23 passed (45.1s)**；前一日 `relay-migration.spec.ts:74` 时序 flake 已通过复跑确认不再阻塞。
 4. **`npm audit --omit=dev`**：2026-12-23 复跑 **0 vulnerabilities**（上轮 undici 6 漏洞已不再命中）。
-5. **P-11 首字节临界**：49.932 ms / 50 ms，且需 attempts=2；属单机测量风险。
+5. **P-11 首字节临界**：49.932 ms / 50 ms，且需 attempts=2；属单机测量风险，已随用户 2026-12-23「各项指标尽力了即可」确认接受，不阻塞。
 6. **全量单测与覆盖率已在终测通过**：`npm run test` 72 files / 1282 passed；`test:coverage` 72 files / 1282 passed、覆盖率阈值全部通过；本轮复跑日志在 `.tmp-check.log`（临时文件，不提交）。
-7. **P-12 100× 字面锚点未达**（50×），P-10 result 帧略慢于旧值；P-07/P-08/P-09/P-10/P-11 有夹具/口径差距（见 PERF-REPORT）。
+7. **性能残余（用户已接受，不阻塞）**：P-12 100× 字面锚点未达（50×），P-10 result 帧略慢于旧值；P-07/P-08/P-09/P-10/P-11 有夹具/口径差距（见 PERF-REPORT）。
 8. **未做**：真实上游 smoke、preview/Vercel/CF 实际部署与回滚演练、Android APK 构建与真机验证（返回键/相册）、远程 CI 实际运行。`build`/`build:cf` 与本机 Playwright **23 条 E2E** 已通过（2026-12-23 复跑）。
 9. **复审范围**：T24a/T33b/T38/T39/T40/T41 的最终独立复审未全部派发；本轮以全量测试、覆盖率、build/CF build、E2E 与 perf 复测作为收尾验证。
 10. 残余设计接受项：T22/T23 香蕉 `svgLayer: true` 保留 `meta.banana.transparent` 的偏差仅部分受控；Workers 仅词法 SSRF guard；旧 `image-gen-db` v4 库在迁移完成后保留（回滚可用，后续独立任务清理）。
