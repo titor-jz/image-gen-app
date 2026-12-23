@@ -116,7 +116,7 @@ function ResultCardImpl({
 
       <div className='pointer-events-none absolute inset-0 z-10 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100'>
         <div
-          className='pointer-events-auto absolute right-2 top-2 flex flex-wrap justify-end gap-1.5 sm:pointer-events-none sm:group-hover:pointer-events-auto sm:group-focus-within:pointer-events-auto'
+          className='pointer-events-auto absolute right-2 top-2 flex flex-wrap justify-end gap-1.5'
           style={{ maxWidth: 'calc(100% - 1rem)' }}
         >
           {onRepaint && canBananaAction(result) ? (
