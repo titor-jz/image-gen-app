@@ -66,7 +66,7 @@ E2E 覆盖：standard（async 全流程+历史持久化回填、同步 NDJSON �
 - 凭据零存储：服务端不持久化；`tests/server/upstream.test.ts`、`models.test.ts` 校验客户端头透传、env 回退及无 key 错误；in-flight 快照不含 API Key（`lib/client/engine.ts`/db 测试）。
 - 响应头：`/api/task/:id/content` 设置 `x-content-type-options: nosniff`（`tests/server/task.test.ts:303`、`app.test.ts:179`）、`Cache-Control: private`、嗅探 512B 后流式转发与字节上限。
 - 输入/输出：zod strict schema、大小上限、SVG 消毒/外部引用剔除、图层上限显式报错、`sniffImageMime` 严格魔数，均由对应单元/集成测试覆盖。
-- Android：`AndroidManifest.xml` 设置 `allowBackup="false"`、`fullBackupContent="false"`、`dataExtractionRules="@xml/data-extraction-rules"`，`tests/config/project-config.test.ts` 断言通过。
+- Android：`AndroidManifest.xml` 设置 `allowBackup="false"`、`fullBackupContent="@xml/backup_rules"`、`dataExtractionRules="@xml/data_extraction_rules"`；资源文件名改用下划线（Android 资源名不允许连字符，否则 Gradle `mergeDebugResources` 失败），`tests/config/project-config.test.ts` 断言通过。
 - 安全响应头：`next.config.ts` 已配置 `X-Frame-Options: DENY` 与含 `frame-ancestors 'none'; base-uri 'self'; object-src 'none'` 的 `Content-Security-Policy`（另有 `Referrer-Policy` / `Permissions-Policy`）；2026-12-23 `npm audit --omit=dev` 为 **0 vulnerabilities**。
 
 ## 7. §12 需签核项（S1–S10）

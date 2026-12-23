@@ -119,13 +119,14 @@ describe("project config", () => {
     expect(manifest).toContain('android:allowBackup="false"');
     expect(manifest).toContain('android:usesCleartextTraffic="false"');
     expect(manifest).toContain("android:dataExtractionRules");
-    expect(manifest).toContain('android:fullBackupContent="false"');
-    const rules = read("android/app/src/main/res/xml/data-extraction-rules.xml");
+    expect(manifest).toContain('android:fullBackupContent="@xml/backup_rules"');
+    expect(manifest).toContain('@xml/data_extraction_rules');
+    const rules = read("android/app/src/main/res/xml/data_extraction_rules.xml");
     expect(rules).toContain("app_webview");
     expect(rules).toMatch(/<exclude[^>]*path="app_webview"/);
     expect(rules).toContain("cloud-backup");
     expect(rules).toContain("device-transfer");
-    expect(read("android/app/src/main/res/xml/backup-rules.xml")).toMatch(/<exclude[^>]*path="app_webview"/);
+    expect(read("android/app/src/main/res/xml/backup_rules.xml")).toMatch(/<exclude[^>]*path="app_webview"/);
     const script = read("scripts/generate-cap-assets.js");
     expect(script).toContain("require(");
     expect(script).toContain("ineedjz.us.ci");
