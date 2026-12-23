@@ -9,6 +9,7 @@
 
 ## 构建与部署
 
+- **当前生产部署（2026-12-23 起）**：VPS + Cloudflare named tunnel（`https://ineedjz.us.ci`，测试域名 `https://vps.ineedjz.us.ci`），systemd 服务 `image-gen`（`127.0.0.1:3000`）+ `cloudflared-image-gen`；线上代码版本与最新提交同步前先确认。运维凭据不在仓库；`wrangler.jsonc` 仍保留 Worker custom_domain，**不要随意运行 `npm run deploy:cf`**，否则可能把 Worker 重新绑回域名。前端 `NEXT_PUBLIC_*` 是构建期内联，调整参考图上限等需在 build 前设置并重新构建。
 - **Web 生产构建**：`npm run build`，再 `npm start` 自托管。
 - **Vercel**：推送到已连接仓库；`vercel.json` 锁 `hkg1`、API maxDuration 60s。有效生成预算取 `GEN_TIMEOUT_MS` 与平台上限 50s 的较小值。
 - **Cloudflare Workers**：`npm run build:cf` → `npm run preview:cf` 本地验证 → `npm run deploy:cf`。`wrangler.jsonc` 自定义域为 https://ineedjz.us.ci。Worker 平台生成上限 90s。
