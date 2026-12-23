@@ -147,6 +147,9 @@ describe('TaskList', () => {
     const resume = within(timeoutRow).getByRole('button', { name: '继续等待第 5 张' });
     const dismiss = within(timeoutRow).getByRole('button', { name: '忽略第 5 张' });
     expect(within(timeoutRow).getByText('继续等待')).toBeTruthy();
+    expect(
+      within(timeoutRow).getByText('上游可能仍在生成，点「继续等待」继续查询结果'),
+    ).toBeTruthy();
     expect(within(timeoutRow).queryByRole('button', { name: '取消第 5 张' })).toBeNull();
     fireEvent.click(resume);
     fireEvent.click(dismiss);

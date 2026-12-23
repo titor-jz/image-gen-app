@@ -227,6 +227,7 @@ describe("engine-edge: polling, download and timeout edges", () => {
     await pending;
     expect(lastTask(h).status).toBe("failed");
     expect(h.engine.getState().errorCode).toBe("TASK_TIMEOUT");
+    expect(lastTask(h).error).toContain("无法继续等待");
   });
 
   it("cancelling while POST is pending stops submitTask cleanly", async () => {

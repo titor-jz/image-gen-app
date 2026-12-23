@@ -496,6 +496,44 @@ describe("[ENG-06] ComposerPanel generate", () => {
     });
   });
 
+  it("accepts reference image drops on the prompt editor and the reference strip without double-adding", async () => {
+    const addReferences = vi.fn(async () => ({ errors: [] as string[] }));
+    useSettingsStore.setState({
+      prompt: "",
+      model: "gpt-image-2",
+      mode: "standard",
+      references: [],
+      addReferences,
+    });
+    useConfigStore.setState({
+      profiles: [profile("a", { name: "节点 A" })],
+      activeId: "a",
+      catalog: [{ modelId: "gpt-image-2", name: "GPT Image 2", nodes: [{ nodeId: "a", nodeName: "节点 A" }] }],
+      catalogLoading: false,
+    });
+    const { runtime } = makeRuntime();
+    render(<ComposerPanel runtime={runtime} />);
+    const textarea = screen.getByRole("combobox", { name: "提示词" });
+    const promptFile = new File(["prompt-drop"], "prompt-drop.png", { type: "image/png" });
+    const promptTransfer = { files: [promptFile], types: ["Files"] };
+
+    expect(fireEvent.dragOver(textarea, { dataTransfer: promptTransfer })).toBe(false);
+    expect(fireEvent.drop(textarea, { dataTransfer: promptTransfer })).toBe(false);
+    await waitFor(() => expect(addReferences).toHaveBeenCalledWith([promptFile]));
+
+    const stripFile = new File(["strip-drop"], "strip-drop.png", { type: "image/png" });
+    const stripTransfer = { files: [stripFile], types: ["Files"] };
+    const addButton = screen.getByRole("button", { name: "添加参考图" });
+    expect(fireEvent.drop(addButton, { dataTransfer: stripTransfer })).toBe(false);
+    await waitFor(() => expect(addReferences).toHaveBeenCalledWith([stripFile]));
+    expect(addReferences).toHaveBeenCalledTimes(2);
+
+    // 文本拖拽（选中文字拖入输入框）不能被参考图逻辑劫持。
+    expect(
+      fireEvent.dragOver(textarea, { dataTransfer: { files: [], types: ["text/plain"] } }),
+    ).toBe(true);
+  });
+
   it("routes generation to the node that offers the selected model", async () => {
     useConfigStore.setState({
       profiles: [profile("a", { name: "节点 A" }), profile("b", { name: "节点 B" })],

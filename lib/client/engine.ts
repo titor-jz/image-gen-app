@@ -515,7 +515,11 @@ function buildEngine(deps: EngineDeps): Engine {
     if (disposed) return;
     const current = getTask(taskId);
     if (!current || isTerminal(current.status)) return;
-    const text = getErrorMessage(code, details);
+    if (code === "TASK_TIMEOUT" && current.taskId) {
+      // 轮询请求超时（例如中转 504）时上游任务仍然存在，保留 taskId 让「继续等待」可续查。
+      return markTimeout(taskId);
+    }
+    const text = getErrorMessage(code, code === "TASK_TIMEOUT" ? (details ? `${details}；本次请求没有可续查的任务 ID，无法继续等待，请重新生成` : "本次请求没有可续查的任务 ID，无法继续等待，请重新生成") : details);
     updateTask(taskId, (task) => ({ ...task, status: "failed", error: text }));
     setState({ error: text, errorCode: code });
     const ctx = contextsByBatch.get(current.batchId);
@@ -983,12 +987,7 @@ function buildEngine(deps: EngineDeps): Engine {
   }
 
   function markTimeout(taskId: string): void {
-    if (disposed) return;
-    updateTask(taskId, (task) =>
-      task.status === "polling"
-        ? { ...task, status: "timeout", elapsedSec: Math.floor((deps.now() - task.createdAt) / 1000) }
-        : task
-    );
+    if (!disposed) updateTask(taskId, (task) => task.status === "polling" ? { ...task, status: "timeout", elapsedSec: Math.floor((deps.now() - task.createdAt) / 1000) } : task);
   }
 
   type TimeoutOutcome<T> =

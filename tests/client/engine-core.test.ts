@@ -596,6 +596,34 @@ describe("async polling — task ids, progress, timeouts", () => {
     expect(await h.db.listActiveInFlight(undefined, h.now())).toHaveLength(1);
     expect(h.engine.getState().errorCode).toBeUndefined();
   });
+
+  it("[ENG-01] a poll TASK_TIMEOUT keeps the task resumable and does not release the claim", async () => {
+    const h = await startHarness();
+    h.http.on("POST", "/api/generate", () => json({ task_id: "t-poll-timeout" }));
+    let polls = 0;
+    h.http.on("GET", "/api/task/t-poll-timeout", () => {
+      polls += 1;
+      if (polls === 1) {
+        return json({ error: { code: "TASK_TIMEOUT", message: "上游请求超时", status: 504 } }, 504);
+      }
+      return json({ task_id: "t-poll-timeout", status: "PENDING" });
+    });
+    await h.engine.generate(makeRequest());
+    const taskId = h.engine.getState().tasks[0].id;
+    await h.advance(1500);
+    await settle();
+    await eventually(async () => (getTask(h, taskId)?.status === "timeout" ? true : null));
+    expect(getTask(h, taskId)?.taskId).toBe("t-poll-timeout");
+    expect(h.engine.getState().errorCode).toBeUndefined();
+    expect(await h.db.listActiveInFlight(undefined, h.now())).toHaveLength(1);
+
+    await h.engine.resumeTask(taskId);
+    expect(getTask(h, taskId)?.status).toBe("polling");
+    await h.advance(1500);
+    await settle();
+    await eventually(async () => (polls === 2 ? true : null));
+    expect(getTask(h, taskId)?.status).toBe("polling");
+  });
 });
 
 describe("timeout, resume and recovery", () => {

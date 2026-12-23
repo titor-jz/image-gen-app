@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from "react";
 import { toast } from "sonner";
 import { BananaOptions } from "@/components/input/BananaOptions";
 import { GenerateOptions, type GenerateOptionsProps } from "@/components/input/GenerateOptions";
@@ -343,6 +343,19 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
     for (const error of errors) toast.error(error);
   }, []);
 
+  // 整个输入卡都是参考图放置区：提示词输入框、参考图条和空白处都可拖入。
+  function handleFileDragOver(event: ReactDragEvent<HTMLDivElement>) {
+    if (!event.dataTransfer || !Array.from(event.dataTransfer.types).includes("Files")) return;
+    event.preventDefault();
+  }
+  function handleFileDrop(event: ReactDragEvent<HTMLDivElement>) {
+    if (event.defaultPrevented) return;
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    if (files.length === 0) return;
+    event.preventDefault();
+    void handleAddFiles(files);
+  }
+
   const handleRemoveReference = useCallback((id: string) => {
     const state = useSettingsStore.getState();
     const idx = state.references.findIndex((reference) => reference.id === id);
@@ -404,7 +417,11 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
   const summaryMeta = `${mode === "banana" && bananaSvgLayer ? "1K" : quality.toUpperCase()} · ${sizeLabel}`;
   return (
     <div className="animate-fade-up">
-      <div className="input-card relative overflow-hidden transition-slow">
+      <div
+        className="input-card relative overflow-hidden transition-slow"
+        onDragOver={handleFileDragOver}
+        onDrop={handleFileDrop}
+      >
         {/* 三栏控制台：提示词 | 参数 | 生成。窄屏纵向堆叠。 */}
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_396px_190px]">
           {/* ── 1 · 提示词 ── */}

@@ -80,6 +80,7 @@ const TaskRow = memo(function TaskRow({ task, onCancelTask, onResumeTask, onDism
           {taskErrorText(task)}
         </p>
       ) : null}
+      {task.status === 'timeout' ? <p data-task-hint className='w-full min-w-0 text-xs leading-4 text-muted-foreground'>上游可能仍在生成，点「继续等待」继续查询结果</p> : null}
       {running ? (
         <button
           type='button'
