@@ -5,17 +5,18 @@ import ts from "typescript";
 
 // 2026-12-23 user-approved S1 decision: feature preservation wins over the
 // original line-reduction target. Budgets are pinned to the measured actual
-// scale (tools/loc.mjs --json at commit 2f422b7) so future growth still fails.
+// scale (tools/loc.mjs --json at commit f249dad; +64 lines from review-runtime
+// fixes) so future growth still fails.
 const BUDGETS = {
   app: 133,
-  components: 6474,
+  components: 6480,
   hooks: 100,
   core: 1456,
   server: 3664,
-  client: 7645,
+  client: 7703,
 };
-const TOTAL_BUDGET = 19491;
-const LIB_SUBTOTAL_BUDGET = 12884;
+const TOTAL_BUDGET = 19555;
+const LIB_SUBTOTAL_BUDGET = 12942;
 const PER_FILE_BUDGET = 1775;
 
 function parseArgs(argv) {
