@@ -343,13 +343,13 @@ export async function flushMicrotasks(times = 8): Promise<void> {
   for (let i = 0; i < times; i += 1) await Promise.resolve();
 }
 
-export async function waitFor(predicate: () => boolean, attempts = 50): Promise<void> {
-  for (let i = 0; i < attempts; i += 1) {
-    if (predicate()) return;
+export async function waitFor(predicate: () => boolean, timeoutMs = 2000): Promise<void> {
+  const deadline = performance.now() + timeoutMs;
+  while (!predicate()) {
+    if (performance.now() >= deadline) throw new Error("waitFor timed out");
     await Promise.resolve();
     await new Promise<void>((resolve) => setImmediate(resolve));
   }
-  if (!predicate()) throw new Error("waitFor timed out");
 }
 
 // createEngineCore 的 import 必须在类型 import 之外单独引入（运行时值）。
