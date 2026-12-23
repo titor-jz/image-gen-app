@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 const root = process.cwd();
 const read = (relative: string) => readFileSync(path.join(root, relative), "utf8");
 const exists = (relative: string) => existsSync(path.join(root, relative));
+const ANDROID_SITE_HOST = "117.72.16.110:8443";
 
 const SOURCE_DIRS = ["app", "components", "lib", "scripts", "tools"];
 const SOURCE_EXT = /\.(?:ts|tsx|js|mjs|cjs)$/;
@@ -104,11 +105,13 @@ describe("project config", () => {
 
   it("[PRJ-02] cap-www offline page points at the production host and matches the Android copy", () => {
     const html = read("cap-www/index.html");
-    expect(html).toContain("ineedjz.us.ci");
+    expect(read("capacitor.config.ts")).toContain(`url: "https://${ANDROID_SITE_HOST}"`);
+    expect(html).toContain(ANDROID_SITE_HOST);
+    expect(html).not.toContain("ineedjz.us.ci");
     expect(html).not.toContain("image-gen-app-rho.vercel.app");
     const anchors = Array.from(html.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi));
     expect(anchors.length).toBeGreaterThan(0);
-    expect(anchors.some((match) => new URL(match[1]).host === "ineedjz.us.ci" && match[2].includes("重试"))).toBe(true);
+    expect(anchors.some((match) => new URL(match[1]).host === ANDROID_SITE_HOST && match[2].includes("重试"))).toBe(true);
     if (exists("android/app/src/main/assets/public/index.html")) {
       expect(readFileSync(path.join(root, "android/app/src/main/assets/public/index.html")).equals(Buffer.from(html))).toBe(true);
     }
@@ -129,7 +132,8 @@ describe("project config", () => {
     expect(read("android/app/src/main/res/xml/backup_rules.xml")).toMatch(/<exclude[^>]*path="app_webview"/);
     const script = read("scripts/generate-cap-assets.js");
     expect(script).toContain("require(");
-    expect(script).toContain("ineedjz.us.ci");
+    expect(script).toContain(ANDROID_SITE_HOST);
+    expect(script).not.toContain("ineedjz.us.ci");
     expect(exists("scripts/sync-cap-www.cjs")).toBe(false);
   });
 
