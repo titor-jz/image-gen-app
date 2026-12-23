@@ -166,9 +166,11 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
   ]);
 
   useEffect(() => {
+    probeAbortRef.current?.abort();
+    probeAbortRef.current = null;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setProbeState("idle");
-  }, [activeId]);
+  }, [activeId, activeProfile]);
 
   useEffect(() => {
     return () => {
@@ -182,22 +184,24 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
       setProbeState("confirm");
       return;
     }
+    const targetProfile = activeProfile;
+    const targetId = targetProfile.id;
     const controller = new AbortController();
     probeAbortRef.current = controller;
     setProbeState("running");
     void (async () => {
       try {
-        const baseKey = await capabilityKey(activeProfile.id, activeProfile.baseUrl, activeProfile.apiKey);
+        const baseKey = await capabilityKey(targetProfile.id, targetProfile.baseUrl, targetProfile.apiKey);
         const best = await probeMaxTier({
           fetch: runtime.fetch,
           storage: runtime.storage,
-          profile: activeProfile,
+          profile: targetProfile,
           baseKey,
           model: effectiveModel,
           now: Date.now,
           signal: controller.signal,
         });
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || useConfigStore.getState().activeId !== targetId) return;
         setProbeState("idle");
         setCapVersion((v) => v + 1);
         if (best) {
@@ -211,7 +215,7 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
           toast.error("三档都没跑通", { description: "该节点可能不可用，或模型不支持" });
         }
       } catch (error) {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && useConfigStore.getState().activeId === targetId) {
           setProbeState("idle");
           toast.error("探测失败", { description: errorDescription(error) });
         }
@@ -230,7 +234,9 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
     const c = useConfigStore.getState();
     const effective = reconcileSelectedModel(c.catalog, s.model, c.catalogLoading, s.mode);
     const active = c.profiles.find((p) => p.id === c.activeId) ?? null;
-    if (!active) {
+    const route = resolveActiveRoute(c.profiles, c.catalog, c.activeId, effective);
+    const node = route?.node ?? active;
+    if (!node) {
       toast.error("还没有配置生图节点", { description: "请先在「设置」里添加节点和 API Key" });
       return;
     }
@@ -251,7 +257,7 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
       prompt: s.prompt,
       model: effective,
       modelB: compare ? s.modelB.trim() : undefined,
-      node: toNodeRef(active),
+      node: toNodeRef(node),
       nodeB: compare && nodeBRaw ? toNodeRef(nodeBRaw) : undefined,
       size: s.size,
       quality: s.quality,
@@ -468,4 +474,3 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
     </div>
   );
 }
-

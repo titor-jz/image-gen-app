@@ -162,6 +162,8 @@ export interface MigrateLegacyOptions {
   indexedDB?: IDBFactory;
   now?: number | (() => number);
   onProgress?: MigrationProgress;
+  /** Fired after legacy in-flight rows are imported into the v5 store. */
+  onInFlightImported?: (count: number) => void;
   makeThumb?: MakeThumb;
   makeThumbnail?: MakeThumb;
   db?: ClientDb;
@@ -1288,9 +1290,10 @@ async function migrateLegacyInFlight(
   conn: IDBDatabase,
   db: IdbClientDb,
   now: number
-): Promise<void> {
+): Promise<number> {
   const rows = await readAllLegacyInFlight(conn);
   const valid = rows.filter((row) => isMigratableLegacyInFlight(row, now));
+  let imported = 0;
   if (valid.length > 0) {
     const tx = db.rawDb.transaction(IN_FLIGHT, "readwrite");
     const store = tx.objectStore(IN_FLIGHT);
@@ -1310,10 +1313,12 @@ async function migrateLegacyInFlight(
         tasks: sanitizeTasks(row.tasks),
       };
       await store.put(migrated);
+      imported += 1;
     }
     await tx.done;
   }
   await clearLegacyInFlight(conn);
+  return imported;
 }
 
 let migrationFlight: Promise<MigrationResult> | null = null;
@@ -1405,7 +1410,14 @@ async function runMigrationUnlocked(opts: MigrateLegacyOptions): Promise<Migrati
     }
 
     try {
-      await migrateLegacyInFlight(conn, db, nowFn());
+      const imported = await migrateLegacyInFlight(conn, db, nowFn());
+      if (imported > 0) {
+        try {
+          opts.onInFlightImported?.(imported);
+        } catch {
+          // Observers must not turn a completed migration into a retry loop.
+        }
+      }
     } catch (error) {
       if (isQuotaError(error)) {
         const historyRemaining = await countLegacyHistory(conn);

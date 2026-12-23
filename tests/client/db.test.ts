@@ -971,6 +971,32 @@ describe("legacy v4 migration", () => {
     expect(revived.find((item) => item.id === "fresh-pending")?.leaseOwner).toBe("recovery-a");
   });
 
+  it("notifies onInFlightImported after importing legacy in-flight rows", async () => {
+    await createLegacyDb(factory, {
+      inFlight: [legacyFlight("fresh-one", "pending", NOW - 1000)],
+    });
+    const counts: number[] = [];
+    const result = await migrateLegacyData({
+      indexedDB: factory,
+      now: NOW,
+      onInFlightImported: (count) => {
+        counts.push(count);
+      },
+    });
+    expect(result).toEqual({ migrated: 0, skipped: 0, remaining: 0 });
+    expect(counts).toEqual([1]);
+
+    const again: number[] = [];
+    await migrateLegacyData({
+      indexedDB: factory,
+      now: NOW,
+      onInFlightImported: (count) => {
+        again.push(count);
+      },
+    });
+    expect(again).toEqual([]);
+  });
+
   it("is resumable and idempotent: an existing v5 id is skipped and only its old row is removed", async () => {
     const db = await open();
     await db.addHistoryBatch(record("already", "banana", 999), oneImage("already"));

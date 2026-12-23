@@ -494,6 +494,46 @@ describe("[ENG-06] ComposerPanel generate", () => {
     });
   });
 
+  it("routes generation to the node that offers the selected model", async () => {
+    useConfigStore.setState({
+      profiles: [profile("a", { name: "节点 A" }), profile("b", { name: "节点 B" })],
+      activeId: "a",
+      catalog: [
+        {
+          modelId: "gpt-image-2",
+          name: "GPT Image 2",
+          nodes: [{ nodeId: "b", nodeName: "节点 B" }],
+        },
+      ],
+      catalogLoading: false,
+    });
+    useSettingsStore.setState({
+      prompt: "画一只猫",
+      model: "gpt-image-2",
+      mode: "standard",
+      compareMode: false,
+      nodeBId: "",
+      references: [],
+      primaryRefId: null,
+    });
+    const { runtime, engine } = makeRuntime();
+    render(<ComposerPanel runtime={runtime} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "生成" }));
+    await waitFor(() => expect(engine.generate).toHaveBeenCalledTimes(1));
+    const request = (engine.generate as ReturnType<typeof vi.fn>).mock.calls[0][0] as {
+      node: { id: string; name: string; baseUrl: string; proxyUrl: string };
+      nodeB?: unknown;
+    };
+    expect(request.node).toEqual({
+      id: "b",
+      name: "节点 B",
+      baseUrl: "https://b.example/v1",
+      proxyUrl: "",
+    });
+    expect(request.nodeB).toBeUndefined();
+  });
+
   it("toasts the optimize endpoint hint instead of invoking an endpoint", async () => {
     useSettingsStore.setState({ prompt: "改得更好", model: "gpt-image-2", mode: "standard" });
     useConfigStore.setState({
@@ -536,6 +576,45 @@ describe("[ENG-06] ComposerPanel generate", () => {
       expect(toastMock.error).toHaveBeenCalledWith("探测失败", { description: "probe blew up" })
     );
     await waitFor(() => expect(screen.getByRole("button", { name: "探测档位" })).toBeTruthy());
+  });
+
+  it("[UI-23] aborts a running size probe when the active node changes", async () => {
+    useConfigStore.setState({
+      profiles: [profile("a", { name: "节点 A" }), profile("b", { name: "节点 B" })],
+      activeId: "a",
+      catalog: [{ modelId: "gpt-image-2", name: "GPT Image 2", nodes: [{ nodeId: "a", nodeName: "节点 A" }] }],
+      catalogLoading: false,
+    });
+    useSettingsStore.setState({ prompt: "画一只猫", model: "gpt-image-2", mode: "standard" });
+    let captured: { signal?: AbortSignal } | undefined;
+    let resolveProbe!: (value: { tier: "4k"; status: "supported" } | null) => void;
+    probeMock.probeMaxTier.mockImplementation((deps: { signal?: AbortSignal }) => {
+      captured = deps;
+      return new Promise((resolve) => {
+        resolveProbe = resolve;
+      });
+    });
+    const { runtime } = makeRuntime();
+    render(<ComposerPanel runtime={runtime} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "探测档位" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认？最多 3 次生成" }));
+    await waitFor(() => expect(probeMock.probeMaxTier).toHaveBeenCalledTimes(1));
+    expect(captured?.signal?.aborted).toBe(false);
+
+    act(() => {
+      useConfigStore.setState({ activeId: "b" });
+    });
+    await waitFor(() => expect(captured?.signal?.aborted).toBe(true));
+    resolveProbe({ tier: "4k", status: "supported" });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(
+      toastMock.success.mock.calls.some((call) => String(call[0]).includes("该节点最高可用"))
+    ).toBe(false);
+    expect(screen.getByRole("button", { name: "探测档位" })).toBeTruthy();
   });
 });
 

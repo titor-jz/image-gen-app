@@ -416,4 +416,79 @@ describe("browser runtime", () => {
     await expect(runtime.ready).rejects.toBe(failure);
     expect(onError).toHaveBeenCalledWith(failure, "init");
   });
+
+  it("[RUNTIME-10] forwards engine toasts and avoids duplicating the built-in recovery toast", async () => {
+    const builtIn = makeEngine();
+    builtIn.recoverMock.mockResolvedValue(2);
+    createEngineMock.mockReturnValue(builtIn.engine);
+    const runtime = createBrowserRuntime({
+      storage: createStorage(memoryStorage()),
+      database: makeDb() as unknown as ClientDb,
+      fetch: fetchStub() as unknown as typeof fetch,
+      toast: toast as unknown as NonNullable<Deps>["toast"],
+    });
+    runtimes.push(runtime);
+    await runtime.ready;
+
+    expect(createEngineMock).toHaveBeenCalledTimes(1);
+    expect(toast.success).not.toHaveBeenCalled();
+
+    const engineDeps = createEngineMock.mock.calls[0][0] as {
+      toast: (opts: {
+        title?: string;
+        description?: string;
+        variant?: "success" | "error" | "info" | "warning";
+      }) => void;
+    };
+    engineDeps.toast({ title: "历史写入失败", description: "quota", variant: "error" });
+    engineDeps.toast({ title: "局部重绘完成" });
+    engineDeps.toast({ title: "相同任务进行中", description: "12 秒前", variant: "warning" });
+    engineDeps.toast({ title: "补充信息", variant: "info" });
+    expect(toast.error).toHaveBeenCalledWith("历史写入失败", { description: "quota" });
+    expect(toast.success).toHaveBeenCalledWith("局部重绘完成");
+    expect(toast.warning).toHaveBeenCalledWith("相同任务进行中", { description: "12 秒前" });
+    expect(toast.info).toHaveBeenCalledWith("补充信息");
+  });
+
+  it("[RUNTIME-11] recovers tasks imported by a delayed migration after initial recovery settles", async () => {
+    let notifyImported: ((count: number) => void) | undefined;
+    let finishMigration!: (value: { migrated: number; skipped: number; remaining: number }) => void;
+    const migration = new Promise<{ migrated: number; skipped: number; remaining: number }>((resolve) => {
+      finishMigration = resolve;
+    });
+    migrateLegacyDataMock.mockImplementationOnce(
+      (
+        _progress: (p: { done: number; total: number }) => void,
+        options?: { onInFlightImported?: (count: number) => void }
+      ) => {
+        notifyImported = options?.onInFlightImported;
+        return migration;
+      }
+    );
+    let finishInitial!: (value: number) => void;
+    const initial = new Promise<number>((resolve) => {
+      finishInitial = resolve;
+    });
+    const engine = makeEngine();
+    engine.recoverMock.mockReturnValueOnce(initial).mockResolvedValueOnce(0);
+    const runtime = createBrowserRuntime({
+      storage: createStorage(memoryStorage()),
+      database: makeDb() as unknown as ClientDb,
+      engine: engine.engine,
+      fetch: fetchStub() as unknown as typeof fetch,
+      toast: toast as unknown as NonNullable<Deps>["toast"],
+    });
+    runtimes.push(runtime);
+
+    await vi.waitFor(() => expect(engine.recoverMock).toHaveBeenCalledTimes(1));
+    expect(notifyImported).toBeTypeOf("function");
+    notifyImported?.(1);
+    finishMigration({ migrated: 0, skipped: 0, remaining: 0 });
+    await vi.waitFor(() => expect(runtime.migration.getState().status).toBe("done"));
+    expect(engine.recoverMock).toHaveBeenCalledTimes(1);
+
+    finishInitial(0);
+    await runtime.ready;
+    await vi.waitFor(() => expect(engine.recoverMock).toHaveBeenCalledTimes(2));
+  });
 });

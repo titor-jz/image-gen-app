@@ -4,7 +4,7 @@ import { toast as sonnerToast } from "sonner";
 import { BALANCE_REFRESH_EVENT } from "@/components/app/BalanceChip";
 import { createCatalogController, type CatalogController } from "@/lib/client/catalog";
 import { createClientDb, migrateLegacyData, type ClientDb } from "@/lib/client/db";
-import { createEngine, type Engine } from "@/lib/client/engine";
+import { createEngine, type Engine, type EngineDeps } from "@/lib/client/engine";
 import { hydrateStores, useConfigStore, useTaskStore } from "@/lib/client/state";
 import { createStorage, type ClientStorage } from "@/lib/client/storage";
 
@@ -68,9 +68,26 @@ function dispatchBalanceRefresh(): void {
   window.dispatchEvent(new Event(BALANCE_REFRESH_EVENT));
 }
 
+type RuntimeToast = Pick<typeof import("sonner").toast, "success" | "error" | "warning" | "info">;
+
+function adaptEngineToast(toastApi: RuntimeToast): NonNullable<EngineDeps["toast"]> {
+  return (opts) => {
+    const message = opts.title ?? "";
+    const description = opts.description;
+    const emit = (fn: RuntimeToast["success"]): void => {
+      if (description !== undefined) fn(message, { description });
+      else fn(message);
+    };
+    if (opts.variant === "error") emit(toastApi.error);
+    else if (opts.variant === "warning") emit(toastApi.warning);
+    else if (opts.variant === "info") emit(toastApi.info);
+    else emit(toastApi.success);
+  };
+}
+
 export function createBrowserRuntime(deps: BrowserRuntimeDeps = {}): BrowserRuntime {
-  const toastApi: Pick<typeof import("sonner").toast, "success" | "error" | "warning" | "info"> =
-    deps.toast ?? sonnerToast;
+  const toastApi: RuntimeToast = deps.toast ?? sonnerToast;
+  const ownsEngine = !deps.engine;
   const storage =
     deps.storage ??
     createStorage(typeof window === "undefined" ? (undefined as unknown as Storage) : window.localStorage);
@@ -91,6 +108,8 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps = {}): BrowserRunt
   let disposed = false;
   let db: ClientDb | null = null;
   let engineImpl: Engine | null = null;
+  let initialRecovery: Promise<number> | null = null;
+  let migrationImportedInFlight = false;
   let catalogController: CatalogController | null = null;
   let unsubscribeEngine: (() => void) | null = null;
   let unsubscribeConfig: (() => void) | null = null;
@@ -118,14 +137,40 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps = {}): BrowserRunt
     );
   }
 
+  function recoverAfterMigration(): void {
+    const initial = initialRecovery;
+    void (async () => {
+      if (initial) {
+        try {
+          await initial;
+        } catch {
+          return;
+        }
+      }
+      if (disposed || !engineImpl) return;
+      try {
+        await engineImpl.recover();
+      } catch (error) {
+        reportError(error, "recover");
+      }
+    })();
+  }
+
   function startMigration(): Promise<void> {
     if (migrationFlight) return migrationFlight;
     setMigrationState({ status: "running", done: migrationState.done, total: migrationState.total });
     const run = (async () => {
       try {
-        const result = await migrateLegacyData((progress) => {
-          setMigrationState({ status: "running", done: progress.done, total: progress.total });
-        });
+        const result = await migrateLegacyData(
+          (progress) => {
+            setMigrationState({ status: "running", done: progress.done, total: progress.total });
+          },
+          {
+            onInFlightImported: () => {
+              migrationImportedInFlight = true;
+            },
+          }
+        );
         if (result.remaining > 0) {
           setMigrationState({
             status: "paused",
@@ -135,6 +180,10 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps = {}): BrowserRunt
           migrationPausedToast();
         } else {
           setMigrationState({ status: "done", done: migrationState.done, total: migrationState.total });
+          if (migrationImportedInFlight) {
+            migrationImportedInFlight = false;
+            recoverAfterMigration();
+          }
         }
       } catch (error) {
         reportError(error, "migration");
@@ -215,6 +264,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps = {}): BrowserRunt
           locks,
           random,
           reportError: (error, context) => reportError(error, context),
+          toast: adaptEngineToast(toastApi),
         });
       engineImpl = sourceEngine;
       unsubscribeEngine = sourceEngine.subscribe(syncEngineToTaskStore);
@@ -259,10 +309,10 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps = {}): BrowserRunt
       );
       void refreshCatalog();
 
+      initialRecovery = sourceEngine.recover();
       void startMigration();
-
-      const recovered = await sourceEngine.recover();
-      if (recovered > 0) {
+      const recovered = await initialRecovery;
+      if (recovered > 0 && !ownsEngine) {
         toastApi.success(`已恢复 ${recovered} 个生成中的任务`);
       }
     } catch (error) {
