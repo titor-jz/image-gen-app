@@ -32,11 +32,11 @@ E2E 覆盖：standard（async 全流程+历史持久化回填、同步 NDJSON �
 
 | 范围 | lines | branches | functions | statements | 门槛 | 结果 |
 | --- | --- | --- | --- | --- | --- | --- |
-| app | 100% | 100% | 100% | 100% | — | 达标 |
-| lib/core | 98.43% | 96.06% | 100% | 98.37% | — | 达标 |
-| lib/server | 93.55% | 87.03% | 94.84% | 90.98% | — | 达标 |
-| lib/client | 96.84% | 90.30% | 96.24% | 94.43% | — | 达标 |
-| 全部产品代码（All files） | 95.01% | 87.61% | 92.67% | 92.46% | 95.01 lines / 87.61 branch / 92.67 funcs / 92.46 stmts | **全部阈值通过** |
+| app | 100% | 100% | 100% | 100% | lines ≥80 / branches ≥70 | 达标 |
+| lib/core | 98.43% | 96.06% | 100% | 98.37% | lines ≥90 / statements ≥90 / branches ≥85 | 达标 |
+| lib/server | 93.55% | 87.03% | 94.84% | 90.98% | lines ≥90 / statements ≥90 / branches ≥85 | 达标 |
+| lib/client | 96.84% | 90.30% | 96.24% | 94.43% | lines ≥90 / statements ≥90 / branches ≥85 | 达标 |
+| 全部产品代码（All files） | 95.01% | 87.61% | 92.67% | 92.46% | 无全局阈值（按上列分模块配置；components 为 lines ≥80 / branches ≥70，无 functions 阈值） | **全部阈值通过** |
 
 `vitest.config.ts` 按 spec §9.2 写入 thresholds（未调低），`--coverage` 下以 `PERF_INSTRUMENTED=1` 将延迟阈值放宽 5× 作为 sane ceiling；正常 `npm test` / `npm run perf` 仍使用严格 4 ms 等阈值。新增 `tests/ui/app-entry.test.tsx`（4 tests）覆盖 `app/**` 入口，使 app 覆盖率 0%→100%；同时补齐 engine/db/utils 分支测试后 `test:coverage` 退出码 0。
 
@@ -45,7 +45,7 @@ E2E 覆盖：standard（async 全流程+历史持久化回填、同步 NDJSON �
 - 旧应用基线（重构前测量）：81 文件，**11,319 code 行** / 14,513 物理行（`docs/reports/loc-baseline.json` 为基线口径）。
 - 当前：**92 文件，19,555 code 行**（较 `2f422b7` 的 19,491 增加 64 行，来自 review-runtime 的 3 Important + 1 Minor 修复），比旧基线**增加 8,236 行（+73%）**，未达到原始「砍掉 90%」（≤约 1,132 行）与 spec 原硬目标 ≤3,200 行——该目标已被用户 2026-12-23 的 S1 签核豁免：**功能保留优先，LOC 预算放宽至实测实际规模**。
 - 签核后的固定预算（`tools/loc.mjs`，按 `f249dad` 实测刷新）：app 133 / components 6,480 / hooks 100（当前 0）/ core 1,456 / server 3,664 / client 7,703 / lib subtotal 12,942（含 libOther 119）/ total 19,555 / 单文件 1,775。除 hooks 保留原 100 上限外，预算等于当前实测值，后续任何增长仍会被 `loc:gate` 拦下。`npm run loc:gate` exit 0。
-- 超过原单文件 350 行的 17 个文件中，最大为 `lib/client/engine.ts` 1,775、`lib/client/db.ts` 1,307、`lib/client/svg.ts` 738、`lib/server/generate.ts` 699、`lib/client/state.ts` 682；它们已纳入签核后的 1,775 单文件上限。
+- 超过原单文件 350 行的 17 个文件中，最大为 `lib/client/engine.ts` 1,775、`lib/client/db.ts` 1,317、`lib/client/svg.ts` 738、`lib/server/generate.ts` 699、`lib/client/state.ts` 682；它们已纳入签核后的 1,775 单文件上限。
 - 原因判断：新的分层（zustand stores、引擎/恢复/能力/图层/重试/超时/迁移/错误契约）在保留全部旧功能并补齐测试的同时引入大量代码；按 S1 决定不再为行数删功能或压行，后续如需缩减应单独安排架构合并（优先 `engine.ts` / `db.ts` / `svg.ts` / `server/generate.ts`）。
 
 ## 4. 性能与 100× 锚点
