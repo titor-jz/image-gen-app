@@ -20,7 +20,7 @@ export function Header() {
     <header className="inst-bar sticky top-0 z-40 bg-background/85 backdrop-blur-md border-b border-border/60 pt-[env(safe-area-inset-top)] min-w-0">
       <div className="mx-auto flex h-[60px] w-full max-w-[1320px] items-center gap-0.5 px-4 sm:px-6 lg:px-10 min-w-0">
         <div className="inst-mono shrink-0 text-[12px] font-semibold tracking-[0.2em] text-foreground">
-          AI\u00a0IMAGE\u00a0GEN
+          {"AI\u00a0IMAGE\u00a0GEN"}
           <span className="ml-3 hidden font-normal tracking-[0.14em] text-muted-foreground sm:inline">
             智能生图
           </span>
@@ -72,4 +72,3 @@ export function Header() {
     </header>
   );
 }
-

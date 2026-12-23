@@ -136,6 +136,7 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
   const [capSummary, setCapSummary] = useState("");
   const [capVersion, setCapVersion] = useState(0);
   const [probeState, setProbeState] = useState<"idle" | "confirm" | "running">("idle");
+  const [showGuide, setShowGuide] = useState(false);
   const probeAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -398,68 +399,48 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
     [handleAddFiles],
   );
 
+  const sizeLabel = SIZES.find((item) => item.value === size)?.label ?? size;
+
+  const summaryMeta = `${mode === "banana" && bananaSvgLayer ? "1K" : quality.toUpperCase()} · ${sizeLabel}`;
   return (
     <div className="animate-fade-up">
       <div className="input-card relative overflow-hidden transition-slow">
-        <div className="space-y-3">
-          <PromptEditor
-            value={prompt}
-            onChange={setPrompt}
-            onSubmit={handleGenerate}
-            references={editorReferences}
-            onOptimize={() => void handleOptimize()}
-            optimizeLoading={optimizeLoading}
-            onPasteImage={handlePasteImage}
-          />
-          <ReferenceStrip
-            references={references}
-            primaryId={primaryRefId}
-            refQuality={refQuality}
-            onRefQualityChange={setRefQuality}
-            onAddFiles={handleAddFiles}
-            onRemove={handleRemoveReference}
-            onSetPrimary={setPrimaryRef}
-          />
-          <PromptGuide />
-          <GenerateOptions
-            mode={mode}
-            onModeChange={setMode}
-            n={n}
-            onNChange={setN}
-            size={size}
-            onSizeChange={setSize}
-            quality={quality}
-            onQualityChange={setQuality}
-            outputFormat={outputFormat}
-            onOutputFormatChange={setOutputFormat}
-            model={effectiveModel}
-            onModelChange={setModel}
-            models={models}
-            modelsLoading={catalogLoading}
-            modelsError={catalogError ? "部分节点模型列表获取失败" : null}
-            onReloadModels={handleReloadModels}
-            modelsB={modelsB}
-            isCrossNode={isCrossNode}
-            compareMode={compareMode}
-            onCompareModeChange={setCompareMode}
-            modelB={modelB}
-            onModelBChange={setModelB}
-            nodeBId={nodeBId}
-            onNodeBIdChange={setNodeBId}
-            profiles={profiles}
-            activeId={activeId}
-            nodeBProfile={nodeBProfile}
-            routingHint={routingHint}
-            sizeCapability={sizeCapability}
-            capSummary={capSummary}
-            probeState={probeState}
-            onProbeSize={handleProbeSize}
-            bananaOptions={bananaOptions}
-            promptEmpty={!prompt.trim()}
-            onGenerate={handleGenerate}
-            bananaSvgLayer={bananaSvgLayer}
-          />
+        {/* 三栏控制台：提示词 | 参数 | 生成。窄屏纵向堆叠。 */}
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_396px_190px]">
+          {/* ── 1 · 提示词 ── */}
+          <div className="min-w-0 p-5">
+            <PromptEditor value={prompt} onChange={setPrompt} onSubmit={handleGenerate} references={editorReferences}
+              onOptimize={() => void handleOptimize()} optimizeLoading={optimizeLoading} onPasteImage={handlePasteImage} />
+            <ReferenceStrip references={references} primaryId={primaryRefId} refQuality={refQuality}
+              onRefQualityChange={setRefQuality} onAddFiles={handleAddFiles} onRemove={handleRemoveReference} onSetPrimary={setPrimaryRef} />
+          </div>
+          {/* ── 2 · 参数 ── */}
+          <div className="min-w-0 border-t border-border/70 p-5 lg:border-t-0 lg:border-l">
+            <GenerateOptions mode={mode} onModeChange={setMode} n={n} onNChange={setN}
+              size={size} onSizeChange={setSize} quality={quality} onQualityChange={setQuality}
+              outputFormat={outputFormat} onOutputFormatChange={setOutputFormat} model={effectiveModel} onModelChange={setModel}
+              models={models} modelsLoading={catalogLoading} modelsError={catalogError ? "部分节点模型列表获取失败" : null}
+              onReloadModels={handleReloadModels} modelsB={modelsB} isCrossNode={isCrossNode} compareMode={compareMode}
+              onCompareModeChange={setCompareMode} modelB={modelB} onModelBChange={setModelB} nodeBId={nodeBId} onNodeBIdChange={setNodeBId}
+              profiles={profiles} activeId={activeId} nodeBProfile={nodeBProfile} routingHint={routingHint} sizeCapability={sizeCapability}
+              capSummary={capSummary} probeState={probeState} onProbeSize={handleProbeSize} bananaOptions={bananaOptions}
+              promptEmpty={!prompt.trim()} onGenerate={handleGenerate} bananaSvgLayer={bananaSvgLayer} hideAction />
+          </div>
+          {/* ── 3 · 生成 ── */}
+          <div className="flex flex-col justify-between gap-4 border-t border-border/70 bg-[color:var(--inst-sunken)] p-5 lg:border-t-0 lg:border-l">
+            <div>
+              <div className="inst-label">本次</div>
+              <div className="mt-1.5 inst-mono text-[15px] leading-relaxed text-foreground">{compareMode ? "2 张（对比）" : `${n} 张`}</div>
+              <div className="mt-0.5 inst-mono text-[12px] text-muted-foreground">{summaryMeta}</div>
+            </div>
+            <div>
+              <button type="button" onClick={handleGenerate} disabled={!prompt.trim()} className="btn-go">生成</button>
+              <button type="button" onClick={() => setShowGuide((v) => !v)} aria-expanded={showGuide}
+                className="inst-label mt-2 flex h-8 w-full items-center justify-center transition-colors hover:text-foreground">{showGuide ? "收起须知" : "创作须知"}</button>
+            </div>
+          </div>
         </div>
+        {showGuide && <div className="animate-fade-in border-t border-border/70 px-5 py-4"><PromptGuide /></div>}
       </div>
       <TaskList
         tasks={tasks}

@@ -40,6 +40,8 @@ export type GenerateOptionsProps = {
   bananaOptions?: React.ReactNode;
   promptEmpty: boolean; onGenerate: () => void;
   bananaSvgLayer?: boolean;
+  /** 三栏控制台把「汇总 + 生成」放到右栏时，由外部渲染，中栏不重复。 */
+  hideAction?: boolean;
 };
 
 function GenerateOptionsImpl({
@@ -62,6 +64,7 @@ function GenerateOptionsImpl({
   bananaOptions,
   promptEmpty, onGenerate,
   bananaSvgLayer = false,
+  hideAction = false,
 }: GenerateOptionsProps): React.ReactElement {
   const selectable = React.useMemo(
     () => selectableModelsFor(models, mode, outputFormat),
@@ -360,20 +363,22 @@ function GenerateOptionsImpl({
       )}
 
       {/* 汇总 + 生成 */}
-      <div className="flex flex-col gap-3 border-t border-dashed border-border/70 pt-3">
-        <div>
-          <div className="inst-label">本次</div>
-          <div className="mt-1.5 inst-mono text-[15px] leading-relaxed text-foreground">
-            {compareMode ? "2 张（对比）" : `${n} 张`}
+      {!hideAction && (
+        <div className="flex flex-col gap-3 border-t border-dashed border-border/70 pt-3">
+          <div>
+            <div className="inst-label">本次</div>
+            <div className="mt-1.5 inst-mono text-[15px] leading-relaxed text-foreground">
+              {compareMode ? "2 张（对比）" : `${n} 张`}
+            </div>
+            <div className="mt-0.5 inst-mono text-[12px] text-muted-foreground">
+              {`${mode === "banana" && bananaSvgLayer ? "1K" : quality.toUpperCase()} · ${sizeLabel}`}
+            </div>
           </div>
-          <div className="mt-0.5 inst-mono text-[12px] text-muted-foreground">
-            {`${mode === "banana" && bananaSvgLayer ? "1K" : quality.toUpperCase()} · ${sizeLabel}`}
-          </div>
+          <button type="button" onClick={onGenerate} disabled={promptEmpty} className="btn-go">
+            生成
+          </button>
         </div>
-        <button type="button" onClick={onGenerate} disabled={promptEmpty} className="btn-go">
-          生成
-        </button>
-      </div>
+      )}
     </div>
   );
 }

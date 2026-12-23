@@ -345,6 +345,8 @@ describe("[UI-03] Header", () => {
   it("keeps the 360px tolerant structure with min-w-0 and a hidden sm:inline subtitle", () => {
     render(<Header />);
     const header = screen.getByRole("banner");
+    expect(header.textContent).toContain("AI\u00a0IMAGE\u00a0GEN");
+    expect(header.textContent).not.toContain("\\u00a0");
     expect(header.className).toContain("min-w-0");
     expect(header.firstElementChild?.className).toContain("min-w-0");
     const subtitle = screen.getByText("智能生图");

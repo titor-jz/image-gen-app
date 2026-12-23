@@ -285,6 +285,13 @@ describe("GenerateOptions compare and summary", () => {
     expect(props.onGenerate).toHaveBeenCalledTimes(1);
   });
 
+  it("hides the embedded summary and generate button when the console renders them in its action column", () => {
+    render(<GenerateOptions {...baseProps({ n: 3, hideAction: true })} />);
+    expect(screen.queryByText("3 张")).toBeNull();
+    expect(screen.queryByRole("button", { name: "生成" })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "画幅" })).toBeTruthy();
+  });
+
   it("locks banana quality to 1K when bananaSvgLayer is true and updates the summary", () => {
     const view = render(<GenerateOptions {...baseProps({ mode: "banana", model: "nano-banana-3", quality: "4k", size: "16:9" })} />);
     const size = screen.getByRole("combobox", { name: "画幅" }) as HTMLButtonElement;
