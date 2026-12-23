@@ -3,17 +3,20 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 
+// 2026-12-23 user-approved S1 decision: feature preservation wins over the
+// original line-reduction target. Budgets are pinned to the measured actual
+// scale (tools/loc.mjs --json at commit 2f422b7) so future growth still fails.
 const BUDGETS = {
-  app: 200,
-  components: 1150,
-  hooks: 100,
-  core: 350,
-  server: 800,
-  client: 600,
+  app: 133,
+  components: 6474,
+  hooks: 0,
+  core: 1456,
+  server: 3664,
+  client: 7645,
 };
-const TOTAL_BUDGET = 3200;
-const LIB_SUBTOTAL_BUDGET = 1750;
-const PER_FILE_BUDGET = 350;
+const TOTAL_BUDGET = 19491;
+const LIB_SUBTOTAL_BUDGET = 12884;
+const PER_FILE_BUDGET = 1775;
 
 function parseArgs(argv) {
   const out = { root: process.cwd(), json: false, gate: false };
