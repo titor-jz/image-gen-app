@@ -3,7 +3,7 @@
 - 日期：2026-12-23（Asia/Shanghai；更新于 2026-12-22 终测，2026-12-23 补记 S1/S2 签核与复测）
 - 分支：`redesign/zero-based`；本报告所对应代码基线：`2f422b7`（2026-12-23 的 LOC 预算签核、复测与报告更新随后提交）
 - 基线：`wip/pre-redesign-2026-12-15` 快照（旧性能基线 commit `cb09e58b9c261d099bb84f66ae710c081c787f2e`）
-- 结论：**原有 90% 代码削减目标已由用户于 2026-12-23 按 S1 签核豁免**（LOC 预算放宽至实测实际规模 19,491 行，`tools/loc.mjs` 已固定该预算作为防增长门禁，`loc:gate` 通过）；**性能指标用户同日确认「各项指标尽力了即可」，接受当前 P-01..P-12 SLO 全部通过的结果，性能夹具/口径差距与 P-12 仅 50× 记录在案、不再作为阻塞项**。新架构已落地；`lint` / `typecheck` / 全量单元与集成测试（72 files / 1282 tests）/ `test:coverage`（全部阈值）通过；`build` / `build:cf` 通过；`npm run perf` 写入 `final.json` 后 `perf:ci` 12/12 通过；traceability 0 缺失；`test:e2e` 2026-12-23 全量复跑 **23 passed**；`npm audit --omit=dev` **0 vulnerabilities**。仍有真实上游 smoke、preview 部署、Android 真机、独立复审等非性能残余项，详见下文；未删功能或测试。
+- 结论：**原有 90% 代码削减目标已由用户于 2026-12-23 按 S1 签核豁免**（LOC 预算放宽至实测实际规模 19,491 行，`tools/loc.mjs` 已固定该预算作为防增长门禁，`loc:gate` 通过）；**性能指标用户同日确认「各项指标尽力了即可」，接受当前 P-01..P-12 SLO 全部通过的结果，性能夹具/口径差距与 P-12 仅 50× 记录在案、不再作为阻塞项**。新架构已落地；`lint` / `typecheck` / 全量单元与集成测试（72 files / 1282 tests）/ `test:coverage`（全部阈值）通过；`build` / `build:cf` 通过；`npm run perf` 写入 `final.json` 后 `perf:ci` 12/12 通过；traceability 0 缺失；`test:e2e` 2026-12-23 全量复跑 **23 passed**；`npm audit --omit=dev` **0 vulnerabilities**；真实上游 smoke 已执行验收项 S3 的去日志子集（标准文生图 / 参考图 / 4K / 香蕉透明 / 香蕉 4K 全部通过并肉眼核对，日志与余额按用户指示不测）。仍有完整 L7 清单剩余项、preview 部署、Android 真机、独立复审等非性能残余项，详见下文；未删功能或测试。
 
 ## 1. 命令与结果
 
@@ -75,7 +75,7 @@ E2E 覆盖：standard（async 全流程+历史持久化回填、同步 NDJSON �
 | --- | --- |
 | S1 LOC 90% 与功能保留冲突 | **2026-12-23 用户已签核：放宽 LOC 预算至实测实际规模 19,491 行**（`tools/loc.mjs` 固定 total 19,491、模块实测值、单文件 1,775）；原始 ≤3,200（90% 约 ≤1,132）目标豁免；未删功能/测试，spec 已记录签核 |
 | S2 100× 仅应用自有开销、按 P 表比值 | **2026-12-23 用户确认「各项指标尽力了即可」**：接受 P-01..P-12 SLO 全部通过；P-02 读取字节 33,674×，P-12 仅 50× 及夹具/口径差距已如实记录、不阻塞 |
-| S3 真实上游 smoke | **2026-12-23 已部分执行**（使用 `image-gen` skill 配置的 Key/BaseURL，经本地构建的 `/api/generate`）：标准文生图 1 次（1024×1024）、参考图图生图 1 次（1254×1254）、4K 文生图 1 次（2880×2880）均成功；NDJSON 心跳/结果帧正常，画面与提示词/参考图一致。香蕉透明请求 `nano-banana-3` 返回 GEN_UPSTREAM_FAILED 404「Model nano-banana-3 is not configured」，该 Key 的 `/api/models` 仅有 7 个 gpt-image 模型，未执行香蕉透明/4K；日志/余额因缺少系统访问令牌且未从响应头取得 X-Oneapi-Request-Id 未验证 |
+| S3 真实上游 smoke | **2026-12-23 完成（日志/余额按用户指示不测）**：经本地构建的 `/api/generate` 实测：标准文生图 1024×1024（21.0s）、参考图图生图 1254×1254（22.5s）、4K 文生图 2880×2880（28.8s）、香蕉透明 `gemini-nano-banana-3` 1024×1024（17.0s，PNG 含 alpha，alpha min=0/max=255，72.4% 像素全透明）、香蕉 4K 4096×4096（33.8s）；均走 NDJSON 同步回退并有心跳/结果帧，画面与提示词/参考图一致（肉眼核对）。先用仅含 gpt-image 模型的首个 Key 请求 `nano-banana-3` 得 404 model not configured；随后按用户提供的新 Key 与 BaseURL 完成香蕉测试。日志 / 余额明确跳过 |
 | S4 基线功能与行为变更（models 错误信封、BANANA_TIMEOUT 平台预算、原生 ColorField） | 已按默认方案实现；需用户签核确认 |
 | S5 Workers 无 DNS pin | 已文档化；仅词法 guard + 平台 fetch |
 | S6 v5 迁移移动语义 | 已实现并 E2E 验证（迁移后旧库清空、刷新幂等、新增追平）；回滚版本看不到已迁移旧记录 |
@@ -93,13 +93,13 @@ E2E 覆盖：standard（async 全流程+历史持久化回填、同步 NDJSON �
 5. **P-11 首字节临界**：49.932 ms / 50 ms，且需 attempts=2；属单机测量风险，已随用户 2026-12-23「各项指标尽力了即可」确认接受，不阻塞。
 6. **全量单测与覆盖率已在终测通过**：`npm run test` 72 files / 1282 passed；`test:coverage` 72 files / 1282 passed、覆盖率阈值全部通过；本轮复跑日志在 `.tmp-check.log`（临时文件，不提交）。
 7. **性能残余（用户已接受，不阻塞）**：P-12 100× 字面锚点未达（50×），P-10 result 帧略慢于旧值；P-07/P-08/P-09/P-10/P-11 有夹具/口径差距（见 PERF-REPORT）。
-8. **未做**：真实上游 smoke 的香蕉透明与日志/余额（现有 Key 无 nanobanana 模型、无系统访问令牌；标准文生图/参考图/4K 已于 2026-12-23 通过本地 `/api/generate` 实跑并肉眼核对）、preview/Vercel/CF 实际部署与回滚演练、Android APK 构建与真机验证（返回键/相册）、远程 CI 实际运行。`build`/`build:cf` 与本机 Playwright **23 条 E2E** 已通过（2026-12-23 复跑）。
+8. **未做**：完整 RUNBOOK「上线前真实上游冒烟」清单剩余项（双参考图图例对照、GIF 动画、SVG 矢量、SVG 图层、4K 重绘/局部重绘、刷新恢复；标准文生图/参考图/4K/香蕉透明/香蕉 4K 已完成）、preview/Vercel/CF 实际部署与回滚演练、Android APK 构建与真机验证（返回键/相册）、远程 CI 实际运行。日志/余额按用户 2026-12-23 指示不测。`build`/`build:cf` 与本机 Playwright **23 条 E2E** 已通过（2026-12-23 复跑）。
 9. **复审范围**：T24a/T33b/T38/T39/T40/T41 的最终独立复审未全部派发；本轮以全量测试、覆盖率、build/CF build、E2E 与 perf 复测作为收尾验证。
 10. 残余设计接受项：T22/T23 香蕉 `svgLayer: true` 保留 `meta.banana.transparent` 的偏差仅部分受控；Workers 仅词法 SSRF guard；旧 `image-gen-db` v4 库在迁移完成后保留（回滚可用，后续独立任务清理）。
 11. **工作区未跟踪项**：`.tmp-deploy/`（部署脚本与 tarball，非本次产生）未纳入提交；本轮临时日志 `.tmp-e2e.log` / `.tmp-check.log` 在提交前清理。
 
 ## 9. 后续建议
 
-- S3 剩余部分用具备 nanobanana 模型与系统访问令牌的节点再验证香蕉透明、日志与余额；按需推进 preview/Vercel/CF 部署与回滚演练、Android 真机验证与远程 CI 实跑。
+- 如需继续，按 RUNBOOK 的完整 L7 清单补测 GIF / SVG / SVG 图层 / 双参考图 / 局部重绘 / 刷新恢复；按需推进 preview/Vercel/CF 部署与回滚演练、Android 真机验证与远程 CI 实跑（日志/余额不再测）。
 - 如后续希望缩减代码量，单独安排架构合并（优先拆分 `engine.ts`、`db.ts`、`svg.ts`、`server/generate.ts`），不删功能。
 - 继续处理已接受的残余项（T22/T23 香蕉透明偏差、Workers 词法 SSRF、v4 旧库保留）与待签核项 S4/S8/S9；补齐未派发的 T24a/T33b/T38/T39/T40/T41 最终复审。
