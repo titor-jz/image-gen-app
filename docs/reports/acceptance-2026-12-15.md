@@ -20,8 +20,8 @@
 | `npm run build` | 0 | Next 16.5.3 Turbopack 编译 + TS 通过；路由 `/`、`/_not-found`、`/api/[[...path]]`、`/banana-probe`、`/manifest.webmanifest` |
 | `npm run build:cf` | 0 | OpenNext 1.20.2 / @opennextjs/aws 4.1.0 生成 `.open-next/worker.js`；仅有 Windows 兼容告警与 workerd `compatibility_date: 2024-12-30` 提示 |
 | `npm run test:e2e` | 0 | 2026-12-23 全量复跑 **23 passed (45.1s)**；前一日首次运行的 `relay-migration.spec.ts:74` 时序 flake（超时快照显示「共 1 条」，定向重试通过）未再复现 |
-| GitHub Actions CI（PR #1，`dadbc1c`） | success | run 51265162868 通过；此前 51262613279 因 `tests/helpers/engine.ts` 的 `waitFor` 固定 50 次 tick 在 CI 负载下超时失败，已改为 2s 实时截止时间。后续 `f249dad` 触发的 CI run 需在 GitHub Actions 页面确认最终结果 |
-| GitHub Actions Android APK（`workflow_dispatch`，`92fab04`） | success | run 51262816336 产出 Debug + Release APK：`app-debug.apk` 5,505,250 bytes、`app-release.apk` 4,158,057 bytes；修复 `data-extraction-rules.xml` / `backup-rules.xml` 连字符资源名不合法导致的 Gradle `mergeDebugResources` 失败。2026-12-23 后续两次 PR run 因共享 runner 访问 Maven Central 返回 `429 Too Many Requests` 失败（非代码问题），已在 `android-apk.yml` 加 `setup-java cache: gradle` 与失败后 sleep 20s 重试一次 |
+| GitHub Actions CI（PR #1，`843c48a`） | success | run 51296018532 通过（`f249dad` 的 run 51290514460 仅因 review 修复新增 64 行触发 `loc:gate` 失败，已按 `f249dad` 实测刷新预算并补文档；`843c48a` 重跑 check + build + build:cf + e2e 全绿）；更早 51262613279 因 `tests/helpers/engine.ts` 的 `waitFor` 固定 50 次 tick 在 CI 负载下超时失败，已改为 2s 实时截止时间 |
+| GitHub Actions Android APK（`workflow_dispatch`，`92fab04`） | success | run 51262816336 产出 Debug + Release APK：`app-debug.apk` 5,505,250 bytes、`app-release.apk` 4,158,057 bytes；修复 `data-extraction-rules.xml` / `backup-rules.xml` 连字符资源名不合法导致的 Gradle `mergeDebugResources` 失败。2026-12-23 后续两次 PR run 因共享 runner 访问 Maven Central 返回 `429 Too Many Requests` 失败（非代码问题），已在 `android-apk.yml` 加 `setup-java cache: gradle` 与失败后 sleep 20s 重试一次；`f249dad` 的 PR run 51290514473、`843c48a` 的 PR run 51296018309 与 workflow_dispatch run 51290724393 均已 success |
 | `npm run perf` | 0 | 在 e2e 结束后重跑通过，串行实测 P-01..P-12 写入 `docs/reports/perf/final.json`（2026-12-22T15:57:20Z @ `efc2c5f`）；此前一次与并行负载重叠的运行 P-11 首字节 55.76 ms 失败，重跑 attempts=2 通过 |
 | `npm run perf:ci` | 0 | `perf:ci PASS (12 metrics, thresholds from Spec §7.2)` |
 | `npm audit --omit=dev` | 0 | **0 vulnerabilities**（prod 52 dependencies）；上轮记录的 undici 6 漏洞在当前 lockfile 已不再命中 |
@@ -103,14 +103,14 @@ E2E 覆盖：standard（async 全流程+历史持久化回填、同步 NDJSON �
 
 ## 9. 后续建议
 
-- 部署后续：最新版已部署（`f249dad`，`NEXT_PUBLIC_ORIGINAL_MAX_MB=20` 已内联），不要随手运行 `npm run deploy:cf`（`wrangler.jsonc` 仍保留 custom_domain，可能把 Worker 重新绑回域名）；公网延迟仍受 Cloudflare Tunnel lax/sjc 线路抖动影响，直连 VPS HTTPS 已被云商拦截（未备案域名 80/443 不可用），需换线路/域名备案/其他接入方案后再测公网；路径稳定后用真实手机/桌面复测 9MB 参考图 + 自动压缩；敏感凭据保持在仓库外，建议修改曾暴露的 root 密码。
+- 部署后续：最新版已部署（`f249dad`，`NEXT_PUBLIC_ORIGINAL_MAX_MB=20` 已内联；`843c48a` 仅文档与 LOC 预算注释，无需重部署 Web），不要随手运行 `npm run deploy:cf`（`wrangler.jsonc` 仍保留 custom_domain，可能把 Worker 重新绑回域名）；公网延迟仍受 Cloudflare Tunnel lax/sjc 线路抖动影响，直连 VPS HTTPS 已被云商拦截（未备案域名 80/443 不可用），需换线路/域名备案/其他接入方案后再测公网；路径稳定后用真实手机/桌面复测 9MB 参考图 + 自动压缩；敏感凭据保持在仓库外，建议修改曾暴露的 root 密码。
 - 如需继续，按 RUNBOOK 的完整 L7 清单补测 GIF / SVG / SVG 图层 / 双参考图 / 局部重绘 / 刷新恢复；Android APK 已可构建，按需推进真机验证（返回键/相册；日志/余额不再测）。
 - 如后续希望缩减代码量，单独安排架构合并（优先拆分 `engine.ts`、`db.ts`、`svg.ts`、`server/generate.ts`），不删功能。
 - 继续处理已接受的残余项（T22/T23 香蕉透明偏差、Workers 词法 SSRF、v4 旧库保留）与待签核项 S4/S8/S9；补齐未派发的 T24a/T33b/T38/T39/T40/T41 最终复审。
 
 ## 10. 部署现状（2026-12-23 迁移后）
 
-- 线上地址 `https://ineedjz.us.ci`，测试地址 `https://vps.ineedjz.us.ci`；VPS + Cloudflare named tunnel（`cloudflared-image-gen` 当前 `--protocol http2`），systemd 服务 `image-gen`（监听 `127.0.0.1:3000`）与 `cloudflared-image-gen` 均为 active。
+- 线上地址 `https://ineedjz.us.ci`，测试地址 `https://vps.ineedjz.us.ci`；VPS + Cloudflare named tunnel（`cloudflared-image-gen` 当前 `--protocol http2`），systemd 服务 `image-gen`（监听 `127.0.0.1:3000`）与 `cloudflared-image-gen` 均为 active。2026-12-23 16:38 重新部署后本机 curl 200（约 0.009s）；公网直连实验（临时 A 记录、nginx/certbot、443 SNI、8443）已全部回滚，Cloudflare DNS 仅保留两条指向 Tunnel 的 CNAME。
 - VPS 上部署的是重构版 Web 构建（构建对应提交 `f249dad`）；应用目录 `/opt/image-gen-app`，上一版保留在 `/opt/image-gen-app.prev`。部署压缩包必须带顶层目录（`git archive --prefix=image-gen/`），否则部署脚本的 `--strip-components=1` 会破坏目录结构。
 - 生产环境变量（`/etc/image-gen.env`）为 `NODE_OPTIONS=--max-old-space-size=1400`、`GEN_TIMEOUT_MS=240000`、`BANANA_TIMEOUT_MS=240000`、`GEN_MAX_BODY_MB=80`、`TASK_CONTENT_MAX_BYTES=104857600`、`NEXT_PUBLIC_ORIGINAL_MAX_MB=20`（构建期已生效）。
 - GitHub 分支 `redesign/zero-based` 已推送，草稿 PR #1 已开；PR CI 与 workflow_dispatch Android APK 均通过，release APK 为最新重构版 WebView 壳（Web 资源经 cap sync），debug/release artifacts 在对应 run 可下载。
