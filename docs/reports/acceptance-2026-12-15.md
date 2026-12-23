@@ -1,9 +1,9 @@
 # 验收报告（2026-12-15 zero-based redesign）
 
-- 日期：2026-12-23（Asia/Shanghai；更新于 2026-12-22 终测，2026-12-23 补记 S1/S2 签核、复测、上游 smoke 与部署迁移）
-- 分支：`redesign/zero-based`；本报告所对应代码基线：`2f422b7`（2026-12-23 的 LOC 预算签核、复测与报告更新随后提交）
+- 日期：2026-12-23（Asia/Shanghai；更新于 2026-12-22 终测，2026-12-23 补记 S1/S2 签核、复测、上游 smoke、最新版 VPS 部署与 9MB 验证、远程 CI/Android 构建）
+- 分支：`redesign/zero-based`；本报告所对应代码基线：`dadbc1c`（VPS Web 构建对应 `5814217`，其后提交仅为测试辅助、Android 资源重命名与文档）
 - 基线：`wip/pre-redesign-2026-12-15` 快照（旧性能基线 commit `cb09e58b9c261d099bb84f66ae710c081c787f2e`）
-- 结论：**原有 90% 代码削减目标已由用户于 2026-12-23 按 S1 签核豁免**（LOC 预算放宽至实测实际规模 19,491 行，`tools/loc.mjs` 已固定该预算作为防增长门禁，`loc:gate` 通过）；**性能指标用户同日确认「各项指标尽力了即可」，接受当前 P-01..P-12 SLO 全部通过的结果，性能夹具/口径差距与 P-12 仅 50× 记录在案、不再作为阻塞项**。新架构已落地；`lint` / `typecheck` / 全量单元与集成测试（72 files / 1282 tests）/ `test:coverage`（全部阈值）通过；`build` / `build:cf` 通过；`npm run perf` 写入 `final.json` 后 `perf:ci` 12/12 通过；traceability 0 缺失；`test:e2e` 2026-12-23 全量复跑 **23 passed**；`npm audit --omit=dev` **0 vulnerabilities**；真实上游 smoke 已执行验收项 S3 的去日志子集（标准文生图 / 参考图 / 4K / 香蕉透明 / 香蕉 4K 全部通过并肉眼核对，日志与余额按用户指示不测）。部署已于 2026-12-23 迁移到 VPS + Cloudflare named tunnel，但线上仍为较旧提交 `49b805a`，最新重构版本尚未部署。仍有完整 L7 清单剩余项、最新版本部署与 4MB 前端上传限制、Android 真机、独立复审等非性能残余项，详见下文；未删功能或测试。
+- 结论：**原有 90% 代码削减目标已由用户于 2026-12-23 按 S1 签核豁免**（LOC 预算放宽至实测实际规模 19,491 行，`tools/loc.mjs` 已固定该预算作为防增长门禁，`loc:gate` 通过）；**性能指标用户同日确认「各项指标尽力了即可」，接受当前 P-01..P-12 SLO 全部通过的结果，性能夹具/口径差距与 P-12 仅 50× 记录在案、不再作为阻塞项**。新架构已落地；`lint` / `typecheck` / 全量单元与集成测试（72 files / 1282 tests）/ `test:coverage`（全部阈值）通过；`build` / `build:cf` 通过；`npm run perf` 写入 `final.json` 后 `perf:ci` 12/12 通过；traceability 0 缺失；`test:e2e` 2026-12-23 全量复跑 **23 passed**；`npm audit --omit=dev` **0 vulnerabilities**；真实上游 smoke 已执行验收项 S3 的去日志子集（标准文生图 / 参考图 / 4K / 香蕉透明 / 香蕉 4K 全部通过并肉眼核对，日志与余额按用户指示不测）。最新重构版本已部署到 VPS（`NEXT_PUBLIC_ORIGINAL_MAX_MB=20` 构建期内联），9MB 参考图 + 自动压缩经 SSH 转发到部署版 Playwright 实测成功（30.4s、1254×1254）；公网 Cloudflare Tunnel 路径在本机仍慢/抖动（TTFB 2–15s 或 40s 超时），未完成公网端到端验证。GitHub Actions 远程 CI 与 Android APK（debug + release）构建通过。仍有完整 L7 清单剩余项、公网路径网络排查、Android 真机、独立复审等非性能残余项，详见下文；未删功能或测试。
 
 ## 1. 命令与结果
 
@@ -20,6 +20,8 @@
 | `npm run build` | 0 | Next 16.5.3 Turbopack 编译 + TS 通过；路由 `/`、`/_not-found`、`/api/[[...path]]`、`/banana-probe`、`/manifest.webmanifest` |
 | `npm run build:cf` | 0 | OpenNext 1.20.2 / @opennextjs/aws 4.1.0 生成 `.open-next/worker.js`；仅有 Windows 兼容告警与 workerd `compatibility_date: 2024-12-30` 提示 |
 | `npm run test:e2e` | 0 | 2026-12-23 全量复跑 **23 passed (45.1s)**；前一日首次运行的 `relay-migration.spec.ts:74` 时序 flake（超时快照显示「共 1 条」，定向重试通过）未再复现 |
+| GitHub Actions CI（PR #1，`dadbc1c`） | success | run 51265162868 通过；此前 51262613279 因 `tests/helpers/engine.ts` 的 `waitFor` 固定 50 次 tick 在 CI 负载下超时失败，已改为 2s 实时截止时间 |
+| GitHub Actions Android APK（`workflow_dispatch`，`92fab04`） | success | run 51262816336 产出 Debug + Release APK：`app-debug.apk` 5,505,250 bytes、`app-release.apk` 4,158,057 bytes；修复 `data-extraction-rules.xml` / `backup-rules.xml` 连字符资源名不合法导致的 Gradle `mergeDebugResources` 失败 |
 | `npm run perf` | 0 | 在 e2e 结束后重跑通过，串行实测 P-01..P-12 写入 `docs/reports/perf/final.json`（2026-12-22T15:57:20Z @ `efc2c5f`）；此前一次与并行负载重叠的运行 P-11 首字节 55.76 ms 失败，重跑 attempts=2 通过 |
 | `npm run perf:ci` | 0 | `perf:ci PASS (12 metrics, thresholds from Spec §7.2)` |
 | `npm audit --omit=dev` | 0 | **0 vulnerabilities**（prod 52 dependencies）；上轮记录的 undici 6 漏洞在当前 lockfile 已不再命中 |
@@ -93,23 +95,24 @@ E2E 覆盖：standard（async 全流程+历史持久化回填、同步 NDJSON �
 5. **P-11 首字节临界**：49.932 ms / 50 ms，且需 attempts=2；属单机测量风险，已随用户 2026-12-23「各项指标尽力了即可」确认接受，不阻塞。
 6. **全量单测与覆盖率已在终测通过**：`npm run test` 72 files / 1282 passed；`test:coverage` 72 files / 1282 passed、覆盖率阈值全部通过；本轮复跑日志在 `.tmp-check.log`（临时文件，不提交）。
 7. **性能残余（用户已接受，不阻塞）**：P-12 100× 字面锚点未达（50×），P-10 result 帧略慢于旧值；P-07/P-08/P-09/P-10/P-11 有夹具/口径差距（见 PERF-REPORT）。
-8. **未做**：完整 RUNBOOK「上线前真实上游冒烟」清单剩余项（双参考图图例对照、GIF 动画、SVG 矢量、SVG 图层、4K 重绘/局部重绘、刷新恢复；标准文生图/参考图/4K/香蕉透明/香蕉 4K 已完成）、Android APK 构建与真机验证（返回键/相册）、远程 CI 实际运行。日志/余额按用户 2026-12-23 指示不测。`build`/`build:cf` 与本机 Playwright **23 条 E2E** 已通过（2026-12-23 复跑）。
-9. **复审范围**：T24a/T33b/T38/T39/T40/T41 的最终独立复审未全部派发；本轮以全量测试、覆盖率、build/CF build、E2E 与 perf 复测作为收尾验证。
+8. **未做**：完整 RUNBOOK「上线前真实上游冒烟」清单剩余项（双参考图图例对照、GIF 动画、SVG 矢量、SVG 图层、4K 重绘/局部重绘、刷新恢复；标准文生图/参考图/4K/香蕉透明/香蕉 4K 已完成）；Android APK 构建**已通过**（CI debug + release artifacts），真机验证（返回键/相册）仍未做；远程 CI **已实跑通过**。日志/余额按用户 2026-12-23 指示不测。`build`/`build:cf` 与本机 Playwright **23 条 E2E** 已通过（2026-12-23 复跑）。
+9. **复审范围**：T24a/T33b/T38/T39/T40/T41 的最终独立复审未全部完成（部分复审子代理因上下文耗尽未回传结论）；本轮以全量测试、覆盖率、build/CF build、E2E 与 perf 复测作为收尾验证。
 10. 残余设计接受项：T22/T23 香蕉 `svgLayer: true` 保留 `meta.banana.transparent` 的偏差仅部分受控；Workers 仅词法 SSRF guard；旧 `image-gen-db` v4 库在迁移完成后保留（回滚可用，后续独立任务清理）。
 11. **工作区未跟踪项**：`.tmp-deploy/`（部署脚本与 tarball，非本次产生）未纳入提交；本轮临时日志 `.tmp-e2e.log` / `.tmp-check.log` 在提交前清理。
-12. **部署与 4MB 上传限制（2026-12-23 迁移后）**：线上已改为 VPS + Cloudflare named tunnel（旧 Cloudflare Worker 的 custom domain 已移除；阶段验证见 §10），但线上代码仍是旧提交 `49b805a`，仓库 HEAD 尚未部署。前端客户端仍有 4MB 上限（`lib/client/reference-input.ts:7,58-60`、`lib/client/images.ts:51,502-506,554-556`），生产 `/etc/image-gen.env` 只放宽了服务端 `GEN_MAX_BODY_MB=80` 且未设置 `NEXT_PUBLIC_ORIGINAL_MAX_MB`；`NEXT_PUBLIC_*` 是构建期内联，必须重新构建。用户反馈的「9MB 参考图 + 自动压缩」端到端真实生成仍未验证通过；最新代码部署后需重测并排查是否仍有 `network error`（VPS 正常但 Cloudflare 边缘曾间歇卡顿）。
+12. **最新版部署、9MB 验证与公网 Tunnel 限制（2026-12-23）**：最新重构版已部署到 VPS `/opt/image-gen-app`（旧版保留在 `/opt/image-gen-app.prev` 可回滚）；`/etc/image-gen.env` 已加入 `NEXT_PUBLIC_ORIGINAL_MAX_MB=20` 并在 build 前加载。首次部署因环境含 `NODE_ENV=production` 导致 `npm ci` 跳过 devDependencies、Next 构建报找不到 `@tailwindcss/postcss`，改为 `npm ci --include=dev` 后成功。经本地 SSH 转发（`127.0.0.1:3200 → VPS 127.0.0.1:3000`）运行部署版 Playwright：9MB 参考图（9,828,045 bytes）+「自动压缩」上传无报错，生成成功（30.4s、1 张 1254×1254），服务端 journal 无错误。公网经 Cloudflare Tunnel 路径从测试机 `curl` 首页 TTFB 2.2–14.3s 且多次 40s 超时，Playwright 导航 domcontentloaded 46s 后等 120s 仍未出现「生成」按钮，未能完成公网端到端；Tunnel 连接位于 lax/sjc，客户端模型目录 8s 超时 abort 导致服务端记录 `GEN_UPSTREAM_NETWORK 502` 于 `/api/models`。已测试 Tunnel QUIC 协议（部分请求 2–3s，但仍连接失败与超时）并回滚为 `--protocol http2`。需网络侧方案（直连 VPS HTTPS 或调整线路）后再用移动/桌面复测公网体验。
 
 ## 9. 后续建议
 
-- 部署后续：用户确认后把最新重构版本部署到 VPS，先确定前端参考图上限（`NEXT_PUBLIC_ORIGINAL_MAX_MB`，服务端已是 80MB、Cloudflare 请求体上限约 100MB，建议先定一个安全值如 20MB 并重新 build），再用 9MB 参考图 + 自动压缩验证生成；不要随手运行 `npm run deploy:cf`（`wrangler.jsonc` 仍保留 custom_domain，可能把 Worker 重新绑回域名）；敏感凭据保持在仓库外，建议修改曾暴露的 root 密码。
-- 如需继续，按 RUNBOOK 的完整 L7 清单补测 GIF / SVG / SVG 图层 / 双参考图 / 局部重绘 / 刷新恢复；按需推进 Android 真机验证与远程 CI 实跑（日志/余额不再测）。
+- 部署后续：最新版已部署（`NEXT_PUBLIC_ORIGINAL_MAX_MB=20` 已内联），不要随手运行 `npm run deploy:cf`（`wrangler.jsonc` 仍保留 custom_domain，可能把 Worker 重新绑回域名）；优先排查公网路径延迟（Cloudflare Tunnel lax/sjc 抖动）并评估直连 VPS HTTPS 方案，路径稳定后用真实手机/桌面复测 9MB 参考图 + 自动压缩；敏感凭据保持在仓库外，建议修改曾暴露的 root 密码。
+- 如需继续，按 RUNBOOK 的完整 L7 清单补测 GIF / SVG / SVG 图层 / 双参考图 / 局部重绘 / 刷新恢复；Android APK 已可构建，按需推进真机验证（返回键/相册；日志/余额不再测）。
 - 如后续希望缩减代码量，单独安排架构合并（优先拆分 `engine.ts`、`db.ts`、`svg.ts`、`server/generate.ts`），不删功能。
 - 继续处理已接受的残余项（T22/T23 香蕉透明偏差、Workers 词法 SSRF、v4 旧库保留）与待签核项 S4/S8/S9；补齐未派发的 T24a/T33b/T38/T39/T40/T41 最终复审。
 
 ## 10. 部署现状（2026-12-23 迁移后）
 
-- 线上地址 `https://ineedjz.us.ci`，测试地址 `https://vps.ineedjz.us.ci`；VPS + Cloudflare named tunnel，systemd 服务 `image-gen`（监听 `127.0.0.1:3000`）与 `cloudflared-image-gen` 均为 active。
-- VPS 上部署的是旧提交 `49b805a`（应用目录 `/opt/image-gen-app`）；本报告对应仓库 HEAD `19c4a4b` 之后的提交尚未部署。
-- 生产环境变量仅放宽了服务端上限（`GEN_MAX_BODY_MB=80`、`GEN_TIMEOUT_MS=240000`、`BANANA_TIMEOUT_MS=240000`、`TASK_CONTENT_MAX_BYTES=104857600`）；没有构建期 `NEXT_PUBLIC_ORIGINAL_MAX_MB`，前端仍按 4MB 默认值打包。
+- 线上地址 `https://ineedjz.us.ci`，测试地址 `https://vps.ineedjz.us.ci`；VPS + Cloudflare named tunnel（`cloudflared-image-gen` 当前 `--protocol http2`），systemd 服务 `image-gen`（监听 `127.0.0.1:3000`）与 `cloudflared-image-gen` 均为 active。
+- VPS 上部署的是重构版 Web 构建（对应提交 `5814217`，HEAD `dadbc1c` 仅多测试辅助、Android 资源重命名与文档）；应用目录 `/opt/image-gen-app`，上一版保留在 `/opt/image-gen-app.prev`。
+- 生产环境变量（`/etc/image-gen.env`）为 `NODE_OPTIONS=--max-old-space-size=1400`、`GEN_TIMEOUT_MS=240000`、`BANANA_TIMEOUT_MS=240000`、`GEN_MAX_BODY_MB=80`、`TASK_CONTENT_MAX_BYTES=104857600`、`NEXT_PUBLIC_ORIGINAL_MAX_MB=20`（构建期已生效）。
+- GitHub 分支 `redesign/zero-based` 已推送，草稿 PR #1 已开；PR CI 与 workflow_dispatch Android APK 均通过，release APK 为最新重构版 WebView 壳（Web 资源经 cap sync），debug/release artifacts 在对应 run 可下载。
 - 原 Cloudflare Worker `image-gen-app` 仍存在但已移除 `ineedjz.us.ci` 的 custom domain；仓库 `wrangler.jsonc` 仍保留 custom_domain 路由，部署前不要误运行 `npm run deploy:cf`。
-- 部署用 token、tunnel token、SSH 私钥与 root 密码均在仓库外/聊天历史中，不写入仓库；交接文档提示 root 密码曾暴露，建议轮换。临时部署产物 `.tmp-deploy/` 仍为未跟踪状态。
+- 部署用 token、tunnel token、SSH 私钥与 root 密码均在仓库外/聊天历史中，不写入仓库；交接文档提示 root 密码曾暴露，建议轮换。临时部署产物 `.tmp-deploy/`（含测试素材、APK artifacts、脚本）仍为未跟踪状态，不提交。
