@@ -119,6 +119,7 @@ export type TaskState = {
   errorCode: ErrorCode | undefined;
   viewerId: string | null;
   repaintResultId: string | null;
+  repaintReferenceId: string | null;
   relayLogResultId: string | null;
   historyOpen: boolean;
   settingsOpen: boolean;
@@ -140,6 +141,8 @@ export type TaskState = {
   closeViewer: () => void;
   openRepaint: (id: string) => void;
   closeRepaint: () => void;
+  openReferenceRepaint: (id: string) => void;
+  closeReferenceRepaint: () => void;
   openRelayLog: (id: string) => void;
   closeRelayLog: () => void;
   setHistoryOpen: (open: boolean) => void;
@@ -513,6 +516,7 @@ export const useTaskStore = create<TaskState>()(subscribeWithSelector((set, get)
   errorCode: undefined,
   viewerId: null,
   repaintResultId: null,
+  repaintReferenceId: null,
   relayLogResultId: null,
   historyOpen: false,
   settingsOpen: false,
@@ -558,6 +562,8 @@ export const useTaskStore = create<TaskState>()(subscribeWithSelector((set, get)
   closeViewer: () => set({ viewerId: null }),
   openRepaint: (id) => set({ repaintResultId: id }),
   closeRepaint: () => set({ repaintResultId: null }),
+  openReferenceRepaint: (id) => set({ repaintReferenceId: id }),
+  closeReferenceRepaint: () => set({ repaintReferenceId: null }),
   openRelayLog: (id) => set({ relayLogResultId: id }),
   closeRelayLog: () => set({ relayLogResultId: null }),
   setHistoryOpen: (open) => set({ historyOpen: open }),
@@ -703,6 +709,7 @@ export function resetStoresForTests(): void {
     errorCode: undefined,
     viewerId: null,
     repaintResultId: null,
+    repaintReferenceId: null,
     relayLogResultId: null,
     historyOpen: false,
     settingsOpen: false,

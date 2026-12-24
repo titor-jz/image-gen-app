@@ -14,6 +14,7 @@ export type ReferenceStripProps = {
   onAddFiles: (files: File[]) => void | Promise<void>;
   onRemove: (id: string) => void;
   onSetPrimary: (id: string | null) => void;
+  onRepaintReference?: () => void;
   disabled?: boolean;
   error?: string | null;
 };
@@ -37,6 +38,7 @@ export function ReferenceStrip({
   onAddFiles,
   onRemove,
   onSetPrimary,
+  onRepaintReference,
   disabled = false,
   error,
 }: ReferenceStripProps) {
@@ -161,6 +163,18 @@ export function ReferenceStrip({
             />
           </>
         )}
+
+        {onRepaintReference && references.length > 0 ? (
+          <button
+            type="button"
+            aria-label="局部重绘参考图"
+            onClick={onRepaintReference}
+            disabled={disabled}
+            className="h-8 rounded-md border border-border px-2.5 text-xs text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-40"
+          >
+            局部重绘…
+          </button>
+        ) : null}
 
         <SelectChip
           label="参考图清晰度"

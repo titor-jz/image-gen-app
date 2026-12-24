@@ -8,30 +8,35 @@ import {
   hasMaskContent, isMaskDrawing, renderMaskToPngBlob, undoMask,
   type MaskDraft,
 } from "@/lib/client/mask";
-import type { ClientResult } from "@/lib/client/state";
+import type { ClientResult, ReferenceItem } from "@/lib/client/state";
 import { useObjectUrl } from "@/lib/client/use-object-url";
 import { getErrorMessage, toApiError } from "@/lib/core/errors";
 import { drawMaskPreview, initialDimensions } from "@/components/overlays/repaint-preview";
 import { MaskCanvasEditor, type MaskEditorMode } from "./MaskCanvasEditor";
 export { drawMaskPreview };
-export type RegionRepaintDialogProps = { result: ClientResult; onClose: () => void; onSubmit: (mask: Blob, instruction: string, note: string) => Promise<void> };
+export type RegionRepaintDialogProps = {
+  result?: ClientResult;
+  reference?: ReferenceItem;
+  onClose: () => void;
+  onSubmit: (mask: Blob, instruction: string, note: string) => Promise<void>;
+};
 
 const DEFAULT_BRUSH_SIZE = 0.04;
 const chipClass = "inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40";
 const primaryClass = "inline-flex items-center gap-1.5 rounded-md bg-foreground px-3 py-1.5 text-sm font-medium text-background transition-opacity disabled:cursor-not-allowed disabled:opacity-40";
 const quietClass = "rounded-md px-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
 
-export function RegionRepaintDialog({ result, onClose, onSubmit }: RegionRepaintDialogProps) {
-  const [draft, setDraft] = React.useState<MaskDraft>(() => {
-    const size = initialDimensions(result);
-    return createMaskDraft(size.width, size.height);
-  });
+export function RegionRepaintDialog({ result, reference, onClose, onSubmit }: RegionRepaintDialogProps) {
+  const sourceSize = result
+    ? initialDimensions(result)
+    : { width: Math.max(1, reference?.width || 1024), height: Math.max(1, reference?.height || 1024) };
+  const [draft, setDraft] = React.useState<MaskDraft>(() => createMaskDraft(sourceSize.width, sourceSize.height));
   const [mode, setMode] = React.useState<MaskEditorMode>("brush");
   const [brushSize, setBrushSize] = React.useState(DEFAULT_BRUSH_SIZE);
   const [instruction, setInstruction] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const busyRef = React.useRef(false);
-  const previewUrl = useObjectUrl(result.blob);
+  const previewUrl = useObjectUrl(result?.blob ?? reference?.blob ?? null);
 
   const handleNaturalSize = React.useCallback((width: number, height: number) => {
     setDraft((current) =>
@@ -114,7 +119,7 @@ export function RegionRepaintDialog({ result, onClose, onSubmit }: RegionRepaint
         </div>
       </div>
 
-      <MaskCanvasEditor imageUrl={previewUrl ?? ""} imageAlt={result.prompt || "原图"} mode={mode}
+      <MaskCanvasEditor imageUrl={previewUrl ?? ""} imageAlt={result?.prompt || reference?.fileName || "参考图"} mode={mode}
         brushSize={brushSize} draft={draft} disabled={busy} onDraftChange={setDraft} onNaturalSize={handleNaturalSize} />
 
       <p className="text-xs text-muted-foreground" aria-live="polite">

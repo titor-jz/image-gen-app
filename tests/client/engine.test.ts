@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/core/errors";
 import { UPSCALE_PROMPT, type Engine } from "@/lib/client/engine";
 import type { ClientDb, ResultMeta } from "@/lib/client/db";
-import { useConfigStore, useTaskStore, type ClientResult } from "@/lib/client/state";
+import { useConfigStore, useTaskStore, type ClientResult, type ReferenceItem } from "@/lib/client/state";
 import {
   NOW,
   PNG_BASE64,
@@ -443,6 +443,54 @@ describe("repaint", () => {
     expect(h.http.calls).toHaveLength(0);
     expect(h.engine.getState().tasks).toHaveLength(0);
     expect(await h.db.listActiveInFlight(90_000, h.now())).toHaveLength(0);
+  });
+
+  it("[EDIT-07] repaintReference sends a reference image plus mask via the active banana node", async () => {
+    const h = await bananaEngineHarness();
+    expect(useConfigStore.getState().activeId).toBe("node-b");
+    h.http.on("POST", "/api/generate", () => ndjsonResponse([resultFrame("rq-ref")]));
+    const reference: ReferenceItem = {
+      id: "ref-1", label: 1,
+      blob: new Blob([new Uint8Array([7, 8, 9])], { type: "image/png" }),
+      mime: "image/png", width: 600, height: 400, sha256: "a".repeat(64),
+      previewUrl: "blob:ref-1", fileName: "参考图.png",
+    };
+    await h.engine.repaintReference({ reference, model: "nano-banana-3", mask: maskA, instruction: " 把衣服换成蓝色 " });
+    expect(h.http.count("POST", "/api/generate")).toBe(1);
+    const post = h.http.calls.find((call) => call.method === "POST")!;
+    expect(post.headers.get("x-api-key")).toBe("sk-b-secret");
+    const form = formOf(post);
+    const meta = metaOf(form);
+    expect(meta.prompt).toBe("把衣服换成蓝色");
+    expect(meta.mode).toBe("banana");
+    expect(meta.quality).toBe("1k");
+    expect(meta.banana).toEqual({ transparent: false, svgLayer: false });
+    const images = form.getAll("image") as File[];
+    expect(images).toHaveLength(1);
+    expect(new Uint8Array(await images[0].arrayBuffer())).toEqual(new Uint8Array(await reference.blob.arrayBuffer()));
+    const masks = form.getAll("mask") as File[];
+    expect(masks).toHaveLength(1);
+    expect(new Uint8Array(await masks[0].arrayBuffer())).toEqual(new Uint8Array(await maskA.arrayBuffer()));
+    const made = h.engine.getState().results[0];
+    expect(made.id).not.toBe(reference.id);
+    expect(made.prompt).toBe("参考图.png");
+    expect(h.engine.getState().tasks[0].node?.id).toBe("node-b");
+  });
+
+  it("[EDIT-08] repaintReference refuses a missing key or non-full model before fetch", async () => {
+    const h = await bananaEngineHarness();
+    const reference: ReferenceItem = {
+      id: "ref-2", label: 1, blob: new Blob([new Uint8Array([1])], { type: "image/png" }),
+      mime: "image/png", width: 100, height: 100, sha256: "b".repeat(64), previewUrl: "blob:ref-2", fileName: "r.png",
+    };
+    await expect(h.engine.repaintReference({ reference, model: "nano-banana-2", mask: maskA, instruction: "x" }))
+      .rejects.toMatchObject({ code: "REQ_BAD_FORMAT" });
+    const profiles = useConfigStore.getState().profiles.map((profile) => profile.id === "node-b" ? { ...profile, apiKey: "   " } : profile);
+    useConfigStore.setState({ profiles });
+    await expect(h.engine.repaintReference({ reference, model: "nano-banana-3", mask: maskA, instruction: "x" }))
+      .rejects.toMatchObject({ code: "AUTH_MISSING_KEY" });
+    expect(h.http.calls).toHaveLength(0);
+    expect(h.engine.getState().tasks).toHaveLength(0);
   });
 
   it("[ENG-12] repaint requestKey includes the mask sha256 and instruction", async () => {

@@ -7,6 +7,7 @@ import { GenerateOptions, type GenerateOptionsProps } from "@/components/input/G
 import { PromptEditor } from "@/components/input/PromptEditor";
 import { PromptGuide } from "@/components/input/PromptGuide";
 import { ReferenceStrip } from "@/components/input/ReferenceStrip";
+import { ReferenceRepaintPicker } from "@/components/overlays/ReferenceRepaintPicker";
 import { TaskList } from "@/components/results/TaskList";
 import {
   capabilitySummary,
@@ -135,6 +136,7 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
   const [capVersion, setCapVersion] = useState(0);
   const [probeState, setProbeState] = useState<"idle" | "confirm" | "running">("idle");
   const [showGuide, setShowGuide] = useState(false);
+  const [referenceRepaintOpen, setReferenceRepaintOpen] = useState(false);
   const probeAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -413,6 +415,7 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
   const sizeLabel = SIZES.find((item) => item.value === size)?.label ?? size;
 
   const summaryMeta = `${mode === "banana" && bananaSvgLayer ? "1K" : quality.toUpperCase()} · ${sizeLabel}`;
+  const canRepaintReference = mode === "banana" && bananaTier === "full" && Boolean(activeProfile?.apiKey.trim());
   return (
     <div className="animate-fade-up">
       <div
@@ -427,7 +430,8 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
             <PromptEditor value={prompt} onChange={setPrompt} onSubmit={handleGenerate} references={editorReferences}
               onOptimize={() => void handleOptimize()} optimizeLoading={optimizeLoading} onPasteImage={handlePasteImage} />
             <ReferenceStrip references={references} primaryId={primaryRefId} refQuality={refQuality}
-              onRefQualityChange={setRefQuality} onAddFiles={handleAddFiles} onRemove={handleRemoveReference} onSetPrimary={setPrimaryRef} />
+              onRefQualityChange={setRefQuality} onAddFiles={handleAddFiles} onRemove={handleRemoveReference} onSetPrimary={setPrimaryRef}
+              onRepaintReference={canRepaintReference ? () => setReferenceRepaintOpen(true) : undefined} />
           </div>
           {/* ── 2 · 参数 ── */}
           <div className="min-w-0 border-t border-border/70 p-5 lg:border-t-0 lg:border-l">
@@ -457,6 +461,13 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
         </div>
         {showGuide && <div className="animate-fade-in border-t border-border/70 px-5 py-4"><PromptGuide /></div>}
       </div>
+      <ReferenceRepaintPicker
+        open={referenceRepaintOpen}
+        references={references}
+        onClose={() => setReferenceRepaintOpen(false)}
+        onPick={(id) => { setReferenceRepaintOpen(false); useTaskStore.getState().openReferenceRepaint(id); }}
+        onAddFiles={handleAddFiles}
+      />
       <TaskList
         tasks={tasks}
         onCancelTask={(id) => runtime.engine!.cancelTask(id)}

@@ -16,7 +16,7 @@ import type {
 } from "@/lib/client/db";
 import { base64ToBlob, createThumbnail, extOf, imageDims, imageHasAlpha, sha256Hex } from "@/lib/client/images";
 import { paintQualityFor } from "@/lib/client/mask";
-import { useConfigStore, whenHydrated, type ClientResult, type GenTask, type GenTaskStatus } from "@/lib/client/state";
+import { useConfigStore, whenHydrated, type ClientResult, type GenTask, type GenTaskStatus, type ReferenceItem } from "@/lib/client/state";
 import { capabilityKey, type ClientStorage } from "@/lib/client/storage";
 import { observeSizeOutcome, rememberAsyncCapability, shouldSkipAsync } from "@/lib/client/capabilities";
 import {
@@ -96,9 +96,18 @@ export type EngineCore = {
   dispose(): void;
 };
 
+export type ReferenceRepaintInput = {
+  reference: Pick<ReferenceItem, "id" | "blob" | "mime" | "width" | "height" | "fileName">;
+  model: string;
+  mask: Blob;
+  instruction: string;
+  note?: string;
+};
+
 export type Engine = EngineCore & {
   upscale(resultId: string): Promise<void>;
   repaint(resultId: string, maskBlob: Blob, instruction: string, note?: string): Promise<void>;
+  repaintReference(input: ReferenceRepaintInput): Promise<void>;
   removeResult(resultId: string): void;
 };
 
@@ -1498,13 +1507,13 @@ function buildEngine(deps: EngineDeps): Engine {
 
   async function runDerived(
     kind: "upscale" | "repaint",
-    resultId: string,
+    resultId: string | ClientResult,
     opts: { mask?: Blob; instruction?: string; note?: string }
   ): Promise<void> {
     if (disposed) return;
     clearError();
     try {
-      const source = await findSourceResult(resultId);
+      const source = typeof resultId === "string" ? await findSourceResult(resultId) : resultId;
       if (!source) throw new ApiError("GEN_UPSTREAM_FAILED", "找不到源结果");
       const label = kind === "upscale" ? "4K 重绘" : "局部重绘";
       let prompt = UPSCALE_PROMPT;
@@ -1652,6 +1661,31 @@ function buildEngine(deps: EngineDeps): Engine {
 
   function repaint(resultId: string, maskBlob: Blob, instruction: string, note?: string): Promise<void> {
     return runDerived("repaint", resultId, { mask: maskBlob, instruction, ...(note !== undefined ? { note } : {}) });
+  }
+
+  async function repaintReference(input: ReferenceRepaintInput): Promise<void> {
+    const cfg = useConfigStore.getState();
+    const profile = cfg.profiles.find((item) => item.id === cfg.activeId);
+    if (!profile) throw new ApiError("GEN_UPSTREAM_FAILED", "找不到当前节点");
+    if (!profile.apiKey.trim()) throw new ApiError("AUTH_MISSING_KEY");
+    if (bananaModelTier(input.model) !== "full") throw new ApiError("REQ_BAD_FORMAT", "只有 Nano Banana 3 支持局部重绘");
+    const reference = input.reference;
+    const source: ClientResult = {
+      id: `ref-source-${reference.id}`,
+      imageId: `ref-source-${reference.id}`,
+      blob: reference.blob,
+      mime: reference.mime,
+      prompt: reference.fileName || "参考图局部重绘",
+      model: input.model,
+      size: "auto",
+      createdAt: deps.now(),
+      nodeId: profile.id,
+      nodeName: profile.name,
+      nodeBaseUrl: profile.baseUrl,
+      ...(reference.width > 0 ? { actualWidth: reference.width } : {}),
+      ...(reference.height > 0 ? { actualHeight: reference.height } : {}),
+    };
+    return runDerived("repaint", source, { mask: input.mask, instruction: input.instruction, note: input.note });
   }
 
   function removeResult(resultId: string): void {
@@ -1888,7 +1922,7 @@ function buildEngine(deps: EngineDeps): Engine {
     listeners.clear();
   }
 
-  return { generate, cancelTask, resumeTask, dismissTask, recover, replaceResults, subscribe, getState, dispose, upscale, repaint, removeResult };
+  return { generate, cancelTask, resumeTask, dismissTask, recover, replaceResults, subscribe, getState, dispose, upscale, repaint, repaintReference, removeResult };
 }
 
 export function createEngineCore(deps: EngineDeps): EngineCore {

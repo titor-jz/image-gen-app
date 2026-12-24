@@ -7,7 +7,8 @@ import type { HistoryRecordV5 } from "@/lib/client/db";
 import { downloadBlob, extOf } from "@/lib/client/images";
 import type { BrowserRuntime } from "@/lib/client/runtime";
 import { hasRelayLogAccess } from "@/lib/core/result-edit";
-import { useConfigStore, useTaskStore, type ClientResult } from "@/lib/client/state";
+import { useConfigStore, useSettingsStore, useTaskStore, type ClientResult } from "@/lib/client/state";
+import { reconcileSelectedModel } from "@/lib/client/routing";
 import { useIsCapacitor, useMigrationState } from "./EngineProvider";
 import { saveResultToGallery } from "./ResultPanel";
 
@@ -47,10 +48,16 @@ export function StudioOverlays({
   const settingsOpen = useTaskStore((s) => s.settingsOpen);
   const viewerId = useTaskStore((s) => s.viewerId);
   const repaintResultId = useTaskStore((s) => s.repaintResultId);
+  const repaintReferenceId = useTaskStore((s) => s.repaintReferenceId);
   const relayLogResultId = useTaskStore((s) => s.relayLogResultId);
   const results = useTaskStore((s) => s.results);
   const profiles = useConfigStore((s) => s.profiles);
   const activeId = useConfigStore((s) => s.activeId);
+  const catalog = useConfigStore((s) => s.catalog);
+  const catalogLoading = useConfigStore((s) => s.catalogLoading);
+  const references = useSettingsStore((s) => s.references);
+  const settingsModel = useSettingsStore((s) => s.model);
+  const settingsMode = useSettingsStore((s) => s.mode);
 
   const appMode = useIsCapacitor();
   const migration = useMigrationState();
@@ -62,6 +69,14 @@ export function StudioOverlays({
   const relayLogResult = useMemo(
     () => results.find((r) => r.id === relayLogResultId) ?? null,
     [results, relayLogResultId],
+  );
+  const repaintReference = useMemo(
+    () => references.find((r) => r.id === repaintReferenceId) ?? null,
+    [references, repaintReferenceId],
+  );
+  const effectiveModel = useMemo(
+    () => reconcileSelectedModel(catalog, settingsModel, catalogLoading, settingsMode),
+    [catalog, settingsModel, catalogLoading, settingsMode],
   );
   const viewerResult = useMemo(
     () => (viewerId ? results.find((r) => r.id === viewerId) ?? null : null),
@@ -145,6 +160,18 @@ export function StudioOverlays({
           onClose={() => useTaskStore.getState().closeRepaint()}
           onSubmit={async (mask, instruction, note) => {
             await runtime.engine!.repaint(repaintResult.id, mask, instruction, note);
+          }}
+        />
+      )}
+
+      {repaintReference && (
+        <RegionRepaintDialog
+          reference={repaintReference}
+          onClose={() => useTaskStore.getState().closeReferenceRepaint()}
+          onSubmit={async (mask, instruction, note) => {
+            await runtime.engine!.repaintReference({
+              reference: repaintReference, model: effectiveModel, mask, instruction, note,
+            });
           }}
         />
       )}

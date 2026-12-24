@@ -36,6 +36,16 @@ function makeFile(name = "new.png", type = "image/png"): File {
   return new File(["x"], name, { type });
 }
 
+  it("[EDIT-09] shows the single reference-repaint entry only with references and a callback", async () => {
+    const onRepaintReference = vi.fn();
+    const first = render(<ReferenceStrip {...stripProps({ references: [refItem("a.png", 1)] })} />);
+    expect(screen.queryByRole("button", { name: "局部重绘参考图" })).toBeNull();
+    first.unmount();
+    render(<ReferenceStrip {...stripProps({ references: [refItem("a.png", 1)], onRepaintReference })} />);
+    await userEvent.click(screen.getByRole("button", { name: "局部重绘参考图" }));
+    expect(onRepaintReference).toHaveBeenCalledTimes(1);
+  });
+
 describe("ReferenceStrip primary and delete controls", () => {
   it("[UI-03] exposes primary and delete controls as keyboard buttons", async () => {
     const props = stripProps({ references: [refItem("a.png", 1), refItem("b.png", 2)], primaryId: null });
