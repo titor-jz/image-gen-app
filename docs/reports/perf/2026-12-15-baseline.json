@@ -1,0 +1,534 @@
+{
+  "schemaVersion": 1,
+  "kind": "perf-baseline-old",
+  "generatedAt": "2026-12-16T01:46:26.662Z",
+  "task": "Task 2 old-app baseline (zero-based redesign, 2026-12-15)",
+  "environment": {
+    "node": "v22.21.1",
+    "platform": "win32",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i7-4720HQ CPU @ 2.60GHz",
+    "cpuCount": 8,
+    "totalMemoryBytes": 17058353152,
+    "chromeChannelUsed": "chrome",
+    "commit": "cb09e58b9c261d099bb84f66ae710c081c787f2e"
+  },
+  "methodology": [
+    "同机、Node v22.21.1、production next build (Next 16) 后 next start 随机本地端口；未改产品源码。",
+    "旧 API 通过 baseUrl http://mock.example.test/v1 + proxyUrl http://127.0.0.1:<ephemeral mock port> 走本地 mock；mock 支持绝对形式代理请求、普通路径和 CONNECT 隧道。真实上游未访问。",
+    "浏览器用 Playwright chromium.launch channel=chrome（失败回退 msedge），全新临时 context，绝不使用 .cf-browser-profile；headless，无扩展。",
+    "H1/H2/G1 由 tools/perf/fixtures.ts 运行时确定性生成并直接写入旧 image-gen-db v4 的 history（重复图片共享同一结构克隆值；未提交大文件）。H1=21 条，H2=120 条，G1=4组×5=20。",
+    "p95 使用 nearest-rank（小样本时可能等于最大值）；除记录样本外不声称统计稳健。旧基线只作下界比较，不与新实现同一运行混测。",
+    "旧 getAll 读取字节由 wrapped IDBObjectStore.getAll success 结果中 b64_json.length 求和（base64 字符串 ASCII 字符/字节数），decodedBytesEstimate 仅为近似 3/4；heap 增量用 performance.memory 单次快照，不是 GC 后精确值。",
+    "P-01 测量从页内 click 到 dialog 包含首屏文本并等两个 rAF；未等缩略图 decode 完成。",
+    "P-04 测量原生 setter + InputEvent 的同步 React commit 时间；ResultGrid 重渲染计数未 instrumentation。",
+    "P-05 在已打开 G1（20 张）的旧 UI 连续提交 5 批×4 张（提示词各异），mock task 轮询始终返回 PENDING。计时从 onProgress→setTasks 之后紧接的 fetch(\"/api/task/<id>\") wrapper 入口，到 MutationObserver 看到任务耗时标签成为数字（Ns）；事件按时间戳配对到此前最近一次 task fetch 入口。同时变化会被 MutationObserver 合并为一个回调，样本数见 samplesMs；不是 React Profiler 渲染计数。",
+    "P-07 从已 seed 的 4096×4096 banana PNG 打开旧 RegionRepaintDialog，真实 pointerdown 后逐个 dispatch 24 个合成 pointermove；t0 为 dispatch 开始，终点为旧 setState/effect 重绘调到 instrumented CanvasRenderingContext2D.stroke。另单独记录同步 dispatchEvent 返回时间。提交从按钮 click 到 fetch(\"/api/banana/generate\") wrapper 入口，包含旧 renderMaskPngB64 的 4096 canvas 同步 toDataURL，仅 1 次提交。",
+    "P-08 用约 1MB、40 个直接 <g> 子节点的 SVG record（XML 注释 filler 补足大小，实际 svgBytes 见 metric），在旧 ImageViewer 打开 图层。初始解析完成后才安装 DOMParser/URL.createObjectURL/revoke/fetch 计数；5 轮 hide toggle：checkbox.click() → 新 blob src load+decode → 2 rAF 计时，再点 全部显示 复位（不计时）；parse/network/create/revoke 按每轮 hide+reset 统计。",
+    "P-06 用的 R1 是 fixtures.generatePng(4096,4096) 灰度噪声 PNG（~16.8MB/张，高于 Spec ~4MB 描述），并等 auto 压缩完成后再量 click→fetch；时间包含页内 fetch wrapper 的极小开销。",
+    "旧实现无分页，P-03 以 H2 全量打开耗时为下界（isLowerBound=true）。H2 seed/reload/打开上限 60s，超时只记 lowerBoundMs=60000 并标 timeout；不伪造完成时间。",
+    "P-12 通过 node:module registerHooks 替换 undici ProxyAgent 为计数 subclass，50 次顺序 httpRequest(same loopback proxyUrl)；旧源码每请求 new ProxyAgent，无缓存。"
+  ],
+  "thresholds": {
+    "P-01": {
+      "anchor": true,
+      "slo": "p95 <= 150ms",
+      "anchorRule": "old baseline p95 / new p95 >= 5"
+    },
+    "P-02": {
+      "anchor": true,
+      "slo": "p95 <= 200ms; read <= 1MB; heap <= 40MB"
+    },
+    "P-03": {
+      "anchor": false,
+      "slo": "p95 <= 60ms"
+    },
+    "P-04": {
+      "anchor": false,
+      "slo": "p95 <= 4ms; ResultGrid rerenders 0"
+    },
+    "P-05": {
+      "anchor": false,
+      "slo": "p95 <= 4ms; zero ResultGrid/task-row rerenders"
+    },
+    "P-06": {
+      "anchor": false,
+      "slo": "p95 <= 30ms"
+    },
+    "P-07": {
+      "anchor": false,
+      "slo": "pointermove p95 <= 2ms; submit <= 400ms"
+    },
+    "P-08": {
+      "anchor": false,
+      "slo": "p95 <= 50ms; parse=1; network=0"
+    },
+    "P-09": {
+      "anchor": false,
+      "slo": "p95 <= 30ms"
+    },
+    "P-10": {
+      "anchor": false,
+      "slo": "first byte <= 20ms; result frame <= 50ms; abort <= 200ms"
+    },
+    "P-11": {
+      "anchor": false,
+      "slo": "first byte <= 50ms; extra memory <= 2MB"
+    },
+    "P-12": {
+      "anchor": true,
+      "slo": "ProxyAgent constructions = 1"
+    }
+  },
+  "metrics": {
+    "P-01": {
+      "id": "P-01",
+      "title": "历史抽屉打开到首屏可交互 (H1)",
+      "status": "measured",
+      "value": 756.6,
+      "unit": "ms",
+      "p95Ms": 756.6,
+      "samplesMs": [
+        756.6,
+        430.3,
+        394.7
+      ],
+      "fixture": "H1",
+      "note": "3 fresh drawer opens on one H1 page. Time from in-page click on aria-label=历史记录 to dialog contains the first history prompt and two rAFs. Includes old getAllHistory of all H1 base64."
+    },
+    "P-02": {
+      "id": "P-02",
+      "title": "H2 历史抽屉打开：p95 / getAll 读取字节 / JS heap 增量",
+      "status": "measured",
+      "value": 2542.3,
+      "unit": "ms",
+      "p95Ms": 2542.3,
+      "samplesMs": [
+        2542.3
+      ],
+      "readBytes": 615998080,
+      "decodedBytesEstimate": 461998560,
+      "heapDeltaBytes": 718970360,
+      "getAllCalls": 1,
+      "fixture": "H2",
+      "note": "单次 H2 全量抽屉打开。readBytes 为 getAll 成功结果里全部 b64_json.length 之和（IndexedDB 读取的 base64 字符串 ASCII 字符/字节数，按数据量计）；decodedBytesEstimate 为其近似 3/4 解码字节。heap delta 为 performance.memory 的粗粒度快照，非精确 GC 后。旧实现 getAllHistory 读所有记录。"
+    },
+    "P-03": {
+      "id": "P-03",
+      "title": "H2 继续滚动一页：旧实现无分页，全量打开时间为下界",
+      "status": "measured",
+      "value": 2542.3,
+      "unit": "ms",
+      "p95Ms": 2542.3,
+      "isLowerBound": true,
+      "samplesMs": [
+        2542.3
+      ],
+      "note": "旧应用没有分页/继续加载入口；这个 H2 全量打开耗时只能作为『继续滚动一页』的下界（下界本身不达标），不是分页测量。"
+    },
+    "P-04": {
+      "id": "P-04",
+      "title": "G1 已渲染时键入一个字符 input→React commit",
+      "status": "measured",
+      "value": 28.3,
+      "unit": "ms",
+      "p95Ms": 28.3,
+      "samplesMs": [
+        28.3,
+        26.6,
+        24.9,
+        25.4,
+        27.4,
+        23.8,
+        24.7,
+        24.8,
+        26.6,
+        26.6
+      ],
+      "fixture": "G1",
+      "note": "G1 selected from a seeded history record (20 results). 10 character insertions via native textarea setter + bubbling InputEvent; timing covers input event dispatch and the synchronous React commit it triggers. ResultGrid rerender count was not instrumented in old build."
+    },
+    "P-05": {
+      "id": "P-05",
+      "title": "20 并发任务 + G1 时一条进度更新",
+      "status": "measured",
+      "value": 77.6,
+      "unit": "ms",
+      "p95Ms": 77.6,
+      "samplesMs": [
+        32.5,
+        46.8,
+        77.6,
+        31.8,
+        36.4,
+        36.9,
+        31.5,
+        34.2,
+        35.5,
+        32.4,
+        38.8
+      ],
+      "fixture": "G1",
+      "concurrentTasks": 20,
+      "batchCount": 5,
+      "taskFetchStarts": 20,
+      "observedLabelUpdates": 11,
+      "labelEvents": [
+        {
+          "count": 1,
+          "ms": 32.5
+        },
+        {
+          "count": 3,
+          "ms": 46.8
+        },
+        {
+          "count": 4,
+          "ms": 77.6
+        },
+        {
+          "count": 5,
+          "ms": 31.8
+        },
+        {
+          "count": 6,
+          "ms": 36.4
+        },
+        {
+          "count": 8,
+          "ms": 36.9
+        },
+        {
+          "count": 9,
+          "ms": 31.5
+        },
+        {
+          "count": 10,
+          "ms": 34.2
+        },
+        {
+          "count": 12,
+          "ms": 35.5
+        },
+        {
+          "count": 13,
+          "ms": 32.4
+        },
+        {
+          "count": 20,
+          "ms": 38.8
+        }
+      ],
+      "note": "5 batches x 4 tasks via old UI with seeded G1 visible (20 results). Mock returns PENDING for all task polls. After onProgress/setTasks, pollTaskResult immediately calls fetch('/api/task/<id>'); sample = page performance.now from that fetch wrapper entry until MutationObserver sees the task elapsed label become numeric (Ns), paired by timestamp to the latest preceding task fetch start. p95 is over observed elapsed-label mutation samples (samplesMs). MutationObserver coalesces simultaneous updates into one callback, so observed samples can be fewer than the 20 concurrent tasks and 20 task fetch starts that were recorded. Includes the old TaskList state commit but excludes the preceding timer wait and network response; not a React Profiler render count (ResultGrid/task-row rerender counts were not instrumented in old build)."
+    },
+    "P-06": {
+      "id": "P-06",
+      "title": "R1 已添加完毕，点击生成到首个 HTTP 请求",
+      "status": "measured",
+      "value": 80,
+      "unit": "ms",
+      "p95Ms": 80,
+      "samplesMs": [
+        80
+      ],
+      "addReferenceMs": 594.195,
+      "fixture": "R1",
+      "note": "Single click trial after 4 x 4096x4096 grayscale-noise PNG (fixtures generatePng; each ~16.8MB due to incompressible noise, larger than Spec's ~4MB note) finished auto compression and text showed 4 / 8 张参考. Timed in-page from click to global fetch('/api/generate') call. ResultGrid rerender/extra hashing not otherwise instrumented."
+    },
+    "P-07": {
+      "id": "P-07",
+      "title": "4096 源图遮罩 pointermove 与提交重绘",
+      "status": "measured",
+      "value": 31.1,
+      "unit": "ms",
+      "pointermoveP95Ms": 31.1,
+      "pointermoveDispatchP95Ms": 0.7,
+      "pointermoveSamplesMs": [
+        25.7,
+        31.7,
+        23.1,
+        28.4,
+        18.1,
+        21.7,
+        30.9,
+        18.8,
+        21.5,
+        30.6,
+        17.4,
+        21.7,
+        23,
+        28.1,
+        18.2,
+        23.4,
+        28.9,
+        17.7,
+        23.2,
+        26.8,
+        20.9,
+        24.4,
+        31.1,
+        20.8
+      ],
+      "pointermoveDispatchSamplesMs": [
+        0.6,
+        0.8,
+        0.3,
+        0.3,
+        0.2,
+        0.4,
+        0.2,
+        0.5,
+        0.3,
+        0.2,
+        0.2,
+        0.3,
+        0.4,
+        0.3,
+        0.3,
+        0.4,
+        0.2,
+        0.3,
+        0.4,
+        0.2,
+        0.7,
+        0.4,
+        0.2,
+        0.3
+      ],
+      "submitMs": 335.5,
+      "maskToDataUrlMs": 243.5,
+      "maskDims": "4096x4096",
+      "sourceDims": "4096x4096",
+      "pointermoveCount": 24,
+      "strokesSeen": 25,
+      "note": "Old banana-mode RegionRepaintDialog from a seeded 4096x4096 PNG record. After a real Playwright pointerdown (brush stroke), 24 synthetic pointermove events were dispatched one at a time. pointermoveP95Ms is dispatch start -> immediately after the old React state commit/effect redraw calls CanvasRenderingContext2D.stroke (instrumented; includes the old per-move canvas width reset + full redraw). pointermoveDispatchP95Ms is only the synchronous dispatchEvent return and excludes deferred React work. Each move awaited its draw before the next. Old code calls setState on every move and has no rAF coalescing (code inspection); this run does not claim rAF-batched event handling. submitMs is in-page 开始重绘 button click -> window.fetch('/api/banana/generate') wrapper entry, including the synchronous old renderMaskPngB64 4096x4096 canvas draw + toDataURL (maskToDataUrlMs, maskDims recorded); one submit trial. The request was left in-flight and context closed after timestamp."
+    },
+    "P-08": {
+      "id": "P-08",
+      "title": "40 层 SVG 图层切换",
+      "status": "measured",
+      "value": 179.1,
+      "unit": "ms",
+      "p95Ms": 179.1,
+      "samplesMs": [
+        126.6,
+        179.1,
+        149,
+        126,
+        132
+      ],
+      "layerCount": 40,
+      "svgBytes": 1048539,
+      "checkboxes": 40,
+      "layerLabels": [
+        "显示图层 layer-1",
+        "显示图层 layer-2",
+        "显示图层 layer-3",
+        "显示图层 layer-4"
+      ],
+      "parseCount": 1,
+      "networkRequests": 0,
+      "objectUrlCreates": 1,
+      "objectUrlRevokes": 1,
+      "perTrial": [
+        {
+          "ms": 126.6,
+          "hide": {
+            "parse": 1,
+            "create": 1,
+            "revoke": 0,
+            "fetch": 0
+          },
+          "reset": {
+            "parse": 0,
+            "create": 0,
+            "revoke": 1,
+            "fetch": 0
+          },
+          "hiddenSrcKind": "blob:"
+        },
+        {
+          "ms": 179.1,
+          "hide": {
+            "parse": 1,
+            "create": 1,
+            "revoke": 0,
+            "fetch": 0
+          },
+          "reset": {
+            "parse": 0,
+            "create": 0,
+            "revoke": 1,
+            "fetch": 0
+          },
+          "hiddenSrcKind": "blob:"
+        },
+        {
+          "ms": 149,
+          "hide": {
+            "parse": 1,
+            "create": 1,
+            "revoke": 0,
+            "fetch": 0
+          },
+          "reset": {
+            "parse": 0,
+            "create": 0,
+            "revoke": 1,
+            "fetch": 0
+          },
+          "hiddenSrcKind": "blob:"
+        },
+        {
+          "ms": 126,
+          "hide": {
+            "parse": 1,
+            "create": 1,
+            "revoke": 0,
+            "fetch": 0
+          },
+          "reset": {
+            "parse": 0,
+            "create": 0,
+            "revoke": 1,
+            "fetch": 0
+          },
+          "hiddenSrcKind": "blob:"
+        },
+        {
+          "ms": 132,
+          "hide": {
+            "parse": 1,
+            "create": 1,
+            "revoke": 0,
+            "fetch": 0
+          },
+          "reset": {
+            "parse": 0,
+            "create": 0,
+            "revoke": 1,
+            "fetch": 0
+          },
+          "hiddenSrcKind": "blob:"
+        }
+      ],
+      "note": "Seeded a ~1MB SVG with 40 direct <g id=layer-N> children (1MB reached by an XML comment filler inside each layer; actual svgBytes recorded); opened ImageViewer from one banana record, clicked 图层 and waited for 40 checkboxes. Counters were installed only after the initial parse/fetch. Five trials: checkbox.click() to hide layer-1 -> wait for new src load + naturalWidth>0 -> img.decode() -> 2 rAF; then 全部显示 reset (untimed) restoring original. p95 across hide timings includes load/decode and 2 rAF but excludes the initial parse/fetch and excludes untimed reset. Counters cover hide+reset: parseCount = max parsings per hide+reset cycle; networkRequests = max fetch calls per cycle; objectUrlCreates = max creates per hide; objectUrlRevokes = min revokes observed on reset."
+    },
+    "P-09": {
+      "id": "P-09",
+      "title": "S1 /api/generate 到上游收到请求",
+      "status": "measured",
+      "value": 170.638,
+      "unit": "ms",
+      "p95Ms": 170.638,
+      "samplesMs": [
+        170.638,
+        66.425,
+        61.682
+      ],
+      "fixture": "S1",
+      "note": "3 trials from a Node fetch call just before POST /api/generate (4 x 1MiB refs) until the mock received the upstream async request. Includes loopback HTTP and handler work, excludes inference. GEN_MAX_BODY_MB=64 was set for the Next server. Body read exactly once was not instrumented in the old baseline."
+    },
+    "P-10": {
+      "id": "P-10",
+      "title": "同步 NDJSON 首字节 / result 帧 / 断开 abort",
+      "status": "measured",
+      "value": 2117.42,
+      "unit": "ms",
+      "p95Ms": 2117.42,
+      "samplesMs": [
+        2117.42
+      ],
+      "firstByteMs": 2117.42,
+      "resultFrameMs": 0.27,
+      "abortMs": null,
+      "abortObserved": false,
+      "abortLowerBoundMs": 5000,
+      "note": "单次测量。首个响应字节=POST /api/generate 的 fetch 拿到响应头（stream 立即返回）；resultFrameMs=从拿到头到读到 type=result 帧，mock 延迟 2s。断开：响应头后 abort，等 5s，未观察到 mock 侧在响应前中止（旧实现无 cancel/AbortSignal 处理），因此 abort 下界 >5000ms（无 abortMs 数值）。"
+    },
+    "P-11": {
+      "id": "P-11",
+      "title": "S2 16MB content 首字节",
+      "status": "measured",
+      "value": 154.737,
+      "unit": "ms",
+      "p95Ms": 154.737,
+      "samplesMs": [
+        154.737
+      ],
+      "firstByteMs": 154.737,
+      "contentLength": 16777216,
+      "note": "单次测量：mock 16MiB content，fetch 从发起到拿到响应头（旧 route 先读完并 Buffer 全量再返回 NextResponse）。旧实现服务端峰值额外内存未在本 harness 单独采样；仅从代码与全量 buffer 路径记录为未测，不作为达标声明。"
+    },
+    "P-12": {
+      "id": "P-12",
+      "title": "S3 50 次顺序代理请求的 ProxyAgent 构造次数",
+      "status": "measured",
+      "value": 50,
+      "unit": "ProxyAgent constructions",
+      "p95Ms": 7.011,
+      "proxyAgentConstructions": 50,
+      "requests": 50,
+      "samplesMs": [
+        699.58,
+        7.028,
+        5.394,
+        5.405,
+        5.789,
+        4.504,
+        4.147,
+        4.083,
+        7.011,
+        4.614,
+        3.436,
+        3.374,
+        3.332,
+        3.364,
+        3.343,
+        3.46,
+        3.506,
+        3.22,
+        3.512,
+        3.984,
+        3.393,
+        3.09,
+        6.738,
+        2.925,
+        3.113,
+        2.867,
+        2.852,
+        2.97,
+        4.853,
+        5.221,
+        3.091,
+        2.879,
+        2.991,
+        2.803,
+        2.838,
+        3.099,
+        3.528,
+        2.893,
+        2.687,
+        2.807,
+        2.655,
+        2.68,
+        3.071,
+        2.86,
+        3.156,
+        2.879,
+        3.003,
+        2.849,
+        3.043,
+        3.408
+      ],
+      "note": "Measured by subclass counting ProxyAgent inside undici for 50 sequential httpRequest calls with the same loopback proxyUrl. Spec evidence: old source creates new ProxyAgent(opts.proxyUrl) per proxied doRequest (no cache), so 50 constructions and no close/dispose."
+    }
+  },
+  "limitations": [
+    "P-05 的 p95 基于 MutationObserver 观察到的任务耗时标签变化样本（samplesMs）；同时变化会被合并，少于 20 个并发任务。事件按时间戳配到此前最近一次 /api/task fetch wrapper。旧构建没有 React Profiler 重渲染计数，未伪造 ResultGrid/taskRowRenders=0。P-07 的 pointermove p95 为 24 次逐次 dispatch→旧 setState/effect 重绘到 CanvasRenderingContext2D.stroke 的耗时（含事件循环等待），不是同步 dispatchEvent 耗时；submit 仅 1 次样本，旧实现无 rAF 合并。P-08 的 ~1MB 由每层 XML 注释 filler 补足，不是视觉复杂度逼真的 40 层；p95 是 5 次 hide click→load/decode→2rAF，初始 parse 和 reset 不计入 ms。",
+    "P-01 anchor 为旧/新 p95 比值 ≥5×（Spec §8.2 与 ledger 裁定），不是 100×；也没有旧侧 ≥15s 前置。旧基线 756.6ms 的 5× 对应新 p95 ≤151.32ms，150ms SLO 更紧；anchor 由 tools/perf/run.mjs --ci 检查。",
+    "P-02 readBytes 计 base64 字符串字节；decodedBytesEstimate 是换算值。P-04 ResultGrid 重渲染未计；P-10 abort 旧实现无法取消，只记 5000ms 下界；P-11 额外内存未测。",
+    "P-06 的 R1 灰度噪声 PNG 每张 ~16.8MB，远大于 Spec 的 ~4MB 描述；时间只含 click→fetch。"
+  ],
+  "warnings": []
+}

@@ -1,0 +1,282 @@
+import { test, expect } from "@playwright/test";
+import { createMockUpstream, type MockUpstream } from "../helpers/mockUpstream";
+import { generateAndWait, gifBytes, imageDataUrl, openHistory, pngBytes, pngRgbaBytes, readIndexedDb, seedApp, svgText } from "./helpers";
+
+let upstream: MockUpstream;
+
+const MODELS = {
+  data: [
+    { id: "gpt-image-2" },
+    { id: "gpt-image-1" },
+    { id: "gpt-image-2.6-flare" },
+    { id: "gemini-nano-banana-3" },
+  ],
+};
+
+function bananaResponse(parts: Array<{ mimeType: string; data: string }>) {
+  return {
+    status: 200,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ candidates: [{ content: { parts: parts.map((part) => ({ inlineData: part })) } }] }),
+  };
+}
+
+async function pickOption(page: import("@playwright/test").Page, combo: string, option: string) {
+  await page.getByRole("combobox", { name: combo }).click();
+  await page.getByRole("option", { name: option, exact: true }).click();
+}
+
+test.beforeEach(async () => {
+  upstream = await createMockUpstream();
+  upstream.setRoute("/v1/models", { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify(MODELS) });
+});
+
+test.afterEach(async () => {
+  await upstream.close();
+});
+
+test("model compare renders two results under a compare group banner", async ({ page }) => {
+  const pngA = pngBytes(64, 64, [238, 59, 48]);
+  const pngB = pngBytes(64, 64, [20, 120, 220]);
+  upstream.setRoute("/v1/images/generations/async", (req, res) => {
+    const body = JSON.parse(new TextDecoder().decode(req.body)) as { model: string };
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ task_id: `task-${body.model}` }));
+  });
+  for (const model of ["gpt-image-2", "gpt-image-1"]) {
+    upstream.setRoute(`/v1/images/tasks/task-${model}`, {
+      status: 200,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ status: "SUCCESS" }),
+    });
+    upstream.setRoute(`/v1/images/tasks/task-${model}/content`, {
+      status: 200,
+      headers: { "content-type": "image/png" },
+      body: model === "gpt-image-2" ? pngA : pngB,
+    });
+  }
+  await seedApp(page, { profile: { baseUrl: `${upstream.baseUrl}/v1` } });
+  await page.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(page.getByRole("button", { name: "已开启" })).toBeVisible();
+  await pickOption(page, "B 模型", "gpt-image-1");
+  await generateAndWait(page, "对比两只猫", 2);
+  await expect(page.getByText("模型对比 · gpt-image-2 vs gpt-image-1")).toBeVisible();
+  await expect(page.locator("[data-result-id]")).toHaveCount(2);
+});
+
+test("banana SVG layering returns PNG + SVG group, badges and layer panel controls", async ({ page }) => {
+  const png = pngBytes(64, 64);
+  const svg = svgText();
+  upstream.setRoute("/v1beta/models/gemini-nano-banana-3:generateContent", (req, res) => {
+    const body = JSON.parse(new TextDecoder().decode(req.body)) as {
+      generationConfig?: { imageConfig?: { task?: string; imageSize?: string; background?: string } };
+    };
+    const imageConfig = body.generationConfig?.imageConfig ?? {};
+    const reply = bananaResponse(
+      imageConfig.task === "SVG_LAYERING"
+        ? [
+            { mimeType: "image/png", data: png.toString("base64") },
+            { mimeType: "image/svg+xml", data: Buffer.from(svg, "utf8").toString("base64") },
+          ]
+        : [{ mimeType: "image/png", data: png.toString("base64") }]
+    );
+    res.writeHead(reply.status, reply.headers);
+    res.end(reply.body);
+  });
+  await seedApp(page, {
+    profile: { baseUrl: `${upstream.baseUrl}/v1` },
+    settings: { defaultModel: "gemini-nano-banana-3", mode: "banana" },
+  });
+  const svgSwitch = page.getByRole("switch", { name: /SVG 图层/ });
+  await svgSwitch.click();
+  await expect(svgSwitch).toHaveAttribute("aria-checked", "true");
+  await generateAndWait(page, "一枚矢量徽章", 2);
+  const svgRequest = upstream.requests.find((r) => r.url.includes("gemini-nano-banana-3:generateContent"));
+  expect(svgRequest).toBeTruthy();
+  const svgBody = JSON.parse(new TextDecoder().decode(svgRequest!.body)) as {
+    generationConfig?: { imageConfig?: { task?: string; imageSize?: string; background?: string } };
+  };
+  expect(svgBody.generationConfig?.imageConfig?.task).toBe("SVG_LAYERING");
+  expect(svgBody.generationConfig?.imageConfig?.imageSize).toBe("1K");
+  expect(svgBody.generationConfig?.imageConfig?.background).toBeUndefined();
+  await expect(page.getByText("SVG 图层 · 矢量 + 预览")).toBeVisible();
+  await expect(page.locator("[data-result-id]").getByText("SVG", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /查看图片 2：/ }).click();
+  const viewer = page.getByRole("dialog");
+  await expect(viewer).toBeVisible();
+  await viewer.getByRole("button", { name: "SVG 图层", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "SVG 图层" });
+  await expect(panel).toBeVisible();
+  const layerBox = panel.getByRole("checkbox", { name: /显示图层 / });
+  await expect(layerBox).toHaveCount(2);
+  await layerBox.first().click();
+  await expect(layerBox.first()).not.toBeChecked();
+  await panel.getByRole("button", { name: "全部显示" }).click();
+  await expect(layerBox.first()).toBeChecked();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    panel.getByRole("button", { name: /下载图层 / }).first().click(),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/\.svg$/);
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
+});
+
+test("banana transparent background result shows the alpha badge", async ({ page }) => {
+  const rgba = pngRgbaBytes(64, 64);
+  upstream.setRoute("/v1beta/models/gemini-nano-banana-3:generateContent", bananaResponse([
+    { mimeType: "image/png", data: rgba.toString("base64") },
+  ]));
+  await seedApp(page, {
+    profile: { baseUrl: `${upstream.baseUrl}/v1` },
+    settings: { defaultModel: "gemini-nano-banana-3", mode: "banana" },
+  });
+  const transparentSwitch = page.getByRole("switch", { name: /透明背景/ });
+  await transparentSwitch.click();
+  await generateAndWait(page, "透明贴纸", 1);
+  await expect(page.locator("[data-result-id]").first().getByText("透明", { exact: true })).toBeVisible();
+  const request = upstream.requests.find((r) => r.url.includes("gemini-nano-banana-3:generateContent"));
+  expect(request).toBeTruthy();
+  const body = JSON.parse(new TextDecoder().decode(request!.body)) as { generationConfig: { imageConfig: { background?: string } } };
+  expect(body.generationConfig.imageConfig.background).toBe("TRANSPARENT");
+});
+
+test("banana 4K upscale sends fixed prompt and records a banana history entry", async ({ page }) => {
+  upstream.setRoute("/v1beta/models/gemini-nano-banana-3:generateContent", bananaResponse([
+    { mimeType: "image/png", data: pngBytes(64, 64).toString("base64") },
+  ]));
+  await seedApp(page, {
+    profile: { baseUrl: `${upstream.baseUrl}/v1` },
+    settings: { defaultModel: "gemini-nano-banana-3", mode: "banana" },
+  });
+  await generateAndWait(page, "一杯咖啡", 1);
+  await page.locator("[data-result-id]").first().getByRole("button", { name: "4K 重绘" }).click();
+  await expect(page.locator("[data-result-id]")).toHaveCount(2, { timeout: 20_000 });
+  const requests = upstream.requests.filter((r) => r.url.includes("gemini-nano-banana-3:generateContent"));
+  expect(requests.length).toBe(2);
+  const body = new TextDecoder().decode(requests[1].body);
+  expect(body).toContain("将这张图重绘为 4K 超高清版本：构图、内容、颜色与风格必须与原图完全一致，只提升分辨率与细节清晰度。");
+  expect(body).toContain('"imageSize":"4K"');
+  expect(body).toContain('"responseModalities":["IMAGE"]');
+  await expect.poll(async () => {
+    const records = (await readIndexedDb(page, "image-gen-db-v5", "history")) as Array<{ params?: { mode?: string } }>;
+    return records.length;
+  }).toBe(2);
+  const records = (await readIndexedDb(page, "image-gen-db-v5", "history")) as Array<{ params?: { mode?: string; quality?: string } }>;
+  expect(records.every((record) => record.params?.mode === "banana")).toBe(true);
+  expect(records.some((record) => record.params?.quality === "4k")).toBe(true);
+});
+
+test("banana region repaint sends MASK inlineData and cancelling a stroke disables submit", async ({ page }) => {
+  upstream.setRoute("/v1beta/models/gemini-nano-banana-3:generateContent", bananaResponse([
+    { mimeType: "image/png", data: pngBytes(64, 64).toString("base64") },
+  ]));
+  await seedApp(page, {
+    profile: { baseUrl: `${upstream.baseUrl}/v1` },
+    settings: { defaultModel: "gemini-nano-banana-3", mode: "banana" },
+  });
+  await generateAndWait(page, "桌上的杯子", 1);
+  const card = page.locator("[data-result-id]").first();
+  await card.getByRole("button", { name: "局部重绘" }).click();
+  const dialog = page.getByRole("dialog", { name: "局部重绘" });
+  await expect(dialog).toBeVisible();
+  const canvas = dialog.locator("canvas");
+  const box = await canvas.boundingBox();
+  expect(box).toBeTruthy();
+  const cx = box!.x + box!.width / 2;
+  const cy = box!.y + box!.height / 2;
+  await page.mouse.move(cx - 30, cy - 10);
+  await page.mouse.down();
+  await page.mouse.move(cx + 30, cy + 10, { steps: 4 });
+  await page.mouse.up();
+  await expect(dialog.getByRole("button", { name: "开始重绘" })).toBeDisabled();
+  await dialog.getByLabel("这块要改成什么").fill("把杯身换成玻璃材质，保持桌面光影不变");
+  await expect(dialog.getByRole("button", { name: "开始重绘" })).toBeEnabled();
+  await dialog.getByRole("button", { name: "开始重绘" }).click();
+  await expect(page.locator("[data-result-id]")).toHaveCount(2, { timeout: 20_000 });
+  await expect(dialog).toHaveCount(0);
+  const requests = upstream.requests.filter((r) => r.url.includes("gemini-nano-banana-3:generateContent"));
+  expect(requests.length).toBe(2);
+  const body = JSON.parse(new TextDecoder().decode(requests[1].body)) as {
+    contents: Array<{ parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string }; imageMetadata?: { referenceType?: string } }> }>;
+  };
+  const parts = body.contents.flatMap((content) => content.parts);
+  const maskPart = parts.find((part) => part.imageMetadata?.referenceType === "MASK");
+  expect(maskPart).toBeTruthy();
+  expect(maskPart!.inlineData?.mimeType).toBe("image/png");
+  expect(maskPart!.inlineData?.data.length).toBeGreaterThan(10);
+  const texts = parts.map((part) => part.text ?? "").join("\n");
+  expect(texts).toContain("只修改蒙版白色区域覆盖的部分；蒙版黑色区域必须与原图完全一致。");
+  expect(texts).toContain("把杯身换成玻璃材质，保持桌面光影不变");
+
+  await page.locator("[data-result-id]").first().hover();
+  await page.locator("[data-result-id]").first().getByRole("button", { name: "局部重绘" }).click();
+  const dialog2 = page.getByRole("dialog", { name: "局部重绘" });
+  const canvas2 = dialog2.locator("canvas");
+  await dialog2.getByLabel("这块要改成什么").fill("把背景换成浅蓝色");
+  await expect(dialog2.getByRole("button", { name: "开始重绘" })).toBeDisabled();
+  const box2 = await canvas2.boundingBox();
+  await page.mouse.move(box2!.x + 40, box2!.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(box2!.x + 80, box2!.y + 60, { steps: 2 });
+  await expect(dialog2.getByRole("button", { name: "开始重绘" })).toBeEnabled();
+  await canvas2.dispatchEvent("pointercancel", { pointerId: 1 });
+  await page.mouse.up();
+  await expect(dialog2.getByRole("button", { name: "开始重绘" })).toBeDisabled();
+  await dialog2.getByRole("button", { name: "取消" }).click();
+});
+
+test("banana probe page runs one request per double click and copies the report", async ({ page }) => {
+  const requests: Array<{ step: string; model: string }> = [];
+  let copied = "";
+  await page.addInitScript(() => {
+    localStorage.setItem("image-gen-api-profiles", JSON.stringify([{ id: "p1", name: "测试节点", baseUrl: "http://127.0.0.1:9/v1", apiKey: "sk-e2e", proxyUrl: "" }]));
+    localStorage.setItem("image-gen-api-active", "p1");
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (text: string) => { (window as unknown as { __copied: string }).__copied = text; } },
+    });
+  });
+  await page.route("**/api/banana/probe", async (route) => {
+    const body = route.request().postDataJSON() as { step: string; model: string };
+    requests.push(body);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, status: 200, ms: 500, detail: "ok" }),
+    });
+  });
+  await page.goto("/banana-probe");
+  await expect(page.getByRole("heading", { name: "香蕉能力探测" })).toBeVisible({ timeout: 20_000 });
+  const step2 = page.getByRole("button", { name: /② 基础生图/ });
+  await step2.click();
+  await step2.dispatchEvent("click");
+  await expect.poll(() => requests.length).toBe(1);
+  await expect(step2).toBeEnabled({ timeout: 10_000 });
+  expect(requests[0].step).toBe("image");
+  expect(requests[0].model).toBe("gemini-nano-banana-3");
+  const rest: Array<[RegExp, string]> = [
+    [/① 列模型/, "models"],
+    [/③ 透明背景/, "transparent"],
+    [/④ Chat 通道/, "chat"],
+    [/⑤ Gemini 原生/, "gemini"],
+  ];
+  let expected = 1;
+  for (const [name, step] of rest) {
+    const button = page.getByRole("button", { name });
+    await button.click();
+    expected += 1;
+    await expect.poll(() => requests.length).toBe(expected);
+    await expect(button).toBeEnabled({ timeout: 10_000 });
+    expect(requests.at(-1)?.step).toBe(step);
+  }
+  expect(requests.map((r) => r.step)).toEqual(["image", "models", "transparent", "chat", "gemini"]);
+  await expect(page.getByRole("heading", { level: 2 })).toHaveCount(5);
+  await page.getByRole("button", { name: "复制报告" }).click();
+  await expect(page.getByRole("button", { name: "复制报告" })).toHaveAttribute("data-copied", "true");
+  await expect(page.getByText("已复制")).toBeAttached();
+  copied = await page.evaluate(() => (window as unknown as { __copied?: string }).__copied ?? "");
+  for (const step of ["image", "models", "transparent", "chat", "gemini"]) expect(copied).toContain(`"${step}"`);
+  expect(copied).toContain("\"model\": \"gemini-nano-banana-3\"");
+});

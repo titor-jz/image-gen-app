@@ -1,9 +1,30 @@
 name: Android APK
 
-# 手动触发：Actions 页面 → Android APK → Run workflow
+# 手动触发：Actions 页面 → Android APK → Run workflow（debug + release）
+# push / pull_request：自动构建 Debug APK（release 仅手动触发）
 # 产物：Debug 签名 APK（可直接侧载安装），在 run 的 Artifacts 里下载
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - "android/**"
+      - "cap-www/**"
+      - "capacitor.config.ts"
+      - "assets/**"
+      - ".github/workflows/android-apk.yml"
+      - "scripts/generate-cap-assets.js"
+      - "package.json"
+      - "package-lock.json"
+  pull_request:
+    paths:
+      - "android/**"
+      - "cap-www/**"
+      - "capacitor.config.ts"
+      - "assets/**"
+      - ".github/workflows/android-apk.yml"
+      - "scripts/generate-cap-assets.js"
+      - "package.json"
+      - "package-lock.json"
 
 jobs:
   build:
@@ -20,14 +41,22 @@ jobs:
         with:
           distribution: temurin
           java-version: 21 # Capacitor 8 强制 Java 21（JDK 17 会报 invalid source release）
+          cache: gradle
 
       - name: 安装依赖
         run: npm ci
+
+      - name: 生成离线页与图标资产（cap-www 单一来源）
+        run: npm run cap:assets
+
+      - name: 校验 cap-www 离线页无漂移
+        run: git diff --exit-code -- cap-www/index.html
 
       - name: 同步 Capacitor（web 资源与插件引用）
         run: npx cap sync android
 
       - name: 解码签名密钥（来自仓库 Secrets）
+        if: github.event_name == 'workflow_dispatch'
         working-directory: android # 必须在 android/ 下：keystore.properties 由 build.gradle 的 rootProject 解析
         env:
           APK_KEYSTORE_BASE64: ${{ secrets.APK_KEYSTORE_BASE64 }}
@@ -38,17 +67,32 @@ jobs:
           echo "$APK_KEYSTORE_BASE64" | base64 -d > keystore/image-gen-release.p12
           printf "storeFile=../keystore/image-gen-release.p12\nstoreType=PKCS12\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n" "$APK_KEY_PASSWORD" "$APK_KEY_ALIAS" "$APK_KEY_PASSWORD" > keystore.properties
 
-      - name: 构建 APK（debug + release）
+      - name: 构建 Debug APK
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug assembleRelease --no-daemon
+          ./gradlew assembleDebug --no-daemon || {
+            echo "Gradle 下载依赖失败（共享 runner 偶发 Maven Central 429），20 秒后重试一次"
+            sleep 20
+            ./gradlew assembleDebug --no-daemon
+          }
+
+      - name: 构建 Release APK（仅手动触发）
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: android
+        run: |
+          ./gradlew assembleRelease --no-daemon || {
+            echo "Gradle 下载依赖失败（共享 runner 偶发 Maven Central 429），20 秒后重试一次"
+            sleep 20
+            ./gradlew assembleRelease --no-daemon
+          }
 
       - name: 列出产物（诊断）
         working-directory: android
         run: ls -R app/build/outputs/apk
 
       - name: 上传 Release APK（正式版）
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: imagegen-release-apk

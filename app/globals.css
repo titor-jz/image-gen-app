@@ -1,8 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
-@import "shadcn/tailwind.css";
 
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme inline {
   --color-background: var(--background);
@@ -123,11 +122,11 @@
 
 @layer utilities {
   .glass {
-    @apply bg-card/80 backdrop-blur-xl border border-border/50;
+    @apply bg-card/80 border border-border/50;
   }
 
   .input-card {
-    @apply bg-card/80 backdrop-blur-xl border border-border/50 rounded-2xl shadow-lg;
+    @apply bg-card/80 border border-border/50 rounded-2xl shadow-lg;
   }
 
   .toolbar-chip {

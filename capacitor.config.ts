@@ -14,9 +14,8 @@ const config: CapacitorConfig = {
   appName: "AI 生图",
   webDir: "cap-www",
   server: {
-    // 生产站点：Cloudflare Workers 部署（ineedjz.us.ci 大陆直连可达；
-    // vercel.app 被墙仅挂代理可用，故 APK 跟随 Workers 主入口）
-    url: "https://ineedjz.us.ci",
+    // 生产站点：VPS IP 直连 HTTPS（旧域名 Cloudflare Tunnel 因延迟/备案问题暂作备用）
+    url: "https://117.72.16.110:8443",
     // 站点加载失败（断网等）时显示的兜底页，相对 webDir
     errorPath: "index.html",
   },

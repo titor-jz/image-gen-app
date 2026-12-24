@@ -1,69 +1,113 @@
 # AI Image Gen（智能生图）
 
-个人 AI 图片生成工具：输入提示词（可附参考图），通过上游图像 API 异步生图。
-支持 Web（Vercel / Cloudflare Workers）两种部署形态，用户自带 API Key（BYO Key）。
+个人 AI 生图工具（BYO Key）：输入提示词（可附参考图），由用户自己配置的上游图像 API 异步生图。同一套 Next.js 16 App Router + React 19 + TypeScript strict 代码部署为 Web 与 Capacitor Android 壳。
 
-## 功能
+## 功能概览
 
-- 文生图 / 参考图（拖拽、粘贴、`@提及` 引用；压缩档位可选：自动压缩 / 高清压缩 / 原图直传）
-- 一键优化提示词（可单独配置优化接口 Base URL / Key / 模型，不复用生图节点；失败保留原文、可撤销；不可用时可选本地规则兜底）
-- 每张图独立任务：并发生成、单张取消、指数退避轮询、进度展示
-- 多模型对比模式（两个模型并排出图）
-- 60s 结果缓存 + IndexedDB 历史（仅存本地，不经服务端持久化）
-- 统一错误码 → 用户文案映射（`lib/error-messages.ts`）
+- 文生图 / 参考图生图，任意多节点、模型与 API 配置；提示词优化可走独立接口。
+- 异步任务提交与轮询；中转没有异步端点时回退 NDJSON 流式同步保活（10s 心跳）。
+- GIF 动图、SVG 矢图、SVG 图层、局部重绘流程、多参考图编号图例。
+- 浏览器 IndexedDB 历史、结果查看、中继日志 / 余额、主题与提示词指南。
+- Android Capacitor 壳打开远程 HTTPS 应用，离线时显示可重试的本地兜底页。
 
-## 架构
+## 架构（2026-12-15 zero-based 改版）
 
 ```
-浏览器 → Next.js API 路由（透传鉴权头）→ 上游图像 API
-         POST /api/generate            → /images/generations/async 提交任务
-         GET  /api/task/[taskId]       → /images/tasks/{id} 轮询状态
-         GET  /api/task/[id]/content   → /images/tasks/{id}/content 取图
-         POST /api/optimize            → /chat/completions 提示词改写（可走独立节点）
-         GET  /api/models?type=chat    → 对话模型列表（设置里「优化模型」下拉用）
+浏览器 (Next.js App Router)
+  app/                    页面与布局
+  app/api/[[...path]]/route.ts   唯一 Node runtime API 适配器
+       └─ lib/server/app.ts handleApi(request, path, deps)  路由/方法分发、错误信封
+            ├─ lib/server/*    纯 handler：generate/optimize/models/task/probe/relay/guard/env/http/upstream
+            └─ lib/core/*      跨运行时的纯规则、schema、错误与协议（无 I/O）
+  lib/client/*             浏览器状态、IndexedDB、生成引擎、图片 / 蒙版 / SVG 工具、运行时
+  components/app/         页面壳与 Provider
+  components/input/       输入区、参数与参考图
+  components/results/     结果与任务列表
+  components/overlays/    弹层、查看器、设置与日志
+  components/controls/    通用输入控件
+  components/history/     历史记录行
+  components/settings/    节点与优化配置表单
+  components/probe/       Banana 探测页
+  components/ui/          基础 UI 原语
 ```
 
-服务端不存储任何数据；API Key 存在浏览器 localStorage，经 `x-api-key` / `x-base-url` / `x-proxy-url` 请求头透传。
+- `lib/core` 只放可单测的纯规则与接口契约；`lib/server` 负责 Node 侧 HTTP、SSRF 与上游调用（`handleApi` 是唯一入口，不新增零散 route 文件）；`lib/client` 只管浏览器状态与数据。
+- 服务端无状态、不存任何用户数据。API Key / Base URL / 代理仅存浏览器 localStorage，经 `x-api-key` / `x-base-url` / `x-proxy-url` 请求头透传。
+- 历史图片存浏览器 IndexedDB（v5，`image-gen-db-v5`）；首次打开会从 v4 迁移（移动记录，不是复制）。迁移代码要保留到至少两个稳定版本之后。
+- 错误契约：路由只返回稳定 error code，用户文案统一由 `lib/core` / 客户端错误映射；不要在路由里拼用户文案。
+- 详细设计与任务历史在 `docs/superpowers/specs/2026-12-15-zero-based-redesign-design.md`、`docs/superpowers/plans/2026-12-15-zero-based-redesign.md`；旧版文档在 `docs/archive/2026-12-15-pre-redesign/`。
 
-## 开发
+## 本地开发
+
+要求 Node >= 22.19（`.nvmrc` 为 22）。先 `npm ci`，再 `npm run dev`。
 
 ```bash
-npm install
-npm run dev
+npm run dev             # 本地开发
+npm run lint            # ESLint flat config
+npm run typecheck       # tsc --noEmit
+npm run test            # Vitest 单元 / 集成测试（tests/**）
+npm run test:coverage   # 覆盖率
+npm run test:e2e        # Playwright 端到端（先 npm run build，再 npx playwright install chromium）
+npm run loc             # 行数统计
+npm run loc:gate        # 行数预算门禁；不得为通过而删功能或放宽预算
+npm run perf            # 性能探测
+npm run perf:ci
+npm run check           # npm run lint && npm run typecheck && npm run test:coverage && npm run loc:gate
+npm run build           # Next 生产构建
+npm run build:cf        # OpenNext Cloudflare 构建
+npm run deploy:cf       # 部署到 Cloudflare Workers
+npm run cap:assets      # 生成 Android 图标 / 启动图并重写 cap-www/index.html
 ```
 
-## 部署
+`npm run check` 是唯一 CI 本地等价门禁。`tests/` 是源代码，必须保持追踪，不要用 gitignore 排除测试文件。
 
-- **Vercel**：连接仓库即可（`vercel.json` 已配置 hkg1 区域、函数 maxDuration 60s）。
-- **Cloudflare Workers**：`npm run deploy:cf`（OpenNext 适配，见 `wrangler.jsonc`）。
-- **本地 / 自托管**：`npm run build && npm start`（常驻 Node 进程，无 serverless 时长/体积限制）。
-  以下环境变量可放宽为 Vercel 预设的限制（**不配置即维持默认**，Vercel 上零变化；写在 `.env` 里即可）：
+## 部署形态
 
-  | 变量 | 默认 | 说明 |
-  |---|---|---|
-  | `GEN_TIMEOUT_MS` | 55000 | 上游提交/同步生图超时（须低于 Vercel maxDuration，自托管可放宽到 300000） |
-  | `HTTP_GET_TIMEOUT_MS` | 30000 | 上游 GET（轮询/取图）超时 |
-  | `HTTP_CONNECT_TIMEOUT_MS` | 30000 | 上游建连超时（undici 原生 10s；跨境中转偶发握手挂起） |
-  | `GEN_MAX_BODY_MB` | 4 | 生成请求体上限（MB），自托管可放宽到 20 |
-  | `OPT_TIMEOUT_MS` | 45000 | 提示词改写单次上游超时（推理系模型延迟波动大） |
-  | `OPT_TOTAL_BUDGET_MS` | 50000 | 提示词改写整请求总预算（含模型探测与逐候选重试，须低于平台 60s） |
-  | `OPT_MODEL` | 空 | 提示词改写的对话模型名（优先于自动挑选；也可在节点设置里填） |
-  | `OPT_MAX_BODY_MB` | 1 | 提示词改写请求体上限（MB） |
-  | `NEXT_PUBLIC_REF_COMPRESS_THRESHOLD_KB` | 512 | 参考图「自动压缩」档阈值（KB），构建期注入 |
-  | `NEXT_PUBLIC_REF_COMPRESS_MAX_EDGE` | 1024 | 「自动压缩」档最长边（px），构建期注入 |
-  | `NEXT_PUBLIC_ORIGINAL_MAX_MB` | 4 | 「原图直传」档单图上限（MB），对齐 `GEN_MAX_BODY_MB` 时同步调整 |
+- **Vercel**：`vercel.json` 固定 `hkg1`，API 函数 maxDuration 60s。平台有效生成超时上限 50s。
+- **Cloudflare Workers**：OpenNext（`wrangler.jsonc`），自定义域 https://ineedjz.us.ci，Worker 平台生成上限 90s。
+- **自托管 Node**：`npm run build && npm start`。生产环境不要设置 `OPENAI_API_KEY` 等回落变量。
+- **Android**：`npm run cap:assets` → `npx cap sync android` → 用 Android Studio 构建。应用打开 https://117.72.16.110:8443；离线页 `cap-www/index.html` 的唯一来源是 `scripts/generate-cap-assets.js`，不要手改。Manifest 已关闭 `allowBackup` / `usesCleartextTraffic`，并通过 `dataExtractionRules` 排除 `app_webview`。
+- **CI**：`.github/workflows/ci.yml` 的 `check` job 跑 `npm run check`、`npm run build`、`npm run build:cf`；`e2e` job（needs check）安装 Chromium 后跑 `npm run test:e2e` 并在失败时上传 Playwright trace。`.github/workflows/android-apk.yml` 在 cap sync 前执行 `npm run cap:assets`，并用 `git diff --exit-code -- cap-www/index.html` 防止离线页漂移。
 
-  APK 侧指向自托管地址：改 `capacitor.config.ts` 的 `server.url` 后重跑 Actions。
+## 环境变量
 
-## 安全注意事项
+只列出当前代码会读取或有约定的变量。**公开部署禁止设置 `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `OPENAI_PROXY_URL` 服务端回落值**，否则等于把额度开放给所有人。
 
-- **Key 与 BaseURL 同源不变式（2026-09 安全收口）**：API 路由按请求来源配对——
-  - 请求头带 `x-api-key`（BYO）：base/proxy 同样取自请求头；
-  - 未带 Key（服务端 env Key 模式）：base/proxy **只取服务端** `OPENAI_BASE_URL` / `OPENAI_PROXY_URL`，**客户端传入的 `x-base-url` / `x-proxy-url` 被忽略**。
-  该不变式消灭了"服务端 Key 被发往调用方指定主机"的凭据外泄路径。即使如此，公开部署仍不建议配置 `OPENAI_API_KEY`（配置即把额度开放给所有访问者）。
-- **SSRF 基线防护**：所有客户端提供的 `x-base-url` / `x-proxy-url` 会经 `lib/url-guard.ts` 校验——仅允许 http/https，拒绝 localhost / `*.internal` 与私网、回环、链路本地（含云元数据 169.254.169.254）等保留地址；同步分支对上游返回图片 URL 的服务端代取同样受限。注意这是基线（不含 DNS rebinding 防护）。
-- **零鉴权/零限流（设计取舍）**：知道 URL 即可把站点当免费中继。个人使用建议在平台层加保护，**不要用自写 middleware Basic Auth**（Android WebView 对 401 的处理不可靠，会弄坏 APK）：
-  - Vercel：Deployment Protection（密码保护），WebView 可正常登录一次后保持会话；
-  - Cloudflare：Zero Trust Access 策略。
-- 请求体上限 **4MB**（低于 Vercel 平台限 4.5MB，超限返回明确的 `REQ_BODY_TOO_LARGE` 中文提示）；参考图压缩三档可选：**自动压缩**（>512KB 压到 1024px）、**高清压缩**（>2MB 压到 2048px）、**原图直传**（不压缩，单图超 `NEXT_PUBLIC_ORIGINAL_MAX_MB` 默认 4MB 时提示切档）。大图不再被直接拒收。
-- 上游 `taskId` 经编码与长度校验后拼接，防路径穿越；错误响应不透出内部异常原文。
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `GEN_TIMEOUT_MS` | 55000 | 普通生成整体预算；再与平台上限取小（Vercel 50s / Workers 90s） |
+| `BANANA_TIMEOUT_MS` | 55000 | Banana 生成整体预算 |
+| `OPT_TOTAL_BUDGET_MS` | 50000 | 提示词优化总预算 |
+| `OPT_TIMEOUT_MS` | 45000 | 单次优化请求超时 |
+| `OPT_MODEL` | 空 | 提示词优化默认模型（请求未指定时） |
+| `HTTP_GET_TIMEOUT_MS` | 30000 | models / task 轮询 GET 超时 |
+| `HTTP_CONNECT_TIMEOUT_MS` | 目前不读取 | 旧名保留；新传输层 undici connect timeout 当前硬编码 30s（`lib/server/http.ts`） |
+| `GEN_MAX_BODY_MB` | 4 | generate 请求体上限（MB） |
+| `OPT_MAX_BODY_MB` | 1 | optimize 请求体上限（MB） |
+| `RELAY_TIMEOUT_MS` | 30000 | 中继日志 / 余额查询超时 |
+| `TASK_CONTENT_MAX_BYTES` | 16 MiB | 任务内容响应最大字节数 |
+| `NEXT_PUBLIC_REF_COMPRESS_THRESHOLD_KB` | 512 | 参考图自动压缩阈值（前端构建期） |
+| `NEXT_PUBLIC_REF_COMPRESS_MAX_EDGE` | 1024 | 参考图压缩最长边（前端构建期） |
+| `NEXT_PUBLIC_ORIGINAL_MAX_MB` | 4 | 原图上传上限（前端构建期） |
+| `OPENAI_API_KEY` | 空 | 服务端回落 key；公开部署不要设 |
+| `OPENAI_BASE_URL` | 内置默认 | 服务端回落上游 Base URL |
+| `OPENAI_PROXY_URL` | 空 | 服务端回落上游代理 |
+| `SSRF_ALLOW_LOOPBACK` | dev 默认开 / prod 默认关 | 仅本地开发放行 localhost、127/8、::1；自托管生产须显式 `=1`，Vercel / Workers 强制关闭。169.254/16、云元数据始终拒绝 |
+
+## 安全边界与已知风险
+
+本项目是 **BYO（Bring Your Own Key）开放中继**：API 基址由浏览器请求头提供，服务端没有鉴权、没有限流。公开部署前请自行加访问控制；不要反向代理成任何人都能用的免费生成入口。
+
+- **禁止**用 middleware Basic Auth 保护：Android WebView 不保留 401 响应里的凭据，会导致原生壳无法使用。要加访问控制请用 WebView 可正常工作的方案。
+- `POST /api/banana/probe`（banana-probe）**未鉴权**且会消耗上游额度 / credit；公开部署必须自己限制访问或关闭。
+- 绝不要在 Vercel / CF 公开环境里设置 `OPENAI_API_KEY`；用户 Key 只存在浏览器 localStorage，经 `x-api-key` 头传，服务端不落盘。图片下载不携带 key。
+- SSRF 基线：上游 URL 不能是内网 / 169.254 / 云元数据地址；只有本地开发的 `SSRF_ALLOW_LOOPBACK` 显式放行回环（例如本机 127.0.0.1:7897 代理），代理规则与上游 URL 规则不能合并放宽。
+- 服务端只返回稳定 error code，不把原始上游报错或 key 泄漏给客户端；日志只打摘要。
+- 生成结果不缓存；防重复提交靠批次 in-flight 抢占。余额 / 日志查询不得改为轮询定时器。
+
+## 文档
+
+- `docs/RUNBOOK.md`：运行、部署、回滚、真实上游冒烟与已知上游限制（mask、透明背景等）。
+- `docs/superpowers/specs/2026-12-15-zero-based-redesign-design.md`：当前设计规范。
+- `docs/superpowers/plans/2026-12-15-zero-based-redesign.md`：实施计划。
+- `docs/archive/2026-12-15-pre-redesign/`：改版前文档、旧 plans / specs、旧架构图；仅供追溯，不代表当前架构。

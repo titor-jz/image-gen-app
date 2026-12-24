@@ -1,0 +1,162 @@
+"use client";
+
+import { useCallback, useMemo } from "react";
+import { toast } from "sonner";
+import { ResultGrid, type ResultGridActions } from "@/components/results/ResultGrid";
+import {
+  downloadBatch,
+  downloadBlob,
+  extOf,
+  saveToGallery,
+  type GalleryMedia,
+} from "@/lib/client/images";
+import type { BrowserRuntime } from "@/lib/client/runtime";
+import { useTaskStore, type ClientResult, type GenTaskStatus } from "@/lib/client/state";
+import { useIsCapacitor } from "./EngineProvider";
+
+const TERMINAL: ReadonlySet<GenTaskStatus> = new Set([
+  "success",
+  "failed",
+  "timeout",
+  "cancelled",
+]);
+
+function errorDescription(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function resultFilename(result: ClientResult): string {
+  return `ai-image-${result.id}.${extOf(result.mime)}`;
+}
+
+/** Save one image to the device gallery through the Capacitor Media adapter. Throws on failure. */
+export async function saveResultToGallery(result: ClientResult): Promise<void> {
+  const mod = await import("@capacitor-community/media");
+  const media = (mod as unknown as { Media?: GalleryMedia }).Media;
+  if (!media) throw new Error("相册插件不可用");
+  const cap = (window as unknown as { Capacitor?: { getPlatform?: () => string } }).Capacitor;
+  const isAndroid = cap?.getPlatform?.() === "android";
+  await saveToGallery(result.blob, {
+    filename: resultFilename(result),
+    albumIdentifier: "AI Image Gen",
+    isAndroid,
+    media,
+  });
+}
+
+export function ResultPanel({ runtime }: { runtime: BrowserRuntime }) {
+  const results = useTaskStore((s) => s.results);
+  const hasRunning = useTaskStore(
+    (s) => s.loadingCount > 0 || s.tasks.some((t) => !TERMINAL.has(t.status)),
+  );
+  const appMode = useIsCapacitor();
+
+  const onPreview = useCallback((id: string) => {
+    useTaskStore.getState().openViewer(id);
+  }, []);
+
+  const onDownload = useCallback((result: ClientResult) => {
+    try {
+      downloadBlob(result.blob, resultFilename(result));
+    } catch (error) {
+      toast.error("下载失败", { description: errorDescription(error) });
+    }
+  }, []);
+
+  const onSaveToGallery = useCallback((result: ClientResult) => {
+    void saveResultToGallery(result).then(
+      () => toast.success("已保存到相册"),
+      (error) => toast.error("保存到相册失败", { description: errorDescription(error) }),
+    );
+  }, []);
+
+  const onRemove = useCallback(
+    (id: string) => {
+      try {
+        runtime.engine!.removeResult(id);
+        if (useTaskStore.getState().viewerId === id) useTaskStore.getState().closeViewer();
+      } catch (error) {
+        toast.error("移除失败", { description: errorDescription(error) });
+      }
+    },
+    [runtime],
+  );
+
+  const onShowLog = useCallback((id: string) => {
+    useTaskStore.getState().openRelayLog(id);
+  }, []);
+
+  const onUpscale = useCallback(
+    (id: string) => {
+      void runtime.engine!.upscale(id).catch((error) => {
+        toast.error("放大失败", { description: errorDescription(error) });
+      });
+    },
+    [runtime],
+  );
+
+  const onRepaint = useCallback((id: string) => {
+    useTaskStore.getState().openRepaint(id);
+  }, []);
+
+  const onDownloadAll = useCallback((items: ClientResult[]) => {
+    void downloadBatch(
+      items.map((item) => ({ blob: item.blob, filename: resultFilename(item) })),
+    ).then((out) => {
+      if (out.failed === 0) toast.success(out.summary);
+      else toast.error(out.summary);
+    });
+  }, []);
+
+  const onSaveAll = useCallback((items: ClientResult[]) => {
+    void (async () => {
+      let succeeded = 0;
+      let failed = 0;
+      for (const item of items) {
+        try {
+          await saveResultToGallery(item);
+          succeeded += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+      if (failed === 0) toast.success(`已保存 ${succeeded} 张到相册`);
+      else toast.error(`已保存 ${succeeded} 张，${failed} 张保存失败`);
+    })();
+  }, []);
+
+  const actions = useMemo<ResultGridActions>(
+    () => ({
+      onPreview,
+      onDownload,
+      onSaveToGallery,
+      onRemove,
+      onShowLog,
+      onUpscale,
+      onRepaint,
+      onDownloadAll,
+      onSaveAll,
+    }),
+    [
+      onPreview,
+      onDownload,
+      onSaveToGallery,
+      onRemove,
+      onShowLog,
+      onUpscale,
+      onRepaint,
+      onDownloadAll,
+      onSaveAll,
+    ],
+  );
+
+  return (
+    <ResultGrid
+      results={results}
+      hasRunning={hasRunning}
+      appMode={appMode}
+      actions={actions}
+    />
+  );
+}
+

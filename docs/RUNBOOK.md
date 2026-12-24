@@ -1,0 +1,52 @@
+# RUNBOOK — 运行、部署、回滚与冒烟
+
+## 本地开发
+
+1. 安装 Node >= 22.19（`.nvmrc` 为 22）并 `npm ci`。
+2. `npm run dev`；`.env.local` 可参考 `.env.example`。
+3. 改代码后按需 `npm run lint` / `npm run typecheck` / `npm run test`；合入门禁为 `npm run check`（含 `loc:gate`）。
+4. 若个别 API 路由 404 但生产 build 正常：先怀疑 **Turbopack** dev 路由表失效。查 `.next/dev/logs` 是否缺少该 route 的编译记录，然后 `touch` 对应 route 文件或重启 dev（必要时删 `.next`）。
+
+## 构建与部署
+
+- **当前生产部署（2026-12-24 复核）**：VPS 公网入口为 IP 直连 HTTPS `https://117.72.16.110:8443`（nginx 8443 ssl http2 → `127.0.0.1:3000`，80 端口 301 到该地址），systemd 服务 `image-gen`、`nginx`、`cloudflared-image-gen` 均 active；旧域名 `https://ineedjz.us.ci` / 测试域名 `https://vps.ineedjz.us.ci` 仍由 Cloudflare named tunnel（`--protocol http2`）保留为备用，但延迟高且域名未备案（云商侧对未备案域名的 80/443 拦截、8443 域名 SNI 重置），暂不可作为正常入口。线上 Web 构建对应重构提交 `53b6012`（`.next/BUILD_ID=8C76fOODpi0wh49pv2RhZ`；旧版保留在 `/opt/image-gen-app.prev`）。2026-12-24 的独立复审修复提交尚未部署到 VPS，线上仍是 53b。运维凭据不在仓库；`wrangler.jsonc` 仍保留 Worker custom_domain，**不要随意运行 `npm run deploy:cf`**，否则可能把 Worker 重新绑回域名。前端 `NEXT_PUBLIC_*` 是构建期内联，调整参考图上限等需在 build 前设置并重新构建。
+  - 部署步骤：用 `git archive --format=tar.gz --prefix=image-gen/ -o image-gen-latest.tar.gz HEAD` 打包（必须带顶层目录，否则 `--strip-components=1` 会剥掉目录结构、`package-lock.json` 缺失导致 `npm ci` 失败）；新包解压到 `/opt/image-gen-app.new` 并 `chown` 给 `imagegen`；以 `imagegen` 用户执行 `set -a; . /etc/image-gen.env; set +a` 后 `npm ci --include=dev --no-audit --no-fund && npm run build`（`NODE_ENV=production` 下不加 `--include=dev` 会跳过 Tailwind 构建依赖而失败）；`systemctl stop image-gen` → 旧目录改名 `/opt/image-gen-app.prev` → 新目录改名 `/opt/image-gen-app` → `systemctl start image-gen`。回滚：停服务后换回 `.prev` 再启动。
+  - 当前 VPS 的 `/etc/image-gen.env` 含 `NEXT_PUBLIC_ORIGINAL_MAX_MB=20`（已内联）与 `GEN_MAX_BODY_MB=80`、`GEN_TIMEOUT_MS=240000`、`BANANA_TIMEOUT_MS=240000`、`TASK_CONTENT_MAX_BYTES=104857600`。9MB 参考图（9,828,045 bytes）+ 自动压缩已两次验证成功：经 SSH 本地转发到部署版 Playwright（30.4s、1254×1254）与经公网 IP HTTPS `https://117.72.16.110:8443` 本机 Playwright（首页生成按钮约 1.6s 可见、生成 38.3s、1254×1254）。TLS 使用 Let's Encrypt IP 证书 `ip-117.72.16.110`（shortlived，6 天有效期），webroot `/var/www/acme`，deploy hook `/etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh` 执行 `systemctl reload nginx`；`certbot.timer` 每 12 小时触发一次，但 `/etc/systemd/system/certbot.service.d/override.conf` 已将 ExecStart 指向 `/opt/certbot-venv/bin/certbot`（5.12.1，apt 自带 2.9.0 不支持 IP 证书）。手动续期/演练统一用 `/opt/certbot-venv/bin/certbot renew --cert-name ip-117.72.16.110`（dry-run 加 `--dry-run --no-random-sleep-on-renew`），不要用 `/usr/bin/certbot`。2026-12-24 复核：当前 IP 证书 notAfter 2026-12-30 02:34:38 UTC；dry-run 已通过但真实自动续期尚未发生，需在 ARI 窗口（2026-12-26 17:28–20:39Z）后检查新 serial、notAfter、nginx 已 reload 与 HTTPS 200。域名 `ineedjz.xyz` 备案通过后再切正式域名；切换前不要删除旧 Tunnel 配置，以免失去备用入口。
+- **Web 生产构建**：`npm run build`，再 `npm start` 自托管。
+- **Vercel**：推送到已连接仓库；`vercel.json` 锁 `hkg1`、API maxDuration 60s。有效生成预算取 `GEN_TIMEOUT_MS` 与平台上限 50s 的较小值。
+- **Cloudflare Workers**：`npm run build:cf` → `npm run preview:cf` 本地验证 → `npm run deploy:cf`。`wrangler.jsonc` 自定义域为 https://ineedjz.us.ci。Worker 平台生成上限 90s。
+- **Android**：APK 加载站点由 `capacitor.config.ts` 的 `server.url` 决定（当前 `https://117.72.16.110:8443`）；更改后需把 `scripts/generate-cap-assets.js` 的离线重试地址同步改到同一站点并重新构建。`npm run cap:assets`（生成图标并重写 `cap-www/index.html`）→ `npx cap sync android` → Android Studio 构建；CI 的 `android-apk.yml` 在 `workflow_dispatch` 时构建 debug + 签名 release APK 并上传 artifacts；当前公网 release APK 为 `https://117.72.16.110:8443/apk/app-release.apk`（4,158,077 bytes，SHA-256 `4a02638fb22488db719576bae4c0693a3d253fb3c4b4442e89dd74f9fbf5b4c7`，覆盖安装生效）。不要说手改离线页；CI 用 `git diff --exit-code -- cap-www/index.html` 检测漂移。manifest 设置 `allowBackup="false"` / `usesCleartextTraffic="false"`，`fullBackupContent="@xml/backup_rules"`、`dataExtractionRules="@xml/data_extraction_rules"`（Android 资源文件名只能用 `a-z0-9_`，不要改回连字符）；备份规则排除 `app_webview`。返回键由 `BackStackProvider` 管理（先关 overlay，再退）。GitHub 共享 runner 访问 Maven Central 偶发 `429 Too Many Requests`，workflow 已启用 Gradle 缓存并在依赖下载失败时 sleep 20s 重试一次；遇到仍失败先看日志是否 429，不要误判成 Android 代码问题。
+- **CI**：`.github/workflows/ci.yml`：`check` job 为 `npm ci` → `npm run check` → `npm run build` → `npm run build:cf`；`e2e` job 依赖 check，缓存 ~/.cache/ms-playwright 后装 chromium，再 `npm run test:e2e`。`android-apk.yml` 在 cap sync 前跑 `npm run cap:assets` 并校验离线页，使用 `actions/setup-java@v4` 的 `cache: gradle`。
+
+## 环境变量
+
+完整说明和默认值见 `README.md` 的「环境变量」表（`GEN_TIMEOUT_MS`、`BANANA_TIMEOUT_MS`、`OPT_*`、`HTTP_*`、`NEXT_PUBLIC_*`、`SSRF_ALLOW_LOOPBACK`、`OPENAI_*` 等）。要点：
+
+- Vercel 环境不设 `OPENAI_API_KEY` 回落值；公开部署也不能设 `OPENAI_BASE_URL` / `OPENAI_PROXY_URL`。
+- `SSRF_ALLOW_LOOPBACK` 本地 dev 默认开，自托管生产需显式 `=1`，Vercel / Workers 强制关闭；169.254 / 云元数据永远拒绝。
+- 修改 env 后要重启 dev / 重新部署；`NEXT_PUBLIC_*` 是构建期内联。
+
+## 回滚（rollback）
+
+1. 优先在 Vercel / Cloudflare 控制台或 GitHub 回滚到上一个已验证的部署 / commit（重新部署前一版本）。
+2. **数据兼容**：新版本的 IndexedDB v5（`image-gen-db-v5`）是从 v4 **移动**迁移而来的记录，不是复制；回滚到旧版本后，旧版本只看 v4，已迁移的记录不会显示。数据仍安全留在 v5；重新升级会再次看到。不要为了回滚删除 v5 或手工清库。
+3. 迁移会清空旧 `in_flight` 快照（旧版本不会恢复在途任务）；新版本才认识的 localStorage 设置字段旧版本会忽略；旧版本也不会写坏 v5。
+4. 在至少两个稳定版本前不要删除 v4→v5 迁移代码。上线前做一次回滚演练：用旧版构建打开被迁移了一半的 v4 fixture，确认仍可读、不丢数据，再升级确认 v5 可用。
+5. 有问题立即停止继续部署，记录 commit SHA 与错误；不要用「清数据」作为回滚方案。
+
+## 上线前真实上游冒烟（手动，需自己 Key，注意费用）
+
+逐项在预览 / 生产界面确认：标准异步生成；无异步端点时 NDJSON 同步回退（看心跳后出结果）；双参考图「第2张=图2」图例；GIF 实际动画；SVG 矢量文本；Banana 透明背景；SVG 图层；4K 局部重绘；本地 mask 重绘流程；中继日志详情 / 余额；失败时统一错误码。要**看画面内容**，不能只看 HTTP 200 / 文件大小 / mime。
+
+当前上游已知限制：
+
+- **mask 上游不遵守**：`/images/edits` 接受 mask 但结果不按 mask 局限（局部范围外的内容也会变）。局部重绘只能在客户端合成兜底，不能指望上游 mask。
+- **透明背景**：当前中转忽略透明参数，返回图 alpha≈240 基本不透明；不要当成真透明。
+- GIF 依赖模型与提示词（基础版 2.6 只出静图）；SVG 仅纯文生图，SVG + 参考图在官方端点不支持。
+- Vercel 请求体约 4.5MB 平台上限；大参考图会直接被平台拒。
+
+## 其他
+
+- `/api/banana/probe` 未鉴权且消耗 credit，公开部署要自行限制。
+- BYO 开放中继没有内建鉴权 / 限流；不要用 middleware Basic Auth（Android WebView 401 不可用）。
+- 详细架构见 `README.md`；当前 spec / plan 在 `docs/superpowers/`，旧文档在 `docs/archive/2026-12-15-pre-redesign/`。
