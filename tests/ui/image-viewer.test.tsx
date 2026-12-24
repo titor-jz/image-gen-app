@@ -207,6 +207,13 @@ describe("ImageViewer core", () => {
     expect(screen.queryByRole("button", { name: "下载" })).toBeNull();
   });
 
+  it("[EDIT-04] hides its log button when onShowLog is unavailable", async () => {
+    const a = makeResult("no-log");
+    render(<ImageViewer {...propsFor([a], undefined, { onShowLog: undefined })} />);
+    await waitFor(() => expect(screen.getByRole("img", { name: a.prompt })).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "查看日志" })).toBeNull();
+  });
+
   it("omits missing channel fields from the info line", async () => {
     const a = makeResult("missing-info", { nodeName: undefined, model: "only-model", actualWidth: undefined, actualHeight: undefined });
     render(<ImageViewer {...propsFor([a])} />);

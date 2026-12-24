@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import type { HistoryRecordV5 } from "@/lib/client/db";
 import { downloadBlob, extOf } from "@/lib/client/images";
 import type { BrowserRuntime } from "@/lib/client/runtime";
+import { hasRelayLogAccess } from "@/lib/core/result-edit";
 import { useConfigStore, useTaskStore, type ClientResult } from "@/lib/client/state";
 import { useIsCapacitor, useMigrationState } from "./EngineProvider";
 import { saveResultToGallery } from "./ResultPanel";
@@ -62,6 +63,17 @@ export function StudioOverlays({
     () => results.find((r) => r.id === relayLogResultId) ?? null,
     [results, relayLogResultId],
   );
+  const viewerResult = useMemo(
+    () => (viewerId ? results.find((r) => r.id === viewerId) ?? null : null),
+    [results, viewerId],
+  );
+  const viewerCanShowLog = viewerResult
+    ? hasRelayLogAccess({
+        nodeId: typeof viewerResult.nodeId === "string" ? viewerResult.nodeId : undefined,
+        activeId,
+        nodes: profiles.map((p) => ({ id: p.id, hasAccessToken: Boolean(p.accessToken?.trim()) })),
+      })
+    : false;
 
   const relayProfile = relayLogResult
     ? relayLogResult.nodeId
@@ -121,7 +133,7 @@ export function StudioOverlays({
           nestedDialogOpen={relayLogResultId !== null}
           onClose={() => useTaskStore.getState().closeViewer()}
           onNavigate={(id) => useTaskStore.getState().openViewer(id)}
-          onShowLog={(id) => useTaskStore.getState().openRelayLog(id)}
+          onShowLog={viewerCanShowLog ? (id) => useTaskStore.getState().openRelayLog(id) : undefined}
           onDownload={handleDownload}
           onSaveToGallery={handleSaveToGallery}
         />
@@ -147,4 +159,3 @@ export function StudioOverlays({
     </>
   );
 }
-

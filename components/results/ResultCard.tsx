@@ -117,7 +117,6 @@ function ResultCardImpl({
       </span>
 
       <ResultActionMenu
-        result={result}
         appMode={appMode}
         gate={resolvedGate}
         onDownload={() => onDownload(result)}

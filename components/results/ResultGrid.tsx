@@ -15,6 +15,7 @@ export type ResultGridActions = {
   onShowLog?: (id: string) => void;
   onUpscale?: (id: string) => void | Promise<void>;
   editGateFor?: (result: ClientResult) => ResultEditGate;
+  showLogFor?: (result: ClientResult) => boolean;
   onRepaint?: (id: string) => void;
   onDownloadAll: (rs: ClientResult[]) => void;
   onSaveAll?: (rs: ClientResult[]) => void;
@@ -117,6 +118,7 @@ function ResultGridImpl({ results, hasRunning, appMode, actions }: ResultGridPro
                 position={item.position}
                 {...shared}
                 editGate={actions.editGateFor?.(item.result)}
+                onShowLog={actions.showLogFor?.(item.result) === false ? undefined : actions.onShowLog}
               />
             );
           }
@@ -136,6 +138,7 @@ function ResultGridImpl({ results, hasRunning, appMode, actions }: ResultGridPro
                     position={positions.get(result) ?? 0}
                     {...shared}
                     editGate={actions.editGateFor?.(result)}
+                    onShowLog={actions.showLogFor?.(result) === false ? undefined : actions.onShowLog}
                   />
                 ))}
               </div>

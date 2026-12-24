@@ -12,7 +12,7 @@ import {
 } from "@/lib/client/images";
 import type { BrowserRuntime } from "@/lib/client/runtime";
 import { useConfigStore, useTaskStore, type ClientResult, type GenTaskStatus } from "@/lib/client/state";
-import { resultEditGate } from "@/lib/core/result-edit";
+import { hasRelayLogAccess, resultEditGate } from "@/lib/core/result-edit";
 import { useIsCapacitor } from "./EngineProvider";
 
 const TERMINAL: ReadonlySet<GenTaskStatus> = new Set([
@@ -112,6 +112,16 @@ export function ResultPanel({ runtime }: { runtime: BrowserRuntime }) {
     [activeId, profiles],
   );
 
+  const showLogFor = useCallback(
+    (result: ClientResult) =>
+      hasRelayLogAccess({
+        nodeId: typeof result.nodeId === "string" ? result.nodeId : undefined,
+        activeId,
+        nodes: profiles.map((p) => ({ id: p.id, hasAccessToken: Boolean(p.accessToken?.trim()) })),
+      }),
+    [activeId, profiles],
+  );
+
   const onRepaint = useCallback((id: string) => {
     useTaskStore.getState().openRepaint(id);
   }, []);
@@ -152,6 +162,7 @@ export function ResultPanel({ runtime }: { runtime: BrowserRuntime }) {
       onUpscale,
       onRepaint,
       editGateFor,
+      showLogFor,
       onDownloadAll,
       onSaveAll,
     }),
@@ -164,6 +175,7 @@ export function ResultPanel({ runtime }: { runtime: BrowserRuntime }) {
       onUpscale,
       onRepaint,
       editGateFor,
+      showLogFor,
       onDownloadAll,
       onSaveAll,
     ],

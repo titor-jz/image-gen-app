@@ -226,6 +226,18 @@ describe('ResultCard', () => {
     expect(screen.queryByRole('button', { name: /^4K 重绘/ })).toBeNull();
   });
 
+  it('[EDIT-03] renders 查看日志 only when showLogFor allows it', async () => {
+    const user = userEvent.setup();
+    const a = makeResult({ id: 'log-a', model: 'nano-banana-3' });
+    const actions = makeActions();
+    const { rerender } = render(<ResultGrid results={[a]} hasRunning={false} appMode={false} actions={{ ...actions, showLogFor: () => false }} />);
+    await user.click(screen.getByRole('button', { name: '图片操作' }));
+    expect(screen.queryByRole('button', { name: '查看日志' })).toBeNull();
+    rerender(<ResultGrid results={[a]} hasRunning={false} appMode={false} actions={{ ...actions, showLogFor: () => true }} />);
+    await user.click(screen.getByRole('button', { name: '查看日志' }));
+    expect(actions.onShowLog).toHaveBeenCalledWith('log-a');
+  });
+
   it('[UI-32] lazy applies, card has no per-card animation classes and no animated size hover', async () => {
     const prompt = '懒加载和动画类的检查';
     const { container } = render(<ResultCard result={makeResult({ prompt })} position={0} appMode={false} onPreview={vi.fn()} onDownload={vi.fn()} />);

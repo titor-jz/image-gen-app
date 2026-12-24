@@ -41,7 +41,7 @@ export type ImageViewerProps = {
   nestedDialogOpen?: boolean;
   onClose: () => void;
   onNavigate: (id: string) => void;
-  onShowLog: (id: string) => void;
+  onShowLog?: (id: string) => void;
   onDownload: (r: ClientResult) => void;
   onSaveToGallery?: (r: ClientResult) => void;
 };

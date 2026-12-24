@@ -5,11 +5,9 @@ import {
   Crop, Download, Ellipsis, FolderDown, Maximize2, Receipt, X, type LucideIcon,
 } from "lucide-react";
 import { Modal } from "@/components/overlays/Modal";
-import type { ClientResult } from "@/lib/client/state";
 import type { ResultEditGate } from "@/lib/core/result-edit";
 
 export type ResultActionMenuProps = {
-  result: ClientResult;
   appMode: boolean;
   gate: ResultEditGate;
   onDownload: () => void;
@@ -46,7 +44,7 @@ function ActionRow({ icon: Icon, label, hint, onClick, danger = false }: {
 }
 
 export function ResultActionMenu({
-  result, appMode, gate, onDownload, onSaveToGallery, onShowLog, onUpscale, onRepaint, onRemove, className,
+  appMode, gate, onDownload, onSaveToGallery, onShowLog, onUpscale, onRepaint, onRemove, className,
 }: ResultActionMenuProps) {
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
