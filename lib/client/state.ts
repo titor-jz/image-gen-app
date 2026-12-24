@@ -86,6 +86,8 @@ export type SettingsState = {
   mode: GenerateMode;
   bananaTransparent: boolean;
   bananaSvgLayer: boolean;
+  bananaLayers: boolean;
+  bananaLayerCount: 2 | 3 | 4 | 5;
   bananaBrandColor: string;
   bananaBrandFont: string;
   setPrompt: (value: string) => void;
@@ -101,6 +103,8 @@ export type SettingsState = {
   setMode: (mode: GenerateMode) => void;
   setBananaTransparent: (value: boolean) => void;
   setBananaSvgLayer: (value: boolean) => void;
+  setBananaLayers: (value: boolean) => void;
+  setBananaLayerCount: (value: 2 | 3 | 4 | 5) => void;
   setBananaBrandColor: (value: string) => void;
   setBananaBrandFont: (value: string) => void;
   addReferences: (files: File[]) => Promise<{ errors: string[] }>;
@@ -383,6 +387,8 @@ export const useSettingsStore = create<SettingsState>()(subscribeWithSelector((s
   mode: "standard",
   bananaTransparent: false,
   bananaSvgLayer: false,
+  bananaLayers: false,
+  bananaLayerCount: 5,
   bananaBrandColor: "",
   bananaBrandFont: "",
   setPrompt: (value) => set({ prompt: value }),
@@ -426,6 +432,10 @@ export const useSettingsStore = create<SettingsState>()(subscribeWithSelector((s
   },
   setBananaTransparent: (value) => set({ bananaTransparent: value }),
   setBananaSvgLayer: (value) => set({ bananaSvgLayer: value }),
+  setBananaLayers: (value) => set({ bananaLayers: value }),
+  setBananaLayerCount: (value) => {
+    if (value === 2 || value === 3 || value === 4 || value === 5) set({ bananaLayerCount: value });
+  },
   setBananaBrandColor: (value) => set({ bananaBrandColor: value }),
   setBananaBrandFont: (value) => set({ bananaBrandFont: value }),
   addReferences: async (files) => {
@@ -703,6 +713,8 @@ export function resetStoresForTests(): void {
     mode: "standard",
     bananaTransparent: false,
     bananaSvgLayer: false,
+    bananaLayers: false,
+    bananaLayerCount: 5,
     bananaBrandColor: "",
     bananaBrandFont: "",
   });

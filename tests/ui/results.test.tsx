@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FadeInImage } from '@/components/results/FadeInImage';
 import { ResultCard, canBananaAction } from '@/components/results/ResultCard';
 import { ResultGrid, type ResultGridActions } from '@/components/results/ResultGrid';
-import type { ClientResult } from '@/lib/client/state';
+import { useSettingsStore, type ClientResult } from '@/lib/client/state';
 
 const originalCreateObjectURL = URL.createObjectURL;
 const originalRevokeObjectURL = URL.revokeObjectURL;
@@ -249,6 +249,62 @@ describe('ResultCard', () => {
     rerender(<ResultCard result={result} position={0} appMode={false} onPreview={vi.fn()} onDownload={vi.fn()} onRecolor={onRecolor} editGate='needs-gemini-key' />);
     await user.click(screen.getByRole('button', { name: '图片操作' }));
     expect(screen.queryByRole('button', { name: /指定色值换色…/ })).toBeNull();
+  });
+
+  it('[EDIT-17] manual layer row is ready/raster-only and confirms with a chosen 2–5 count', async () => {
+    const user = userEvent.setup();
+    const onLayer = vi.fn();
+    const previous = useSettingsStore.getState().bananaLayerCount;
+    useSettingsStore.setState({ bananaLayerCount: 3 });
+    try {
+      const result = makeResult({ model: 'nano-banana-3' });
+      const base = { position: 0, appMode: false, onPreview: vi.fn(), onDownload: vi.fn(), onLayer };
+      const { rerender } = render(<ResultCard result={result} {...base} />);
+      await user.click(screen.getByRole('button', { name: '图片操作' }));
+      await user.click(screen.getByRole('button', { name: /对这张图分层…/ }));
+      expect(onLayer).not.toHaveBeenCalled();
+      const select = screen.getByLabelText('分层数量') as HTMLSelectElement;
+      expect(select.value).toBe('3');
+      expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual(['2 层', '3 层', '4 层', '5 层']);
+      expect(screen.getByText('生成后会再调用一次 Nano Banana 3，额外计费')).toBeTruthy();
+      await user.selectOptions(select, '4');
+      expect(onLayer).not.toHaveBeenCalled();
+      const confirm = screen.getByRole('button', { name: '确认分层' });
+      fireEvent.click(confirm); fireEvent.click(confirm);
+      await waitFor(() => expect(onLayer).toHaveBeenCalledWith(result.id, 4));
+      expect(onLayer).toHaveBeenCalledTimes(1);
+      await user.click(screen.getByRole('button', { name: '图片操作' }));
+      await user.click(screen.getByRole('button', { name: /对这张图分层…/ }));
+      expect((screen.getByLabelText('分层数量') as HTMLSelectElement).value).toBe('3');
+      await user.click(screen.getByRole('button', { name: '取消' }));
+      rerender(<ResultCard {...base} result={makeResult({ id: 'svg', model: 'nano-banana-3', mime: 'image/svg+xml' })} editGate='ready' />);
+      expect(screen.queryByRole('button', { name: /对这张图分层…/ })).toBeNull();
+      rerender(<ResultCard {...base} result={result} editGate='needs-gemini-key' />);
+      expect(screen.queryByRole('button', { name: /对这张图分层…/ })).toBeNull();
+      expect(screen.getByText('需要该节点配置 Gemini 图像 Key')).toBeTruthy();
+    } finally {
+      useSettingsStore.setState({ bananaLayerCount: previous });
+    }
+  });
+
+  it('[EDIT-17] ResultGrid forwards the confirmed layer count to onLayer', async () => {
+    const user = userEvent.setup();
+    const previous = useSettingsStore.getState().bananaLayerCount;
+    useSettingsStore.setState({ bananaLayerCount: 5 });
+    try {
+      const onLayer = vi.fn();
+      const result = makeResult({ id: 'layer-grid', model: 'nano-banana-3' });
+      render(<ResultGrid results={[result]} hasRunning={false} appMode={false} actions={makeActions({ onLayer })} />);
+      await user.click(screen.getByRole('button', { name: '图片操作' }));
+      await user.click(screen.getByRole('button', { name: /对这张图分层…/ }));
+      const select = screen.getByLabelText('分层数量') as HTMLSelectElement;
+      expect(select.value).toBe('5');
+      await user.selectOptions(select, '2');
+      await user.click(screen.getByRole('button', { name: '确认分层' }));
+      await waitFor(() => expect(onLayer).toHaveBeenCalledWith(result.id, 2));
+    } finally {
+      useSettingsStore.setState({ bananaLayerCount: previous });
+    }
   });
 
   it('[UI-32] lazy applies, card has no per-card animation classes and no animated size hover', async () => {

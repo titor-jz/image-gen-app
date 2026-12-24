@@ -16,6 +16,10 @@ export type BananaOptionsProps = {
   onTransparentChange: (v: boolean) => void;
   svgLayer: boolean;
   onSvgLayerChange: (v: boolean) => void;
+  layers?: boolean;
+  onLayersChange?: (v: boolean) => void;
+  layerCount?: 2 | 3 | 4 | 5;
+  onLayerCountChange?: (v: 2 | 3 | 4 | 5) => void;
   brandColor: string;
   onBrandColorChange: (v: string) => void;
   brandFont: string;
@@ -26,6 +30,7 @@ export type BananaOptionsProps = {
 
 function BananaOptionsImpl({
   tier, transparent, onTransparentChange, svgLayer, onSvgLayerChange,
+  layers = false, onLayersChange, layerCount = 5, onLayerCountChange,
   brandColor, onBrandColorChange, brandFont, onBrandFontChange,
   modelsLoading, hasBananaModels,
 }: BananaOptionsProps): React.ReactElement {
@@ -45,13 +50,24 @@ function BananaOptionsImpl({
   function toggleTransparent() {
     const next = !transparent;
     onTransparentChange(next);
-    if (next) onSvgLayerChange(false);
+    if (next) { onSvgLayerChange(false); onLayersChange?.(false); }
   }
 
   function toggleSvgLayer() {
     const next = !svgLayer;
     onSvgLayerChange(next);
-    if (next) onTransparentChange(false);
+    if (next) { onTransparentChange(false); onLayersChange?.(false); }
+  }
+
+  function toggleLayers() {
+    const next = !layers;
+    onLayersChange?.(next);
+    if (next) { onTransparentChange(false); onSvgLayerChange(false); }
+  }
+
+  function changeLayerCount(raw: string) {
+    const next = Number(raw);
+    if (next === 2 || next === 3 || next === 4 || next === 5) onLayerCountChange?.(next);
   }
 
   return (
@@ -106,7 +122,33 @@ function BananaOptionsImpl({
             >
               SVG 图层 {svgLayer ? "开" : "关"}
             </button>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={layers}
+              title="生成时分层：生成成功后把原图交给 Nano Banana 3，拆成 2–5 张同画幅图层。会再调用一次模型并额外计费"
+              onClick={toggleLayers}
+              className={cn(
+                "rounded-full border px-2.5 py-[1px] text-[11px] transition-colors",
+                layers
+                  ? "border-[color:var(--inst-accent)] text-[color:var(--inst-accent)]"
+                  : "border-border text-muted-foreground hover:text-foreground",
+              )}
+            >
+              生成时分层 {layers ? "开" : "关"}
+            </button>
+            <label className="flex items-center gap-1 text-[11px] text-muted-foreground">
+              层数
+              <select aria-label="分层数量" value={layerCount} disabled={!layers} onChange={(event) => changeLayerCount(event.target.value)}
+                className="h-6 rounded border border-border bg-background px-1 text-[11px] text-foreground disabled:opacity-40">
+                <option value={2}>2 层</option>
+                <option value={3}>3 层</option>
+                <option value={4}>4 层</option>
+                <option value={5}>5 层</option>
+              </select>
+            </label>
           </div>
+          {layers ? <p className="text-[10px] text-muted-foreground">生成后会再调用一次 Nano Banana 3，额外计费</p> : null}
           <div className="space-y-1.5" data-slot="banana-brand">
             <ColorField label="主色" value={brandColor} onChange={onBrandColorChange} />
             {invalidBrandColor ? (

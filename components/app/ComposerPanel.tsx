@@ -64,6 +64,8 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
   const mode = useSettingsStore((s) => s.mode);
   const bananaTransparent = useSettingsStore((s) => s.bananaTransparent);
   const bananaSvgLayer = useSettingsStore((s) => s.bananaSvgLayer);
+  const bananaLayers = useSettingsStore((s) => s.bananaLayers);
+  const bananaLayerCount = useSettingsStore((s) => s.bananaLayerCount);
   const bananaBrandColor = useSettingsStore((s) => s.bananaBrandColor);
   const bananaBrandFont = useSettingsStore((s) => s.bananaBrandFont);
 
@@ -81,6 +83,8 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
   const setPrimaryRef = useSettingsStore((s) => s.setPrimaryRef);
   const setBananaTransparent = useSettingsStore((s) => s.setBananaTransparent);
   const setBananaSvgLayer = useSettingsStore((s) => s.setBananaSvgLayer);
+  const setBananaLayers = useSettingsStore((s) => s.setBananaLayers);
+  const setBananaLayerCount = useSettingsStore((s) => s.setBananaLayerCount);
   const setBananaBrandColor = useSettingsStore((s) => s.setBananaBrandColor);
   const setBananaBrandFont = useSettingsStore((s) => s.setBananaBrandFont);
 
@@ -276,6 +280,7 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
       banana: {
         transparent: s.bananaTransparent,
         svgLayer: s.bananaSvgLayer,
+        layerCount: s.bananaLayers ? s.bananaLayerCount : undefined,
         brandColor: s.bananaBrandColor.trim() || undefined,
         brandFont: s.bananaBrandFont.trim() || undefined,
       },
@@ -377,6 +382,10 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
         onTransparentChange={setBananaTransparent}
         svgLayer={bananaSvgLayer}
         onSvgLayerChange={setBananaSvgLayer}
+        layers={bananaLayers}
+        onLayersChange={setBananaLayers}
+        layerCount={bananaLayerCount}
+        onLayerCountChange={setBananaLayerCount}
         brandColor={bananaBrandColor}
         onBrandColorChange={setBananaBrandColor}
         brandFont={bananaBrandFont}
@@ -391,6 +400,10 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
       setBananaTransparent,
       bananaSvgLayer,
       setBananaSvgLayer,
+      bananaLayers,
+      bananaLayerCount,
+      setBananaLayers,
+      setBananaLayerCount,
       bananaBrandColor,
       setBananaBrandColor,
       bananaBrandFont,

@@ -130,6 +130,17 @@ export function ResultPanel({ runtime }: { runtime: BrowserRuntime }) {
     useTaskStore.getState().openRecolor(id);
   }, []);
 
+  const onLayer = useCallback(
+    async (id: string, count: 2 | 3 | 4 | 5) => {
+      try {
+        await runtime.engine!.layerResult(id, count);
+      } catch (error) {
+        toast.error("分层失败，原图已保留", { description: errorDescription(error) });
+      }
+    },
+    [runtime],
+  );
+
   const onDownloadAll = useCallback((items: ClientResult[]) => {
     void downloadBatch(
       items.map((item) => ({ blob: item.blob, filename: resultFilename(item) })),
@@ -166,6 +177,7 @@ export function ResultPanel({ runtime }: { runtime: BrowserRuntime }) {
       onUpscale,
       onRepaint,
       onRecolor,
+      onLayer,
       editGateFor,
       showLogFor,
       onDownloadAll,
@@ -180,6 +192,7 @@ export function ResultPanel({ runtime }: { runtime: BrowserRuntime }) {
       onUpscale,
       onRepaint,
       onRecolor,
+      onLayer,
       editGateFor,
       showLogFor,
       onDownloadAll,

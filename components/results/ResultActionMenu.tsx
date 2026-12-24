@@ -2,9 +2,10 @@
 
 import { useRef, useState } from "react";
 import {
-  Crop, Download, Ellipsis, FolderDown, Maximize2, Palette, Receipt, X, type LucideIcon,
+  Crop, Download, Ellipsis, FolderDown, Layers, Maximize2, Palette, Receipt, X, type LucideIcon,
 } from "lucide-react";
 import { Modal } from "@/components/overlays/Modal";
+import { useSettingsStore } from "@/lib/client/state";
 import type { ResultEditGate } from "@/lib/core/result-edit";
 
 export type ResultActionMenuProps = {
@@ -16,11 +17,12 @@ export type ResultActionMenuProps = {
   onUpscale?: () => void | Promise<void>;
   onRepaint?: () => void;
   onRecolor?: () => void;
+  onLayer?: (count: 2 | 3 | 4 | 5) => void | Promise<void>;
   onRemove?: () => void | Promise<void>;
   className?: string;
 };
 
-type Confirm = "upscale" | "remove" | null;
+type Confirm = "upscale" | "layer" | "remove" | null;
 const TRIGGER = "absolute right-2 top-2 z-20 inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-white shadow-sm ring-1 ring-white/20 backdrop-blur-sm transition-colors hover:bg-black/75 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 const ROW = "flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50";
 const QUIET = "rounded-md px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
@@ -45,10 +47,12 @@ function ActionRow({ icon: Icon, label, hint, onClick, danger = false }: {
 }
 
 export function ResultActionMenu({
-  appMode, gate, onDownload, onSaveToGallery, onShowLog, onUpscale, onRepaint, onRecolor, onRemove, className,
+  appMode, gate, onDownload, onSaveToGallery, onShowLog, onUpscale, onRepaint, onRecolor, onLayer, onRemove, className,
 }: ResultActionMenuProps) {
+  const defaultLayerCount = useSettingsStore((s) => s.bananaLayerCount);
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
+  const [layerCount, setLayerCount] = useState<2 | 3 | 4 | 5>(defaultLayerCount);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
 
@@ -89,7 +93,7 @@ export function ResultActionMenu({
       <Modal
         open={open}
         onOpenChange={changeOpen}
-        title={confirm === "upscale" ? "确认 4K 重绘？" : confirm === "remove" ? "移除这张图片？" : "图片操作"}
+        title={confirm === "upscale" ? "确认 4K 重绘？" : confirm === "layer" ? "确认对这张图分层？" : confirm === "remove" ? "移除这张图片？" : "图片操作"}
       >
         <div onClick={(event) => event.stopPropagation()}>
         {confirm === "upscale" ? (
@@ -100,6 +104,35 @@ export function ResultActionMenu({
             <div className="flex justify-end gap-2">
               <button type="button" autoFocus disabled={busy} className={QUIET} onClick={() => setConfirm(null)}>取消</button>
               <button type="button" disabled={busy} className={PRIMARY} onClick={() => void run(onUpscale!)}>确认 4K 重绘</button>
+            </div>
+          </div>
+        ) : confirm === "layer" ? (
+          <div className="space-y-4">
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              会把这张图交给 Nano Banana 3 拆成同画幅的独立图层，原图会保留。会再次调用模型并产生额外费用，以你的渠道实际计费为准。
+            </p>
+            <label className="flex items-center gap-2 text-sm">
+              层数
+              <select
+                aria-label="分层数量"
+                value={layerCount}
+                disabled={busy}
+                onChange={(event) => {
+                  const next = Number(event.target.value);
+                  if (next === 2 || next === 3 || next === 4 || next === 5) setLayerCount(next);
+                }}
+                className="h-8 rounded-md border border-border bg-background px-2 text-sm text-foreground disabled:opacity-40"
+              >
+                <option value={2}>2 层</option>
+                <option value={3}>3 层</option>
+                <option value={4}>4 层</option>
+                <option value={5}>5 层</option>
+              </select>
+            </label>
+            <p className="text-xs leading-relaxed text-muted-foreground">生成后会再调用一次 Nano Banana 3，额外计费</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" autoFocus disabled={busy} className={QUIET} onClick={() => setConfirm(null)}>取消</button>
+              <button type="button" disabled={busy} className={PRIMARY} onClick={() => void run(() => onLayer!(layerCount))}>确认分层</button>
             </div>
           </div>
         ) : confirm === "remove" ? (
@@ -118,10 +151,13 @@ export function ResultActionMenu({
             {gate === "ready" && onRecolor ? (
               <ActionRow icon={Palette} label="指定色值换色…" hint="涂抹对象 · 输入 HEX 色值" onClick={() => void run(onRecolor)} />
             ) : null}
+            {gate === "ready" && onLayer ? (
+              <ActionRow icon={Layers} label="对这张图分层…" hint="拆成 2–5 张同画幅图层 · 额外计费" onClick={() => { setLayerCount(defaultLayerCount); setConfirm("layer"); }} />
+            ) : null}
             {gate === "ready" && onUpscale ? (
               <ActionRow icon={Maximize2} label="4K 重绘" hint="重新生成 · 约 6 积分" onClick={() => setConfirm("upscale")} />
             ) : null}
-            {gate === "needs-gemini-key" && (onRepaint || onUpscale || onRecolor) ? (
+            {gate === "needs-gemini-key" && (onRepaint || onUpscale || onRecolor || onLayer) ? (
               <p className="px-3 py-2 text-xs leading-relaxed text-muted-foreground">需要该节点配置 Gemini 图像 Key</p>
             ) : null}
             {appMode && onSaveToGallery ? (

@@ -130,6 +130,53 @@ describe("BananaOptions full-tier switches", () => {
   });
 });
 
+describe("BananaOptions generation-time layers", () => {
+  it("shows the layer switch and 2–5 count selector only on the full tier, defaulting to 5 and disabled until enabled", () => {
+    const view = render(<BananaOptions {...baseProps()} />);
+    const toggle = screen.getByRole("switch", { name: "生成时分层 关" });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(toggle.getAttribute("title")).toContain("额外计费");
+    const select = screen.getByLabelText("分层数量") as HTMLSelectElement;
+    expect(select.value).toBe("5");
+    expect(select.disabled).toBe(true);
+    expect(within(select).getAllByRole("option").map((option) => option.textContent)).toEqual(["2 层", "3 层", "4 层", "5 层"]);
+    expect(screen.queryByText("生成后会再调用一次 Nano Banana 3，额外计费")).toBeNull();
+    view.rerender(<BananaOptions {...baseProps({ layers: true, layerCount: 3 })} />);
+    expect(screen.getByRole("switch", { name: "生成时分层 开" }).getAttribute("aria-checked")).toBe("true");
+    const enabled = screen.getByLabelText("分层数量") as HTMLSelectElement;
+    expect(enabled.disabled).toBe(false);
+    expect(enabled.value).toBe("3");
+    expect(screen.getByText("生成后会再调用一次 Nano Banana 3，额外计费")).toBeTruthy();
+    view.unmount();
+    render(<BananaOptions {...baseProps({ tier: "basic", layers: true })} />);
+    expect(screen.queryByRole("switch", { name: /生成时分层/ })).toBeNull();
+    expect(screen.queryByLabelText("分层数量")).toBeNull();
+  });
+
+  it("opening layers clears transparent and SVG; turning either of those on clears layers; count changes are numeric", () => {
+    const onLayersChange = vi.fn();
+    const onTransparentChange = vi.fn();
+    const onSvgLayerChange = vi.fn();
+    const onLayerCountChange = vi.fn();
+    const view = render(<BananaOptions {...baseProps({ onLayersChange, onTransparentChange, onSvgLayerChange, onLayerCountChange })} />);
+    fireEvent.click(screen.getByRole("switch", { name: /生成时分层/ }));
+    expect(onLayersChange).toHaveBeenCalledWith(true);
+    expect(onTransparentChange).toHaveBeenCalledWith(false);
+    expect(onSvgLayerChange).toHaveBeenCalledWith(false);
+    view.rerender(<BananaOptions {...baseProps({ layers: true, onLayersChange, onTransparentChange, onSvgLayerChange, onLayerCountChange })} />);
+    fireEvent.change(screen.getByLabelText("分层数量"), { target: { value: "3" } });
+    expect(onLayerCountChange).toHaveBeenCalledWith(3);
+    onLayersChange.mockClear(); onTransparentChange.mockClear(); onSvgLayerChange.mockClear();
+    fireEvent.click(screen.getByRole("switch", { name: /透明背景/ }));
+    expect(onTransparentChange).toHaveBeenCalledWith(true);
+    expect(onLayersChange).toHaveBeenCalledWith(false);
+    onLayersChange.mockClear(); onTransparentChange.mockClear(); onSvgLayerChange.mockClear();
+    fireEvent.click(screen.getByRole("switch", { name: /SVG 图层/ }));
+    expect(onSvgLayerChange).toHaveBeenCalledWith(true);
+    expect(onLayersChange).toHaveBeenCalledWith(false);
+  });
+});
+
 describe("BananaOptions brand controls", () => {
   it("uses ColorField for 主色, wires its change and shows the invalid persisted hex warning", () => {
     const onBrandColorChange = vi.fn();

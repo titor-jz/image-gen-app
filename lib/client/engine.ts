@@ -52,7 +52,7 @@ export type EngineDeps = {
 
 export type NodeRef = { id: string; name: string; baseUrl: string; proxyUrl: string };
 export type ReferenceInput = { label: number; blob: Blob; mime: string; sha256: string };
-export type BananaOptions = { transparent: boolean; svgLayer: boolean; brandColor?: string; brandFont?: string };
+export type BananaOptions = { transparent: boolean; svgLayer: boolean; brandColor?: string; brandFont?: string; layerCount?: 2 | 3 | 4 | 5 };
 export type GenerateRequest = {
   mode: "standard" | "banana";
   prompt: string;
@@ -69,6 +69,7 @@ export type GenerateRequest = {
   primaryRefLabel: number | null;
   references: ReferenceInput[];
   banana: BananaOptions;
+  layerGroup?: boolean;
 };
 
 export type NdjsonFrame =
@@ -108,11 +109,16 @@ export type Engine = EngineCore & {
   upscale(resultId: string): Promise<void>;
   repaint(resultId: string, maskBlob: Blob, instruction: string, note?: string): Promise<void>;
   repaintReference(input: ReferenceRepaintInput): Promise<void>;
+  layerResult(resultId: string, count: 2 | 3 | 4 | 5): Promise<void>;
   removeResult(resultId: string): void;
 };
 
 export const UPSCALE_PROMPT =
   "将这张图重绘为 4K 超高清版本：构图、内容、颜色与风格必须与原图完全一致，只提升分辨率与细节清晰度。";
+
+export function buildLayerDecomposePrompt(count: 2 | 3 | 4 | 5): string {
+  return `Decompose this photograph into exactly ${count} full-frame layers. Output ${count} images with the same aspect ratio and framing. Each image must contain exactly one independent layer with all other areas fully transparent. Preserve every object’s position, pose, shape, color, text and lighting; reconstruct occluded parts plausibly; do not add, remove or restyle anything.`;
+}
 
 export type RequestKeyExtra = {
   kind?: "upscale" | "repaint";
@@ -248,6 +254,7 @@ export async function requestKey(req: GenerateRequest, extra?: RequestKeyExtra):
       svgLayer: req.banana.svgLayer,
       brandColor: req.banana.brandColor ?? "",
       brandFont: req.banana.brandFont ?? "",
+      layerCount: req.banana.layerCount ?? 0,
     },
     references: req.references.map((reference) => ({ label: reference.label, sha256: reference.sha256 })),
     primaryRefLabel: req.primaryRefLabel,
@@ -417,6 +424,7 @@ type BatchCtx = {
   recoveredMode: GenerateMode;
   derived: DerivedSpec | null;
   historyParams: HistoryParams | null;
+  layerStarted: boolean;
 };
 
 type DerivedSpec = {
@@ -779,9 +787,11 @@ function buildEngine(deps: EngineDeps): Engine {
     }
     if (built.length > 1) {
       const groupKey = `${taskId}-parts`;
-      const groupLabel = built.some((item) => item.mime.includes("svg"))
-        ? "SVG 图层 · 矢量 + 预览"
-        : "同批输出 · 可能是分层图";
+      const groupLabel = ctx.req?.layerGroup
+        ? `分层 · ${built.length} 张`
+        : built.some((item) => item.mime.includes("svg"))
+          ? "SVG 图层 · 矢量 + 预览"
+          : "同批输出 · 可能是分层图";
       for (const item of built) {
         item.groupKey = groupKey;
         item.groupLabel = groupLabel;
@@ -801,6 +811,15 @@ function buildEngine(deps: EngineDeps): Engine {
     for (let i = 0; i < built.length; i += 1) addResultToState(ctx, built[i], current.slot * 1000 + i);
     queueHistory(ctx);
     maybeRelease(ctx);
+    if (ctx.req?.mode === "banana" && ctx.req.banana.layerCount && !ctx.derived && built[0] && !ctx.layerStarted) {
+      ctx.layerStarted = true;
+      void layerResult(built[0].id, ctx.req.banana.layerCount).catch((error) => {
+        safeReport(error, "layer");
+        try {
+          deps.toast?.({ title: "分层失败，原图已保留", description: errorMessageText(error), variant: "warning" });
+        } catch { /* ignore */ }
+      });
+    }
     if (ctx.req?.mode === "standard" && !ctx.derived && task.node) {
       const node = task.node as NodeRef;
       const request = ctx.req;
@@ -1456,6 +1475,7 @@ function buildEngine(deps: EngineDeps): Engine {
       recoveredMode: req.mode,
       derived: null,
       historyParams: null,
+      layerStarted: false,
     };
     contexts.set(claim.id, ctx);
     contextsByBatch.set(batchId, ctx);
@@ -1640,6 +1660,7 @@ function buildEngine(deps: EngineDeps): Engine {
         recoveredMode: "banana",
         derived: { kind, source, sourceBlob: blob, sourceMime: source.mime, prompt, quality, mask: mask ?? null, note: opts.note ?? "" },
         historyParams,
+        layerStarted: false,
       };
       contexts.set(claim.id, ctx);
       contextsByBatch.set(batchId, ctx);
@@ -1661,6 +1682,40 @@ function buildEngine(deps: EngineDeps): Engine {
 
   function repaint(resultId: string, maskBlob: Blob, instruction: string, note?: string): Promise<void> {
     return runDerived("repaint", resultId, { mask: maskBlob, instruction, ...(note !== undefined ? { note } : {}) });
+  }
+
+  async function layerResult(resultId: string, count: 2 | 3 | 4 | 5): Promise<void> {
+    const source = await findSourceResult(resultId);
+    if (!source) throw new ApiError("GEN_UPSTREAM_FAILED", "找不到源结果");
+    if (source.mime === "image/svg+xml") throw new ApiError("REQ_BAD_FORMAT", "SVG 结果不支持再次分层");
+    if (bananaModelTier(source.model) !== "full") throw new ApiError("REQ_BAD_FORMAT", "只有 Nano Banana 3 支持分层");
+    const node = derivedNode(source);
+    buildNodeHeaders(node);
+    const quality: Quality = source.quality === "2k" || source.quality === "4k" ? source.quality : "1k";
+    const req: GenerateRequest = {
+      mode: "banana",
+      prompt: buildLayerDecomposePrompt(count),
+      model: source.model,
+      node,
+      size: source.size,
+      quality,
+      n: 1,
+      compareMode: false,
+      outputFormat: "static",
+      refQuality: "auto",
+      primaryRefLabel: 1,
+      references: [{ label: 1, blob: source.blob, mime: source.mime, sha256: await sha256Hex(source.blob) }],
+      banana: { transparent: true, svgLayer: false },
+      layerGroup: true,
+    };
+    const before = new Set(state.results.map((item) => item.id));
+    await generate(req);
+    const added = state.results.filter((item) => !before.has(item.id));
+    if (added.length === 0) {
+      deps.toast?.({ title: "分层失败，原图已保留", variant: "warning" });
+    } else if (added.length !== count) {
+      deps.toast?.({ title: `分层返回了 ${added.length} 张`, description: `请求 ${count} 层，已按实际数量显示，原图已保留。`, variant: "warning" });
+    }
   }
 
   async function repaintReference(input: ReferenceRepaintInput): Promise<void> {
@@ -1762,6 +1817,7 @@ function buildEngine(deps: EngineDeps): Engine {
       recoveredMode: mode,
       derived: null,
       historyParams: null,
+      layerStarted: false,
     };
     contexts.set(entry.id, ctx);
     contextsByBatch.set(batchId, ctx);
@@ -1922,7 +1978,7 @@ function buildEngine(deps: EngineDeps): Engine {
     listeners.clear();
   }
 
-  return { generate, cancelTask, resumeTask, dismissTask, recover, replaceResults, subscribe, getState, dispose, upscale, repaint, repaintReference, removeResult };
+  return { generate, cancelTask, resumeTask, dismissTask, recover, replaceResults, subscribe, getState, dispose, upscale, repaint, repaintReference, layerResult, removeResult };
 }
 
 export function createEngineCore(deps: EngineDeps): EngineCore {

@@ -6,6 +6,8 @@ import { useConfigStore, useTaskStore, type ClientResult, type ReferenceItem } f
 import {
   NOW,
   PNG_BASE64,
+  PROFILE_A,
+  PROFILE_B,
   PNG_SIGNATURE,
   closeHarness,
   engineHarness,
@@ -53,6 +55,14 @@ function formOf(call: { body: BodyInit | null | undefined }): FormData {
 
 function metaOf(form: FormData): Record<string, unknown> {
   return JSON.parse(String(form.get("meta"))) as Record<string, unknown>;
+}
+
+function multiImageFrame(count: number, requestId: string) {
+  return ndjsonResponse([{
+    type: "result",
+    request_id: requestId,
+    images: Array.from({ length: count }, () => ({ b64_json: PNG_BASE64, mime: "image/png" })),
+  }]);
 }
 
 /** 写入 engine state 并在 db 里写一条历史 + blob，供 upscale/repaint 当源。 */
@@ -238,6 +248,161 @@ describe("banana generation", () => {
     expect(revokeObjectURL).not.toHaveBeenCalled();
     expect(useTaskStore.getState().results).toEqual([]);
     expect(useTaskStore.getState().tasks).toEqual([]);
+  });
+});
+
+describe("banana generation-time layers (Task 7)", () => {
+  it("[EDIT-13] auto layers after a successful banana generation using the selected count (3, not hardcoded 5)", async () => {
+    const h = await bananaEngineHarness();
+    let round = 0;
+    h.http.on("POST", "/api/generate", () => {
+      round += 1;
+      return round === 1 ? ndjsonResponse([resultFrame("rq-original")]) : multiImageFrame(3, "rq-layers");
+    });
+    await h.engine.generate(makeRequest({
+      mode: "banana", model: "nano-banana-3", prompt: "生成后分层", size: "16:9", quality: "2k",
+      banana: { transparent: false, svgLayer: false, layerCount: 3 },
+    }));
+    await eventually(async () => (h.http.count("POST", "/api/generate") >= 2 ? true : null));
+    await eventually(async () => (h.engine.getState().results.length >= 4 ? true : null));
+    await flushMicrotasks(40);
+    expect(h.http.count("POST", "/api/generate")).toBe(2);
+    const posts = h.http.calls.filter((call) => call.method === "POST" && call.path === "/api/generate");
+    const firstMeta = metaOf(formOf(posts[0]));
+    const secondMeta = metaOf(formOf(posts[1]));
+    expect(firstMeta.banana).toEqual({ transparent: false, svgLayer: false });
+    expect(JSON.stringify(firstMeta)).not.toContain("layerCount");
+    expect(secondMeta.prompt).toContain("exactly 3 full-frame layers");
+    expect(secondMeta.prompt).toContain("Output 3 images");
+    expect(secondMeta.prompt).not.toContain("exactly 5");
+    expect(secondMeta.banana).toEqual({ transparent: true, svgLayer: false });
+    expect(JSON.stringify(secondMeta)).not.toContain("layerCount");
+    expect(secondMeta.quality).toBe("2k");
+    expect(secondMeta.size).toBe("16:9");
+    expect(secondMeta.refLabels).toEqual([1]);
+    expect(secondMeta.primaryRef).toBe(1);
+    const secondForm = formOf(posts[1]);
+    expect(secondForm.getAll("image")).toHaveLength(1);
+    expect(secondForm.getAll("mask")).toHaveLength(0);
+    const uploaded = secondForm.getAll("image")[0] as File;
+    expect(uploaded.name).toBe("image_1.png");
+    expect(new Uint8Array(await uploaded.arrayBuffer())).toEqual(PNG_SIGNATURE);
+    const state = h.engine.getState();
+    expect(state.tasks).toHaveLength(2);
+    expect(state.tasks.every((task) => task.status === "success")).toBe(true);
+    expect(state.results).toHaveLength(4);
+  });
+
+  it("[EDIT-14] layer parts share a label matching the returned count and preserve the original result", async () => {
+    const h = await bananaEngineHarness();
+    let round = 0;
+    h.http.on("POST", "/api/generate", () => {
+      round += 1;
+      if (round === 1) return ndjsonResponse([resultFrame("rq-one")]);
+      if (round === 2) return multiImageFrame(3, "rq-three");
+      if (round === 3) return ndjsonResponse([resultFrame("rq-two")]);
+      return multiImageFrame(5, "rq-five");
+    });
+    await h.engine.generate(makeRequest({
+      mode: "banana", model: "nano-banana-3", prompt: "三层原图",
+      banana: { transparent: false, svgLayer: false, layerCount: 3 },
+    }));
+    await eventually(async () => (h.engine.getState().results.length >= 4 ? true : null));
+    let state = h.engine.getState();
+    const firstOriginal = state.results.find((item) => !item.groupKey);
+    expect(firstOriginal).toBeTruthy();
+    const three = state.results.filter((item) => item.groupKey);
+    expect(three).toHaveLength(3);
+    expect(new Set(three.map((item) => item.groupKey)).size).toBe(1);
+    expect(three.every((item) => item.groupLabel === "分层 · 3 张")).toBe(true);
+    expect(three.every((item) => item.id !== firstOriginal!.id)).toBe(true);
+    await h.engine.generate(makeRequest({
+      mode: "banana", model: "nano-banana-3", prompt: "五层原图",
+      banana: { transparent: false, svgLayer: false, layerCount: 5 },
+    }));
+    await eventually(async () => (h.engine.getState().results.length >= 10 ? true : null));
+    state = h.engine.getState();
+    const five = state.results.filter((item) => item.groupLabel === "分层 · 5 张");
+    expect(five).toHaveLength(5);
+    expect(new Set(five.map((item) => item.groupKey)).size).toBe(1);
+    expect(state.results.some((item) => item.id === firstOriginal!.id)).toBe(true);
+    expect(state.results.filter((item) => item.groupLabel === "分层 · 3 张")).toHaveLength(3);
+  });
+
+  it("[EDIT-15] a failed layer call keeps the original result and reports the failure", async () => {
+    const h = await bananaEngineHarness();
+    let round = 0;
+    h.http.on("POST", "/api/generate", () => {
+      round += 1;
+      if (round === 1) return ndjsonResponse([resultFrame("rq-base")]);
+      throw new Error("layer upstream down");
+    });
+    await h.engine.generate(makeRequest({
+      mode: "banana", model: "nano-banana-3", prompt: "失败保留原图",
+      banana: { transparent: false, svgLayer: false, layerCount: 3 },
+    }));
+    await eventually(async () => (h.toast.mock.calls.some(([opts]) => opts?.title === "分层失败，原图已保留") ? true : null));
+    const state = h.engine.getState();
+    expect(state.results).toHaveLength(1);
+    expect(state.results[0].prompt).toBe("失败保留原图");
+    expect(state.tasks.filter((task) => task.status === "success")).toHaveLength(1);
+    expect(h.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "分层失败，原图已保留", variant: "warning" }));
+  });
+
+  it("[EDIT-15] a short layer response is grouped by its actual count and warns without removing the original", async () => {
+    const h = await bananaEngineHarness();
+    let round = 0;
+    h.http.on("POST", "/api/generate", () => {
+      round += 1;
+      return round === 1 ? ndjsonResponse([resultFrame("rq-five-request")]) : multiImageFrame(3, "rq-short");
+    });
+    await h.engine.generate(makeRequest({
+      mode: "banana", model: "nano-banana-3", prompt: "请求五层",
+      banana: { transparent: false, svgLayer: false, layerCount: 5 },
+    }));
+    await eventually(async () => (h.engine.getState().results.length >= 4 ? true : null));
+    const state = h.engine.getState();
+    const layers = state.results.filter((item) => item.groupKey);
+    expect(layers).toHaveLength(3);
+    expect(layers.every((item) => item.groupLabel === "分层 · 3 张")).toBe(true);
+    expect(state.results).toHaveLength(4);
+    expect(state.results.some((item) => item.prompt === "请求五层" && !item.groupKey)).toBe(true);
+    expect(h.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "分层返回了 3 张" }));
+  });
+
+  it("[EDIT-15] a single-image layer response stays visible and warns", async () => {
+    const h = await bananaEngineHarness();
+    let round = 0;
+    h.http.on("POST", "/api/generate", () => {
+      round += 1;
+      return round === 1 ? ndjsonResponse([resultFrame("rq-single-request")]) : ndjsonResponse([resultFrame("rq-single-layer")]);
+    });
+    await h.engine.generate(makeRequest({
+      mode: "banana", model: "nano-banana-3", prompt: "单层响应",
+      banana: { transparent: false, svgLayer: false, layerCount: 3 },
+    }));
+    await eventually(async () => (h.engine.getState().results.length >= 2 && h.toast.mock.calls.length > 0 ? true : null));
+    const state = h.engine.getState();
+    expect(state.results).toHaveLength(2);
+    expect(state.results.filter((item) => item.groupKey)).toHaveLength(0);
+    expect(h.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "分层返回了 1 张" }));
+  });
+
+  it("[EDIT-16] layerResult rejects basic/SVG sources and missing credentials before fetching", async () => {
+    const h = await bananaEngineHarness();
+    const basic = await seedBananaResult(h.engine, h.db, { model: "nano-banana-2" });
+    await expect(h.engine.layerResult(basic.id, 3)).rejects.toMatchObject({ code: "REQ_BAD_FORMAT" });
+    const svg = await seedBananaResult(h.engine, h.db, {
+      model: "nano-banana-3", mime: "image/svg+xml",
+      blob: new Blob(["<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"], { type: "image/svg+xml" }),
+    });
+    await expect(h.engine.layerResult(svg.id, 3)).rejects.toMatchObject({ code: "REQ_BAD_FORMAT" });
+    const missing = await seedBananaResult(h.engine, h.db, { nodeId: "missing-node", model: "nano-banana-3" });
+    await expect(h.engine.layerResult(missing.id, 3)).rejects.toMatchObject({ code: "GEN_UPSTREAM_FAILED" });
+    const noKey = await seedBananaResult(h.engine, h.db, { nodeId: "node-a", model: "nano-banana-3" });
+    useConfigStore.setState({ profiles: [{ ...PROFILE_A, apiKey: "   " }, PROFILE_B] });
+    await expect(h.engine.layerResult(noKey.id, 3)).rejects.toMatchObject({ code: "AUTH_MISSING_KEY" });
+    expect(h.http.calls).toHaveLength(0);
   });
 });
 

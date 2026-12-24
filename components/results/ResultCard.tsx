@@ -20,6 +20,7 @@ export type ResultCardProps = {
   onUpscale?: (id: string) => void;
   onRepaint?: (id: string) => void;
   onRecolor?: (id: string) => void;
+  onLayer?: (id: string, count: 2 | 3 | 4 | 5) => void | Promise<void>;
   editGate?: ResultEditGate;
   className?: string;
 };
@@ -54,6 +55,7 @@ function ResultCardImpl({
   onUpscale,
   onRepaint,
   onRecolor,
+  onLayer,
   editGate,
   className,
 }: ResultCardProps) {
@@ -127,6 +129,7 @@ function ResultCardImpl({
         onUpscale={onUpscale ? () => onUpscale(result.id) : undefined}
         onRepaint={onRepaint ? () => onRepaint(result.id) : undefined}
         onRecolor={onRecolor ? () => onRecolor(result.id) : undefined}
+        onLayer={onLayer && result.mime !== 'image/svg+xml' ? (count) => onLayer(result.id, count) : undefined}
         onRemove={onRemove ? () => onRemove(result.id) : undefined}
       />
     </div>

@@ -18,6 +18,7 @@ export type ResultGridActions = {
   showLogFor?: (result: ClientResult) => boolean;
   onRepaint?: (id: string) => void;
   onRecolor?: (id: string) => void;
+  onLayer?: (id: string, count: 2 | 3 | 4 | 5) => void | Promise<void>;
   onDownloadAll: (rs: ClientResult[]) => void;
   onSaveAll?: (rs: ClientResult[]) => void;
 };
@@ -87,6 +88,7 @@ function ResultGridImpl({ results, hasRunning, appMode, actions }: ResultGridPro
     onUpscale: actions.onUpscale,
     onRepaint: actions.onRepaint,
     onRecolor: actions.onRecolor,
+    onLayer: actions.onLayer,
   };
 
   return (
