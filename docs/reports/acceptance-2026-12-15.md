@@ -18,7 +18,7 @@
 | `npm run build` | 0 | 2026-12-24 复审修复后本机重跑通过（用于 E2E）；53b 的 CI run `51380183162` check job 也通过，本轮新 CI 待返回。 |
 | `npm run build:cf` | CI success | 53b 的同一 CI check job 运行并通过（Next build + OpenNext Cloudflare build）；本轮未在本地重跑。 |
 | `npm run test:e2e` | 0 | 2026-12-24 复审修复后本机重跑：**23 passed / 39.3s**（chromium 18 + mobile-360 5）；53b 的 CI run `51380183162` e2e job 也通过。 |
-| GitHub Actions CI / Android APK | success（53b） | 53b：CI run `51380183162` success（check、e2e），Android APK run `51380183143` success（PR 触发仅 Debug），Vercel 与 Workers Builds rollup 也 success。本轮复审修复的新 CI 结果见 §11（待回填）。 |
+| GitHub Actions CI / Android APK | success | 53b：CI run `51380183162` success（check、e2e），Android APK run `51380183143` success（PR 触发仅 Debug），Vercel 与 Workers Builds rollup 也 success。本轮复审修复的新 CI 结果见 §11。 |
 | `npm run perf` / `perf:ci` | 0 | 上一次终测 2026-12-22T15:57:20Z @ `efc2c5f` 的 `final.json`：`perf:ci PASS (12 metrics)`；**未在 53b 或本次复审修复提交重跑 perf**。 |
 | `npm audit --omit=dev` | 0 | 2026-12-23 复跑 0 vulnerabilities；未曾新增生产依赖。 |
 
@@ -102,7 +102,7 @@ CI 的 check job 实际顺序：`npm ci` → `npm run check` → `npm run build`
 
 ## 9. 后续建议
 
-- PR #1 的收口与 main 状态：**待回填**（本轮更新文档后提交、等 CI 绿再合入）。最终以 `git log -1 main` 与 §11 为准；线上部署仍是 53b 代码。
+- PR #1 已合入 `main`：2026-12-24 06:10:49Z MERGED，merge commit `74234b1c9efd5f595796a7e9e898947091035d55`。最终以 `git log -1 main` 与 §11 为准；线上部署仍是 53b 代码。
 - 证书续期窗口后复核；若仍未续上，按 RUNBOOK 用 `/opt/certbot-venv/bin/certbot renew --cert-name ip-117.72.16.110` 查日志与 deploy hook。
 - 域名备案通过后按 RUNBOOK 切 `ineedjz.xyz`：DNS → 域名证书（当前 IP 证书不覆盖域名）→ nginx server_name/80 跳转 → `capacitor.config.ts` 与 `scripts/generate-cap-assets.js` 离线页同改 → `npm run cap:assets` → 重 build / APK → 验证。保留 IP fallback；不要随手 `npm run deploy:cf`（`wrangler.jsonc` 的 custom_domain 未撤）。
 - 如需继续：按 RUNBOOK 补 L7 清单、Android 真机验证与已登记的残余项；不要为追原 100×/90% 目标造假或删功能。
@@ -119,6 +119,8 @@ CI 的 check job 实际顺序：`npm ci` → `npm run check` → `npm run build`
 
 ## 11. 独立复审修复的提交、CI 与合入（2026-12-24）
 
-- 复审修复提交：`8ee5f5091f98a6f9879ea218aad4baf8ba0c6e5c`（代码/测试/文档）；随后文档提交 `30ad01dc6279439f1ad4c01f4ecb79155d220f0f` 填回提交哈希与 Task 41 结论。提交后 `npm run check`（73 test files / 1294 tests）与 `npm run test:e2e`（23 passed）通过；`npm run build` 通过。
-- 本轮新 CI（head 30ad01d）：CI run `51521745392` success（check + e2e；e2e 已实际走 Playwright 浏览器缓存）；Android APK run `51521745409` success（PR 触发的 Debug 构建，另一个 `51521737133` 也 success）。
-- PR #1：**待回填**；main：**待回填**。
+- 复审修复提交 `8ee5f5091f98a6f9879ea218aad4baf8ba0c6e5c`（代码/测试/文档）；`30ad01dc6279439f1ad4c01f4ecb79155d220f0f` 记录 Task 41 结论；`497ed2157b06044b84e67f6e0c6aa5bbd977139c` 修正残留占位符并记入 CI 证据（PR #1 最终 head）。
+- head 30ad01d 的 CI run `51521745392` success（check + e2e；e2e 已实际走 Playwright 浏览器缓存）；Android APK run `51521745409` success（另一条 `51521737133` 也 success）。
+- head 497ed 的 CI run `51523168534` success（check + e2e），Android APK `51523168594` / `51523133809` success；`gh pr ready 1` 后 mergeStateStatus CLEAN。
+- **PR #1 已于 2026-12-24 06:10:49Z 合入 `main`**（merge commit `74234b1c9efd5f595796a7e9e898947091035d55`，https://github.com/titor-jz/image-gen-app/pull/1 ）。
+- 合入后 `main` 含有上述所有提交；本次收口只动仓库，VPS 线上仍是 53b（复审修复未重新部署）。
