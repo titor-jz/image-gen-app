@@ -102,7 +102,16 @@ export function HexRecolorDialog({ result, onClose, onSubmit }: HexRecolorDialog
             <input aria-label="十六进制色值" value={hex} onChange={(event) => setHex(event.target.value)} placeholder="#BB800C"
               disabled={busy} spellCheck={false} autoComplete="off" className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50" />
           </label>
-          <span aria-label="目标色预览" title={normalized ?? undefined} data-color={normalized ?? ""} style={{ backgroundColor: normalized ?? "transparent" }} className="h-9 w-9 shrink-0 rounded-md border border-border" />
+          <input
+            type="color"
+            aria-label="目标色取色器"
+            title={normalized ?? "点击选择颜色"}
+            data-color={normalized ?? ""}
+            value={normalized ?? "#BB800C"}
+            onChange={(event) => setHex(event.target.value.toUpperCase())}
+            disabled={busy}
+            className="h-9 w-9 shrink-0 cursor-pointer rounded-md border border-border bg-background p-1 disabled:cursor-not-allowed disabled:opacity-50"
+          />
         </div>
         {invalid ? <p role="alert" className="text-xs text-destructive">请输入 #RRGGBB，例如 #BB800C</p> : null}
         <label className="block text-sm font-medium">对象是什么（可选）

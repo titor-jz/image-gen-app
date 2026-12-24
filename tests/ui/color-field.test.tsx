@@ -162,5 +162,34 @@ describe("ColorField", () => {
     expect(textbox().value).toBe("#BB800C");
     expect(picker().value.toLowerCase()).toBe("#bb800c");
   });
-});
 
+  it("allows an optional color to remain blank and be cleared without falling back", async () => {
+    const user = userEvent.setup();
+    function Harness() {
+      const [value, setValue] = React.useState("#112233");
+      return <ColorField label="主色" value={value} onChange={setValue} allowEmpty />;
+    }
+    const view = render(<Harness />);
+    expect(screen.getByRole("button", { name: "清除主色" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "清除主色" }));
+    expect(textbox().value).toBe("");
+    expect(screen.queryByRole("button", { name: "清除主色" })).toBeNull();
+    expect(textbox().getAttribute("aria-invalid")).toBe("false");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.tab();
+    expect(textbox().value).toBe("");
+    await user.type(textbox(), "#abcdef");
+    expect(textbox().value).toBe("#ABCDEF");
+    await user.clear(textbox());
+    await user.tab();
+    expect(textbox().value).toBe("");
+    await user.type(textbox(), "bad");
+    await user.tab();
+    expect(textbox().value).toBe("");
+    view.unmount();
+    render(<ColorField label="主色" value="" onChange={() => {}} allowEmpty />);
+    expect(textbox().value).toBe("");
+    expect(textbox().getAttribute("placeholder")).toBe("留空则不指定");
+    expect(textbox().getAttribute("aria-invalid")).toBe("false");
+  });
+});

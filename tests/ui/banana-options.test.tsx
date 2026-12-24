@@ -190,6 +190,18 @@ describe("BananaOptions brand controls", () => {
     expect(screen.getByText("色值需 #RRGGBB，否则不会下发")).toBeTruthy();
   });
 
+  it("treats 主色 as optional, blank by default, and exposes a clear button when filled", () => {
+    const onBrandColorChange = vi.fn();
+    const view = render(<BananaOptions {...baseProps({ brandColor: "", onBrandColorChange })} />);
+    const color = screen.getByRole("textbox", { name: "主色" }) as HTMLInputElement;
+    expect(color.value).toBe("");
+    expect(color.getAttribute("placeholder")).toBe("留空则不指定");
+    expect(screen.queryByRole("button", { name: "清除主色" })).toBeNull();
+    view.rerender(<BananaOptions {...baseProps({ brandColor: "#112233", onBrandColorChange })} />);
+    fireEvent.click(screen.getByRole("button", { name: "清除主色" }));
+    expect(onBrandColorChange).toHaveBeenCalledWith("");
+  });
+
   it("renders the font label, input and all twelve datalist presets", () => {
     const onBrandFontChange = vi.fn();
     render(<BananaOptions {...baseProps({ brandFont: "Inter", onBrandFontChange })} />);

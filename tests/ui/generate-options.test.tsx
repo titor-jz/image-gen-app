@@ -102,21 +102,22 @@ describe("GenerateOptions mode and counts", () => {
     expect(link.getAttribute("href")).toBe("/banana-probe");
   });
 
-  it("count buttons are disabled in compare mode and banana mode with exact titles", () => {
+  it("count buttons are disabled in compare mode with the exact title", () => {
     const compare = baseProps({ compareMode: true });
-    const view = render(<GenerateOptions {...compare} />);
+    render(<GenerateOptions {...compare} />);
     for (const n of ["1", "2", "3", "4"]) {
       const btn = screen.getByRole("button", { name: n }) as HTMLButtonElement;
       expect(btn.disabled).toBe(true);
       expect(btn.title).toBe("对比模式下每个模型固定 1 张");
     }
-    view.unmount();
-    render(<GenerateOptions {...baseProps({ mode: "banana" })} />);
-    for (const n of ["1", "2", "3", "4"]) {
-      const btn = screen.getByRole("button", { name: n }) as HTMLButtonElement;
-      expect(btn.disabled).toBe(true);
-      expect(btn.title).toBe("香蕉模式每次只生成 1 张");
-    }
+  });
+
+  it("hides 张数 in banana mode and always summarizes one output even with a stale n", () => {
+    render(<GenerateOptions {...baseProps({ mode: "banana", n: 4 })} />);
+    expect(screen.queryByText("张数")).toBeNull();
+    for (const n of ["1", "2", "3", "4"]) expect(screen.queryByRole("button", { name: n })).toBeNull();
+    expect(screen.getByText("1 张")).toBeTruthy();
+    expect(screen.queryByText("4 张")).toBeNull();
   });
 
   it("count buttons call onNChange and expose their own title when enabled", () => {

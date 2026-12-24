@@ -738,6 +738,26 @@ describe("MaskCanvasEditor viewport", () => {
     expect(scale.textContent).toBe("100%");
   });
 
+  it("[EDIT-04b] keeps the viewport fixed and changes only the image stage size", () => {
+    renderDialog();
+    const viewport = document.querySelector("[data-mask-viewport]") as HTMLElement;
+    const stage = document.querySelector("[data-mask-stage]") as HTMLElement;
+    const img = screen.getByAltText("原图") as HTMLImageElement;
+    setNaturalSize(img, 1200, 800);
+    expect(viewport.style.height).toBe("55vh");
+    expect(stage.style.width).toContain("82.5vh");
+    expect(stage.style.width).toContain("* 1");
+    fireEvent.click(screen.getByRole("button", { name: "放大蒙版视图" }));
+    expect(stage.style.width).toContain("82.5vh");
+    expect(stage.style.width).toContain("* 1.25");
+    expect(viewport.style.height).toBe("55vh");
+    expect(stage.style.getPropertyValue("zoom")).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "缩小蒙版视图" }));
+    fireEvent.click(screen.getByRole("button", { name: "缩小蒙版视图" }));
+    expect(stage.style.width).toContain("* 0.75");
+    expect(viewport.style.height).toBe("55vh");
+  });
+
   it("[EDIT-05] pointer-to-source mapping stays normalized after zooming to 200%", async () => {
     const onSubmit = mockSubmit();
     renderDialog({ onSubmit });

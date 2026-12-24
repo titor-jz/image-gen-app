@@ -44,7 +44,9 @@ describe("HexRecolorDialog", () => {
     expect(screen.getByText(/请输入 #RRGGBB/)).toBeTruthy();
     expect((screen.getByRole("button", { name: "开始换色" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(hex, { target: { value: " #bb800c " } });
-    expect(screen.getByLabelText("目标色预览").getAttribute("title")).toBe("#BB800C");
+    const picker = screen.getByLabelText("目标色取色器") as HTMLInputElement;
+    expect(picker.value.toLowerCase()).toBe("#bb800c");
+    expect(picker.getAttribute("title")).toBe("#BB800C");
     await userEvent.click(screen.getByRole("button", { name: "模拟选一个对象" }));
     fireEvent.change(screen.getByLabelText("对象名称（可选）"), { target: { value: "标题" } });
     await userEvent.click(screen.getByRole("button", { name: "开始换色" }));
@@ -66,5 +68,16 @@ describe("HexRecolorDialog", () => {
     await waitFor(() => expect(toastMock.error).toHaveBeenCalled());
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  it("[EDIT-09b] color picker has a native swatch and fills the hex field", () => {
+    render(<HexRecolorDialog result={makeResult()} onClose={vi.fn()} onSubmit={vi.fn(async () => {})} />);
+    const picker = screen.getByLabelText("目标色取色器") as HTMLInputElement;
+    const hex = screen.getByLabelText("十六进制色值") as HTMLInputElement;
+    expect(picker.getAttribute("type")).toBe("color");
+    fireEvent.change(picker, { target: { value: "#00ff00" } });
+    expect(picker.value.toLowerCase()).toBe("#00ff00");
+    expect(picker.getAttribute("title")).toBe("#00FF00");
+    expect(hex.value).toBe("#00FF00");
   });
 });

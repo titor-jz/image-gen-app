@@ -150,7 +150,7 @@ function BananaOptionsImpl({
           </div>
           {layers ? <p className="text-[10px] text-muted-foreground">生成后会再调用一次 Nano Banana 3，额外计费</p> : null}
           <div className="space-y-1.5" data-slot="banana-brand">
-            <ColorField label="主色" value={brandColor} onChange={onBrandColorChange} />
+            <ColorField label="主色" value={brandColor} onChange={onBrandColorChange} allowEmpty />
             {invalidBrandColor ? (
               <span className="text-[10px] text-destructive">色值需 #RRGGBB，否则不会下发</span>
             ) : null}

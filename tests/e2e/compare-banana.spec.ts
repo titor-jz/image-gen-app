@@ -231,6 +231,74 @@ test("banana generation-time layers use the selected 3 count and group the retur
   expect(layerRequests()).toHaveLength(2);
 });
 
+test("banana options hide 张数 and the optional main color can stay empty or be cleared", async ({ page }) => {
+  await seedApp(page, {
+    profile: { baseUrl: `${upstream.baseUrl}/v1` },
+    settings: { defaultModel: "gemini-nano-banana-3", mode: "banana" },
+  });
+  await expect(page.getByText("张数", { exact: true })).toHaveCount(0);
+  const brandColor = page.getByRole("textbox", { name: "主色", exact: true });
+  await expect(brandColor).toHaveValue("");
+  await expect(brandColor).toHaveAttribute("placeholder", "留空则不指定");
+  await brandColor.fill("#112233");
+  await expect(page.getByRole("button", { name: "清除主色" })).toBeVisible();
+  await page.getByRole("button", { name: "清除主色" }).click();
+  await expect(brandColor).toHaveValue("");
+  await expect(page.getByRole("button", { name: "清除主色" })).toHaveCount(0);
+});
+
+test("recolor dialog zooms only its fixed canvas viewport and exposes a color picker", async ({ page }) => {
+  const png = pngBytes(512, 512);
+  upstream.setRoute("/v1beta/models/gemini-nano-banana-3:generateContent", bananaResponse([
+    { mimeType: "image/png", data: png.toString("base64") },
+  ]));
+  await seedApp(page, {
+    profile: { baseUrl: `${upstream.baseUrl}/v1` },
+    settings: { defaultModel: "gemini-nano-banana-3", mode: "banana" },
+  });
+  await generateAndWait(page, "换色缩放测试", 1);
+  await page.getByRole("button", { name: "图片操作" }).click();
+  await page.getByRole("button", { name: /指定色值换色/ }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  const viewport = page.locator("[data-mask-viewport]");
+  const stage = page.locator("[data-mask-stage]");
+  await expect.poll(() => viewport.locator("img").evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBe(512);
+  const beforeViewport = await viewport.boundingBox();
+  const beforeStage = await stage.boundingBox();
+  if (!beforeViewport || !beforeStage) throw new Error("遮罩画布未完成布局");
+  const zoomIn = page.getByRole("button", { name: "放大蒙版视图" });
+  await zoomIn.click();
+  await expect(page.getByLabel("缩放比例")).toHaveText("125%");
+  await zoomIn.click();
+  await expect(page.getByLabel("缩放比例")).toHaveText("150%");
+  const zoomedViewport = await viewport.boundingBox();
+  const zoomedStage = await stage.boundingBox();
+  if (!zoomedViewport || !zoomedStage) throw new Error("放大后的遮罩画布缺少布局");
+  expect(Math.round(zoomedViewport.width)).toBe(Math.round(beforeViewport.width));
+  expect(Math.round(zoomedViewport.height)).toBe(Math.round(beforeViewport.height));
+  expect(zoomedStage.width).toBeGreaterThan(beforeStage.width * 1.4);
+  const overflow = await viewport.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight }));
+  expect(overflow.sw).toBeGreaterThan(overflow.cw);
+  expect(overflow.sh).toBeGreaterThan(overflow.ch);
+  await page.getByRole("button", { name: "适应窗口" }).click();
+  await page.getByRole("button", { name: "缩小蒙版视图" }).click();
+  await expect(page.getByLabel("缩放比例")).toHaveText("75%");
+  const shrunkStage = await stage.boundingBox();
+  const shrunkViewport = await viewport.boundingBox();
+  expect(shrunkStage!.width).toBeLessThan(beforeStage.width * 0.8);
+  expect(Math.round(shrunkViewport!.height)).toBe(Math.round(beforeViewport.height));
+  const picker = page.getByLabel("目标色取色器");
+  expect(await picker.getAttribute("type")).toBe("color");
+  await picker.evaluate((el) => {
+    const input = el as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    setter?.call(input, "#123456");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await expect(page.getByLabel("十六进制色值")).toHaveValue("#123456");
+});
+
 test("banana generation-time layers default to 5", async ({ page }) => {
   const png = pngBytes(64, 64);
   let calls = 0;

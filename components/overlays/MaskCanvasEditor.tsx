@@ -28,6 +28,7 @@ const MIN_RECT_EXTENT = 0.01;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 4;
 const ZOOM_STEP = 0.25;
+const FIT_HEIGHT_VH = 55;
 const zoomButton = "inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-md px-2 text-xs text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -38,6 +39,7 @@ export function MaskCanvasEditor({
   imageUrl, imageAlt, mode, brushSize, draft, disabled = false, onDraftChange, onNaturalSize,
 }: MaskCanvasEditorProps) {
   const [zoom, setZoom] = React.useState(1);
+  const [natural, setNatural] = React.useState<{ width: number; height: number } | null>(null);
   const [handMode, setHandMode] = React.useState(false);
   const draftRef = React.useRef(draft);
   const pendingDraftRef = React.useRef<MaskDraft | null>(null);
@@ -218,6 +220,8 @@ export function MaskCanvasEditor({
   };
 
   React.useEffect(() => { syncCanvasSize(); }, [zoom, syncCanvasSize]);
+  const ratio = natural && natural.height > 0 ? natural.width / natural.height : 1;
+  const stageWidth = `calc(min(100%, ${FIT_HEIGHT_VH * ratio}vh) * ${zoom})`;
 
   return (
     <div className="space-y-2">
@@ -230,17 +234,20 @@ export function MaskCanvasEditor({
         </div>
         <button type="button" aria-label="切换移动视图" aria-pressed={handMode} className={zoomButton + (handMode ? " bg-muted" : "")} onClick={() => setHandMode((v) => !v)}><Hand className="h-3.5 w-3.5" aria-hidden="true" />移动</button>
       </div>
-      <div ref={scrollRef} data-mask-viewport className="relative mx-auto w-full max-w-full overflow-auto rounded-lg border border-border bg-muted" onWheel={handleWheel}>
-        <div className="relative mx-auto w-fit" style={{ zoom } as React.CSSProperties}>
+      <div ref={scrollRef} data-mask-viewport style={{ height: `${FIT_HEIGHT_VH}vh` }} className="relative mx-auto w-full max-w-full overflow-auto rounded-lg border border-border bg-muted" onWheel={handleWheel}>
+        <div data-mask-stage className="relative mx-auto" style={{ width: stageWidth }}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={imageUrl}
             alt={imageAlt}
-            className={"block max-h-[55vh] max-w-full select-none " + (handMode ? "cursor-grab" : "cursor-crosshair")}
+            className={"block h-auto w-full select-none " + (handMode ? "cursor-grab" : "cursor-crosshair")}
             draggable={false}
             onLoad={(event) => {
               const { naturalWidth, naturalHeight } = event.currentTarget;
-              if (naturalWidth > 0 && naturalHeight > 0) onNaturalSize?.(naturalWidth, naturalHeight);
+              if (naturalWidth > 0 && naturalHeight > 0) {
+                setNatural({ width: naturalWidth, height: naturalHeight });
+                onNaturalSize?.(naturalWidth, naturalHeight);
+              }
             }}
           />
           <canvas

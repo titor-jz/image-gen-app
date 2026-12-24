@@ -74,7 +74,7 @@ function GenerateOptionsImpl({
     () => selectableModelsB(models, modelsB, isCrossNode, outputFormat),
     [models, modelsB, isCrossNode, outputFormat],
   );
-  const countDisabled = compareMode || mode === "banana";
+  const countDisabled = compareMode;
   const loadingEmpty = modelsLoading && models.length === 0;
   const modelPlaceholder = loadingEmpty
     ? "模型加载中…"
@@ -148,6 +148,7 @@ function GenerateOptionsImpl({
       </div>
 
       {/* 张数 */}
+      {mode !== "banana" && (
       <div className="flex items-center gap-3">
         <span className="inst-label w-9 shrink-0">张数</span>
         <div className="flex gap-2">
@@ -164,11 +165,7 @@ function GenerateOptionsImpl({
                 onClick={() => onNChange(value)}
                 aria-pressed={on}
                 title={
-                  mode === "banana"
-                    ? "香蕉模式每次只生成 1 张"
-                    : compareMode
-                      ? "对比模式下每个模型固定 1 张"
-                      : `${value} 张`
+                  compareMode ? "对比模式下每个模型固定 1 张" : `${value} 张`
                 }
               >
                 {count.value}
@@ -177,6 +174,7 @@ function GenerateOptionsImpl({
           })}
         </div>
       </div>
+      )}
 
       {/* 画幅 + 质量 */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -368,7 +366,7 @@ function GenerateOptionsImpl({
           <div>
             <div className="inst-label">本次</div>
             <div className="mt-1.5 inst-mono text-[15px] leading-relaxed text-foreground">
-              {compareMode ? "2 张（对比）" : `${n} 张`}
+              {compareMode ? "2 张（对比）" : `${mode === "banana" ? 1 : n} 张`}
             </div>
             <div className="mt-0.5 inst-mono text-[12px] text-muted-foreground">
               {`${mode === "banana" && bananaSvgLayer ? "1K" : quality.toUpperCase()} · ${sizeLabel}`}
