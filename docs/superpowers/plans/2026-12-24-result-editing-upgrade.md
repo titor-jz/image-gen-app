@@ -295,7 +295,7 @@ it('[EDIT-15] layer call failure or single-layer response keeps original and rep
 `tests/ui/banana-options.test.tsx`：full tier 出现新 switch 与 `分层数量` 选择器（2/3/4/5 层，默认 5）；选 3 层后开层 → transparent/svgLayer 被关，反向也被关；basic tier 无它。`tests/ui/results.test.tsx`：手动 `对这张图分层…` 仅 ready/raster 出现、确认态包含层数选择（默认 5，可选 2–5）、未确认不调用、确认一次且传所选 count。`tests/ui/composer-routing-memo.test.tsx`：`bananaLayers` / `bananaLayerCount` 变化能触发请求。
 - [x] **Step 2: Run to verify failure** — `npx vitest run tests/client/engine-core.test.ts tests/client/engine.test.ts tests/ui/banana-options.test.tsx tests/ui/results.test.tsx`; expected fail.
 - [x] **Step 3: Implement state/UI + engine** — 按上述接口；保存/读取和 `bananaSvgLayer` 一致；`finishSuccess` 的触发必须在原 task 终态、结果入 state 之后，并防止 StrictMode/dispose 重复触发（加一次性标记或只由生成调用外层触发）。**层数必须从 state/参数流入 `buildLayerDecomposePrompt(count)`，不允许残留写死 5。**
-- [ ] **Step 4: Real upstream check（先说明花费，用户已提供方向）** — 用现有 key 按同源模型生成一张图，再用原图 + `buildLayerDecomposePrompt(3)` 发 1 次（选非默认值验证可变），记录实际返回的图片数量、MIME、是否有 alpha、耗时和费用（不写 key）。若没有返回多张，记下事实、停止继续宣称成功，向用户报告。
+- [x] **Step 4: Real upstream check（先说明花费，用户已提供方向）** — 用现有 key 按同源模型生成一张图，再用原图 + `buildLayerDecomposePrompt(3)` 发 1 次（选非默认值验证可变），记录实际返回的图片数量、MIME、是否有 alpha、耗时和费用（不写 key）。若没有返回多张，记下事实、停止继续宣称成功，向用户报告。
 - [x] **Step 5: Run unit/UI** — `npx vitest run tests/client/engine-core.test.ts tests/client/engine.test.ts tests/ui/banana-options.test.tsx tests/ui/results.test.tsx tests/ui/composer-routing-memo.test.tsx` + `npx tsc --noEmit`; expected exit 0.
 - [x] **Step 6: E2E mock + commit** — 扩 `tests/e2e/compare-banana.spec.ts` 覆盖选择 3 层→开关→两次请求→3 张同组 `分层 · 3 张`，再测默认 5；`npx playwright test tests/e2e/compare-banana.spec.ts` pass；`git add ... && git commit -m "feat: layer banana generations with a selectable 2-5 layer count"`。
 ### Task 8: 全量回归、验收文档与交付
@@ -331,7 +331,7 @@ it('[EDIT-15] layer call failure or single-layer response keeps original and rep
 
 - 代码与测试已提交到 `feat/result-editing-upgrade`（`2bf3166` → `5aa34e3`）；Task 0–6 与 Task 7 的 mock 测试全部完成。
 - 最终验证：`npm run check` exit 0 — 76 test files / 1322 tests；coverage statements 92.01% / branches 87.19% / functions 90.94% / lines 94.56%；`loc:gate` total 20,254 / 20,572（components 7,030/7,030；client 7,815/8,170；core 1,493/1,500；engine.ts 1,861/1,900）；`npm run build` exit 0；`npx playwright test` 28 passed。
-- **未完成**：Task 7 Step 4 真实上游验证。仓库根 `.env` 的占位 key 401；本机 image-gen skill `.env` 的 key 可列模型，但只有 7 个 `gpt-image-*`，无 Nano Banana / Gemini / Imagen，因此未发任何付费生成请求、未产生费用；需可用 Nano Banana 3 节点后再做原图 + 3 层实测。
+- **已完成真实上游分层验证（2026-12-24 20:17:51–20:20:14 CST，用户提供 key，不写入仓库）**：`gemini-nano-banana-3` 原图后自动 3 层，共 2 次请求、4 张结果、`分层 · 3 张` 分组；总耗时约 125.8s（原图约 18.0s、分层约 104.7s）；3 张层图均 1344×756 PNG，2 张检测到透明、1 张 `hasAlpha=false`；费用金额未取得（无日志 accessToken）。限制见验收报告 §13。
 - 执行差异：`GenerateRequest` 使用 `layerGroup?: boolean`（不是计划接口里的 `groupLabel?: string`），在 `finishSuccess` 按实际 built 数量生成 `分层 · N 张`；`bananaLayers`/`bananaLayerCount` 与既有 `bananaSvgLayer` 一样是会话内设置，不写入 `AppSettings`（现有香蕉开关也不持久化到 localStorage）；LOC 在总预算内调剂为 core 1,500、components 7,030、client 8,170（总 20,572 未变）。
 - 过程差异：部分任务在实现后补测试，并非每一步都先跑失败；最终以全量测试、覆盖率与 E2E 通过为准。测试位置也有差异：缩放测试保留在 `tests/ui/repaint.test.tsx`，未另建 `tests/ui/mask-canvas-editor.test.tsx`；参考图引擎测试放在 `tests/client/engine.test.ts`。
 - 未推送、未合并、未部署：按计划等待用户验收后再做 VPS/Cloudflare 发布。

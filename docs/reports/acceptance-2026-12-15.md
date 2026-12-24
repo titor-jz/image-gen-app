@@ -152,13 +152,14 @@ CI 的 check job 实际顺序：`npm ci` → `npm run check` → `npm run build`
   | `5aa34e3` | test(e2e): align result actions and verify visible paths |
 
 - 实现内容：结果卡收敛为单个「图片操作」入口（4K 重绘二次确认且约 6 积分提示、移除确认、无 Key 不显示编辑行、查看日志按该结果节点 `accessToken` 门控）；左下角 `节点 · 模型 · 分辨率` 仍显示；蒙版编辑器支持 50–400% 缩放、适应/移动视图、空格手形与 Ctrl+滚轮，坐标仍按归一化草稿；参考图可直接进入局部重绘（含选择器与现传入口）；指定 HEX 换色复用蒙版编辑器并校验 `#RRGGBB`；香蕉模式增加「生成时分层」开关与 2–5 层选择（默认 5），成功后自动用原图再调一次 Nano Banana 3，按实际张数显示 `分层 · N 张` 分组并保留原图，失败/张数不符 toast 且不丢原图；结果菜单也提供「对这张图分层…」二次确认入口。
-- 最终验证（2026-12-24 19:53–20:06 CST）：
+- 最终验证（2026-12-24 19:53–20:20 CST）：
   - `npm run check` exit 0：lint 0 errors（17 条既有 warning）、typecheck 通过；**76 test files / 1322 tests passed**；All files coverage **statements 92.01% / branches 87.19% / functions 90.94% / lines 94.56%**；`loc:gate` 通过。
   - `npm run build` exit 0（Next.js 16.5.3，Turbopack 编译成功）。
   - `npx playwright test` exit 0：**28 passed / 37.0s**（chromium 桌面 + mobile-360）。新增/更新的可见路径覆盖：选 3 层→两次上游请求→3 张同组、默认 5 层；4K 确认未点不请求/取消后确认只请求一次；`accessToken` 无则无「查看日志」、配置后有；手机视口打开操作面板且无横向溢出。旧的 `4K 重绘`/`局部重绘`/`查看日志` E2E 选择器已改为先打开「图片操作」。
+  - 真实上游分层验证（2026-12-24 20:17:51–20:20:14 CST；用户提供 key，不写入仓库）：上游 `https://kuaiai.69069.xyz/v1`，模型 `gemini-nano-banana-3`；在已构建应用的 UI 开「生成时分层」选 3 层。原图返回后自动发第二请求，共 2 次 `POST /api/generate`（Performance resource：17.87s / 104.73s）；点击到首张约 18.0s，到全部 4 张约 125.8s。结果：原图 JPEG 1344×756 + 3 张层图均 PNG 1344×756，3 张层图同组 `分层 · 3 张`，原图不在组内，无错误 toast。层图透明检测：2 张 `hasAlpha=true`，1 张 `hasAlpha=false`。未取得费用金额（只有生图 key，无日志 accessToken；未查询余额/日志）；发生 2 次生成请求。
   - 最终 LOC：**97 files，total 20,254 / 20,572**；app 133/133、components 7,030/7,030、hooks 0/100、core 1,493/1,500、server 3,664/3,664、client 7,815/8,170、lib subtotal 13,091/13,439、libOther 119；单文件上限 1,900，最大 `lib/client/engine.ts` 1,861。总预算与单文件上限未提高；为容纳新 core 规则与分层 UI，在总上限内把 core 1,456→1,500、components 7,000→7,030、client 8,200→8,170。`tests/tools/loc.test.ts` 的旧 1775/1776 超限夹具同步改为当前 1900/1901。
-- 未完成项 / 剩余风险：
-  1. **真实上游分层验证未完成**。仓库根 `.env` 的 `IMAGE_GEN_API_KEY` 是占位值（`/v1/models` 401）；改用本机 image-gen skill `.env` 的 key 后，`/v1/models` 与 `/v1beta/models` 均返回 200，但返回的 7 个模型只有 `gpt-image-*`，没有 Nano Banana / Gemini / Imagen 模型。因此未发送任何付费生成请求。自动测试只证明 mock 多图响应下的客户端行为，不能宣称真实 Nano Banana 3 一定按提示词返回 2–5 张或带 alpha。需要可用 Nano Banana 3 节点做 1 次原图 + 1 次 3 层实测，记录实际张数、MIME、alpha、耗时与费用；若只回 1 张或不遵循提示词，按计划如实报告。
+- 剩余风险与限制：
+  1. **真实上游分层结果的使用限制**：实测模型确实返回 3 张同画幅 PNG 层图（均 1344×756）且自动分组正确，但 3 张中只有 2 张检测到透明像素（1 张 `hasAlpha=false`），透明分解并非 3/3 完整；模型语义/遮挡补全/各层内容质量仍取决于上游，不能承诺每次一定返回所选张数或每张透明。此次只在默认 1K/auto 下实测 3 层；未实测 2/4/5 层、2K/4K 与手动分层的真实调用。费用金额未取得（只有生图 key，无日志 accessToken），只记录了 2 次生成请求与耗时。
   2. HEX 是模型按蒙版重涂并保留光影，不承诺结果逐像素等于 `#BB800C`；校验与规范化是精确的，最终颜色仍受上游影响。
   3. 「查看日志」只由既有 `ApiProfile.accessToken` 门控，没有新增本地口令系统；未配置时行不渲染，节点缺失或空 token 不回退到 active 节点。
   4. 分层依赖提示词与上游实际返回张数：不足/超出按实际张数分组并 toast；单张响应不伪造分组；失败保留原图。自动分层不会在刷新/恢复后重试（可用手动入口）；`bananaLayers`/`bananaLayerCount` 与既有 `bananaSvgLayer` 一样是会话内设置，刷新后回到默认（关 / 5 层）。

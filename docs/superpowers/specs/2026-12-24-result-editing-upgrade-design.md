@@ -1,6 +1,6 @@
 # 结果编辑与结果卡升级设计（2026-12-24 反馈）
 
-- 状态：**已实现（2026-12-24，分支 `feat/result-editing-upgrade`）；验证见 [验收报告](../../reports/acceptance-2026-12-15.md) §13；真实上游分层验证未完成（见该节）。**
+- 状态：**已实现（2026-12-24，分支 `feat/result-editing-upgrade`）；自动验证与真实上游 3 层实测见 [验收报告](../../reports/acceptance-2026-12-15.md) §13（透明检测仅 2/3，限制见该节）。**
 - 来源：2026-12-24 用户反馈（局部重绘缩放、4K 二次确认、参考图重绘、香蕉模式生成时分层、精确 HEX 换色、结果卡操作栏重设计、Gemini Key 能力门槛、查看日志入口的口令门控）。
 - 相关计划：[2026-12-24 结果编辑与操作栏升级实现计划](../plans/2026-12-24-result-editing-upgrade.md)。
 
@@ -135,5 +135,6 @@
 
 - 已完成 8 个任务并提交到 `feat/result-editing-upgrade`；最终 `npm run check` exit 0（76 test files / 1322 tests；All files statements 92.01% / branches 87.19% / functions 90.94% / lines 94.56%；loc:gate 通过），`npm run build` exit 0，`npx playwright test` 28 passed。
 - 实现差异：分层请求的客户端标记用 `GenerateRequest.layerGroup?: boolean`，`finishSuccess` 按实际张数计算 `分层 · N 张`（没有单独传入 `groupLabel` 字符串）；`bananaLayers`/`bananaLayerCount` 与既有 `bananaSvgLayer` 一样为会话内设置，不写入 `AppSettings` localStorage（既有香蕉开关也不持久化）。
-- 未完成：Task 7 的真实上游分层验证。仓库根 `.env` 的占位 key 401；本机 image-gen skill `.env` 的 key 可列模型，但只有 7 个 `gpt-image-*`，无 Nano Banana / Gemini / Imagen，因此未发送付费生成请求；需可用 Nano Banana 3 节点后再做原图 + 3 层实测。
+- Task 7 Step 4 真实上游分层验证已完成（2026-12-24 20:17:51–20:20:14 CST，用户提供 key，不写入仓库）：`gemini-nano-banana-3` 原图后自动 3 层，共 2 次请求、4 张结果、`分层 · 3 张` 分组；总耗时约 125.8s（原图约 18.0s、分层约 104.7s）。3 张层图均为 1344×756 PNG，其中 2 张检测到透明、1 张未检测到透明；费用金额未取得（无日志 accessToken）。
+- 实测显示 alpha 并非 3/3 完整且结果依赖上游提示词遵循；未实测其他层数/画质/手动分层真实调用。详见验收报告 §13。
 - 未推送、未合并、未部署；等待用户验收。
