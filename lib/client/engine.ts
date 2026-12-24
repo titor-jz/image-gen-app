@@ -116,6 +116,8 @@ const LEASE_MS = 90_000;
 const RENEW_EVERY_MS = 30_000;
 const POLL_TIMEOUT_MS = 20_000;
 const TOTAL_WAIT_MS = 300_000;
+// 终态任务行按旧实现保留 1.5s 展示后自动移除（timeout 不是终态，保留给「继续等待」）。
+const TERMINAL_FADE_MS = 1500;
 const BACKOFF_INITIAL_MS = 1500;
 const BACKOFF_MAX_MS = 8000;
 // 总等待到点后仍要给「超时任务可恢复」留出查得到的窗口，避免 300s 边界与窗口同时到期。
@@ -479,6 +481,7 @@ function buildEngine(deps: EngineDeps): Engine {
     const tasks = state.tasks.slice();
     tasks[index] = next;
     setState({ tasks });
+    if (!isTerminal(previous.status) && isTerminal(next.status)) setTimeout(() => { if (!disposed) dismissTask(taskId); }, TERMINAL_FADE_MS);
     return next;
   }
 

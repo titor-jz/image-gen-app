@@ -624,6 +624,30 @@ describe("async polling — task ids, progress, timeouts", () => {
     await eventually(async () => (polls === 2 ? true : null));
     expect(getTask(h, taskId)?.status).toBe("polling");
   });
+
+  it("[ENG-01] terminal task rows fade after 1.5s, while timeout rows stay for resume", async () => {
+    const h = await startHarness();
+    h.http.on("POST", "/api/generate", () => ndjsonResponse([resultFrame()]));
+    await h.engine.generate(makeRequest());
+    expect(h.engine.getState().tasks[0].status).toBe("success");
+    await h.advance(1499);
+    expect(h.engine.getState().tasks).toHaveLength(1);
+    await h.advance(1);
+    expect(h.engine.getState().tasks).toHaveLength(0);
+    expect(h.engine.getState().results).toHaveLength(1);
+
+    const t = await startHarness();
+    t.http.on("POST", "/api/generate", () => json({ task_id: "t-fade-timeout" }));
+    t.http.on("GET", "/api/task/t-fade-timeout", () => json({ task_id: "t-fade-timeout", status: "PENDING" }));
+    await t.engine.generate(makeRequest({ prompt: "超时保留" }));
+    const timeoutId = t.engine.getState().tasks[0].id;
+    await t.advance(300000);
+    await settle();
+    await eventually(async () => (getTask(t, timeoutId)?.status === "timeout" ? true : null));
+    await t.advance(1500);
+    expect(getTask(t, timeoutId)?.status).toBe("timeout");
+    t.engine.dismissTask(timeoutId);
+  });
 });
 
 describe("timeout, resume and recovery", () => {
