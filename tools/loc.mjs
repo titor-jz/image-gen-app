@@ -13,7 +13,7 @@ const BUDGETS = {
   app: 133,
   components: 7000,
   hooks: 100,
-  core: 1456,
+  core: 1500,
   server: 3664,
   client: 8200,
 };

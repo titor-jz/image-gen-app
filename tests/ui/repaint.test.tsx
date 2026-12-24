@@ -719,3 +719,63 @@ describe("[UI-11] submission", () => {
     expect(frames.some((frame) => queued.includes(frame.id))).toBe(false);
   });
 });
+describe("MaskCanvasEditor viewport", () => {
+  it("[EDIT-04a] zooms with buttons, clamps at bounds, and preserves the mask draft", () => {
+    renderDialog();
+    flushFrames();
+    drawStroke();
+    expect(screen.getByText("1 笔涂抹")).toBeTruthy();
+    const scale = screen.getByLabelText("缩放比例");
+    expect(scale.textContent).toBe("100%");
+    const zoomIn = screen.getByRole("button", { name: "放大蒙版视图" }) as HTMLButtonElement;
+    fireEvent.click(zoomIn);
+    expect(scale.textContent).toBe("125%");
+    for (let i = 0; i < 20; i += 1) fireEvent.click(zoomIn);
+    expect(scale.textContent).toBe("400%");
+    expect(zoomIn.disabled).toBe(true);
+    expect(screen.getByText("1 笔涂抹")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "适应窗口" }));
+    expect(scale.textContent).toBe("100%");
+  });
+
+  it("[EDIT-05] pointer-to-source mapping stays normalized after zooming to 200%", async () => {
+    const onSubmit = mockSubmit();
+    renderDialog({ onSubmit });
+    flushFrames();
+    const zoomIn = screen.getByRole("button", { name: "放大蒙版视图" });
+    for (let i = 0; i < 4; i += 1) fireEvent.click(zoomIn);
+    expect(screen.getByLabelText("缩放比例").textContent).toBe("200%");
+    box = { left: 0, top: 0, width: 800, height: 600 };
+    drawStroke({ x: 400, y: 300 }, { x: 440, y: 320 });
+    flushFrames();
+    setInstruction("改成玻璃");
+    await act(async () => { fireEvent.click(startButton()); });
+    const draft = maskRender.fn.mock.calls[0][0];
+    expect(draft.width).toBe(1024);
+    const shape = draft.shapes[0];
+    if (shape.kind !== "brush") throw new Error("expected brush shape");
+    expect(shape.points[0].x).toBeCloseTo(0.5, 5);
+    expect(shape.points[0].y).toBeCloseTo(0.5, 5);
+    expect(shape.points[shape.points.length - 1].x).toBeCloseTo(0.55, 5);
+  });
+
+  it("[EDIT-06] hand mode pans the viewport without drawing, then drawing works again", () => {
+    renderDialog();
+    flushFrames();
+    const toggle = screen.getByRole("button", { name: "切换移动视图" });
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    const viewport = document.querySelector("[data-mask-viewport]") as HTMLElement;
+    fireEvent.pointerDown(getCanvas(), { clientX: 200, clientY: 200, pointerId: 1 });
+    fireEvent.pointerMove(getCanvas(), { clientX: 100, clientY: 100, pointerId: 1 });
+    fireEvent.pointerUp(getCanvas(), { clientX: 100, clientY: 100, pointerId: 1 });
+    expect(viewport.scrollLeft).toBe(100);
+    expect(startButton().disabled).toBe(true);
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    setInstruction("改成玻璃");
+    drawStroke();
+    flushFrames();
+    expect(startButton().disabled).toBe(false);
+  });
+});
