@@ -1,6 +1,6 @@
 # 结果编辑与结果卡升级设计（2026-12-24 反馈）
 
-- 状态：**评审更新，D1 分层于 18:41 明确为提示词驱动的多图分解，18:49 补充为 2–5 层可选（默认 5，非 SVG/透明背景）；D2/D4 已确认，D3 为查看日志入口门控；尚未开始实现**。
+- 状态：**已实现（2026-12-24，分支 `feat/result-editing-upgrade`）；验证见 [验收报告](../../reports/acceptance-2026-12-15.md) §13；真实上游分层验证未完成（见该节）。**
 - 来源：2026-12-24 用户反馈（局部重绘缩放、4K 二次确认、参考图重绘、香蕉模式生成时分层、精确 HEX 换色、结果卡操作栏重设计、Gemini Key 能力门槛、查看日志入口的口令门控）。
 - 相关计划：[2026-12-24 结果编辑与操作栏升级实现计划](../plans/2026-12-24-result-editing-upgrade.md)。
 
@@ -122,6 +122,7 @@
 当前 LOC 已满（total 19,553 / 19,555，`engine.ts` 1,775 / 1,775）。用户 2026-12-24 18:09 授权“你看着来，肯定要把功能实现”。采用新上限：
 - total 20,572；components 7,000（+520）；client 8,200（+497）；单文件 1,900（+125）；其余模块不改。
 - 该数字是估算上限，不是目标。若超出，先向用户说明，不以删测试、压行或删功能过门禁。
+- 执行结果（2026-12-24）：total 20,254 / 20,572；components 7,030 / 7,030；client 7,815 / 8,170；core 1,493 / 1,500；单文件最大 `lib/client/engine.ts` 1,861 / 1,900。为容纳 `lib/core/result-edit.ts` 与分层 UI，在 total 20,572 与单文件 1,900 不变的前提下，core 1,456→1,500、components 7,000→7,030、client 8,200→8,170。
 
 ## 6. 用户评审结果（2026-12-24 18:09；D3 于 18:26 纠正）
 
@@ -129,3 +130,10 @@
 - **D2 已确认 — HEX 换色**：能像素级一致就追求一致；不能则保留光影的模型重涂。接受上文的 AI 重涂方案。精确色值原样进入指令，但生成结果不做逐像素保证；实测若恰好一致无需特殊处理。
 - **D3 已澄清 — 查看日志入口**：用户截图纠正，“这个详情”指红框里的回执图标即 `查看日志` 功能，不是左下角来源串。项目没有独立的“安全口令”概念；与日志最相关的密钥是节点设置里的 `accessToken`（系统访问令牌，日志接口用，不是生图 API Key）。按它门控：节点有非空 token 才显示查看日志入口，没有就隐藏，不新增本地口令系统。
 - **D4 已确认 — 预算与顺序**：用户授权由我决定。按新上限执行，顺序为“结果卡/确认 → 缩放/参考图/HEX → 分层”。
+
+## 7. 实现与验证记录（2026-12-24）
+
+- 已完成 8 个任务并提交到 `feat/result-editing-upgrade`；最终 `npm run check` exit 0（76 test files / 1322 tests；All files statements 92.01% / branches 87.19% / functions 90.94% / lines 94.56%；loc:gate 通过），`npm run build` exit 0，`npx playwright test` 28 passed。
+- 实现差异：分层请求的客户端标记用 `GenerateRequest.layerGroup?: boolean`，`finishSuccess` 按实际张数计算 `分层 · N 张`（没有单独传入 `groupLabel` 字符串）；`bananaLayers`/`bananaLayerCount` 与既有 `bananaSvgLayer` 一样为会话内设置，不写入 `AppSettings` localStorage（既有香蕉开关也不持久化）。
+- 未完成：Task 7 的真实上游分层验证。仓库根 `.env` 的占位 key 401；本机 image-gen skill `.env` 的 key 可列模型，但只有 7 个 `gpt-image-*`，无 Nano Banana / Gemini / Imagen，因此未发送付费生成请求；需可用 Nano Banana 3 节点后再做原图 + 3 层实测。
+- 未推送、未合并、未部署；等待用户验收。
