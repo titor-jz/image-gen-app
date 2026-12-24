@@ -238,6 +238,19 @@ describe('ResultCard', () => {
     expect(actions.onShowLog).toHaveBeenCalledWith('log-a');
   });
 
+  it('[EDIT-12] exposes 指定色值换色… only when ready and routes the recolor callback', async () => {
+    const user = userEvent.setup();
+    const onRecolor = vi.fn();
+    const result = makeResult({ model: 'nano-banana-3' });
+    const { rerender } = render(<ResultCard result={result} position={0} appMode={false} onPreview={vi.fn()} onDownload={vi.fn()} onRecolor={onRecolor} />);
+    await user.click(screen.getByRole('button', { name: '图片操作' }));
+    await user.click(screen.getByRole('button', { name: /指定色值换色…/ }));
+    expect(onRecolor).toHaveBeenCalledWith(result.id);
+    rerender(<ResultCard result={result} position={0} appMode={false} onPreview={vi.fn()} onDownload={vi.fn()} onRecolor={onRecolor} editGate='needs-gemini-key' />);
+    await user.click(screen.getByRole('button', { name: '图片操作' }));
+    expect(screen.queryByRole('button', { name: /指定色值换色…/ })).toBeNull();
+  });
+
   it('[UI-32] lazy applies, card has no per-card animation classes and no animated size hover', async () => {
     const prompt = '懒加载和动画类的检查';
     const { container } = render(<ResultCard result={makeResult({ prompt })} position={0} appMode={false} onPreview={vi.fn()} onDownload={vi.fn()} />);

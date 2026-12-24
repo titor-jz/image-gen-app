@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import {
-  Crop, Download, Ellipsis, FolderDown, Maximize2, Receipt, X, type LucideIcon,
+  Crop, Download, Ellipsis, FolderDown, Maximize2, Palette, Receipt, X, type LucideIcon,
 } from "lucide-react";
 import { Modal } from "@/components/overlays/Modal";
 import type { ResultEditGate } from "@/lib/core/result-edit";
@@ -15,6 +15,7 @@ export type ResultActionMenuProps = {
   onShowLog?: () => void;
   onUpscale?: () => void | Promise<void>;
   onRepaint?: () => void;
+  onRecolor?: () => void;
   onRemove?: () => void | Promise<void>;
   className?: string;
 };
@@ -44,7 +45,7 @@ function ActionRow({ icon: Icon, label, hint, onClick, danger = false }: {
 }
 
 export function ResultActionMenu({
-  appMode, gate, onDownload, onSaveToGallery, onShowLog, onUpscale, onRepaint, onRemove, className,
+  appMode, gate, onDownload, onSaveToGallery, onShowLog, onUpscale, onRepaint, onRecolor, onRemove, className,
 }: ResultActionMenuProps) {
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
@@ -114,10 +115,13 @@ export function ResultActionMenu({
             {gate === "ready" && onRepaint ? (
               <ActionRow icon={Crop} label="局部重绘…" hint="涂抹要改的区域" onClick={() => void run(onRepaint)} />
             ) : null}
+            {gate === "ready" && onRecolor ? (
+              <ActionRow icon={Palette} label="指定色值换色…" hint="涂抹对象 · 输入 HEX 色值" onClick={() => void run(onRecolor)} />
+            ) : null}
             {gate === "ready" && onUpscale ? (
               <ActionRow icon={Maximize2} label="4K 重绘" hint="重新生成 · 约 6 积分" onClick={() => setConfirm("upscale")} />
             ) : null}
-            {gate === "needs-gemini-key" && (onRepaint || onUpscale) ? (
+            {gate === "needs-gemini-key" && (onRepaint || onUpscale || onRecolor) ? (
               <p className="px-3 py-2 text-xs leading-relaxed text-muted-foreground">需要该节点配置 Gemini 图像 Key</p>
             ) : null}
             {appMode && onSaveToGallery ? (

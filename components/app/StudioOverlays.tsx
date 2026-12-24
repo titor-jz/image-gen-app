@@ -28,6 +28,10 @@ const RegionRepaintDialog = dynamic(
   () => import("@/components/overlays/RegionRepaintDialog").then((m) => m.RegionRepaintDialog),
   { ssr: false, loading: () => null },
 );
+const HexRecolorDialog = dynamic(
+  () => import("@/components/overlays/HexRecolorDialog").then((m) => m.HexRecolorDialog),
+  { ssr: false, loading: () => null },
+);
 const RelayLogDialog = dynamic(
   () => import("@/components/overlays/RelayLogDialog").then((m) => m.RelayLogDialog),
   { ssr: false, loading: () => null },
@@ -49,6 +53,7 @@ export function StudioOverlays({
   const viewerId = useTaskStore((s) => s.viewerId);
   const repaintResultId = useTaskStore((s) => s.repaintResultId);
   const repaintReferenceId = useTaskStore((s) => s.repaintReferenceId);
+  const recolorResultId = useTaskStore((s) => s.recolorResultId);
   const relayLogResultId = useTaskStore((s) => s.relayLogResultId);
   const results = useTaskStore((s) => s.results);
   const profiles = useConfigStore((s) => s.profiles);
@@ -73,6 +78,10 @@ export function StudioOverlays({
   const repaintReference = useMemo(
     () => references.find((r) => r.id === repaintReferenceId) ?? null,
     [references, repaintReferenceId],
+  );
+  const recolorResult = useMemo(
+    () => results.find((r) => r.id === recolorResultId) ?? null,
+    [results, recolorResultId],
   );
   const effectiveModel = useMemo(
     () => reconcileSelectedModel(catalog, settingsModel, catalogLoading, settingsMode),
@@ -172,6 +181,16 @@ export function StudioOverlays({
             await runtime.engine!.repaintReference({
               reference: repaintReference, model: effectiveModel, mask, instruction, note,
             });
+          }}
+        />
+      )}
+
+      {recolorResult && (
+        <HexRecolorDialog
+          result={recolorResult}
+          onClose={() => useTaskStore.getState().closeRecolor()}
+          onSubmit={async (mask, instruction, note) => {
+            await runtime.engine!.repaint(recolorResult.id, mask, instruction, note);
           }}
         />
       )}

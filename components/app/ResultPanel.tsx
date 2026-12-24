@@ -126,6 +126,10 @@ export function ResultPanel({ runtime }: { runtime: BrowserRuntime }) {
     useTaskStore.getState().openRepaint(id);
   }, []);
 
+  const onRecolor = useCallback((id: string) => {
+    useTaskStore.getState().openRecolor(id);
+  }, []);
+
   const onDownloadAll = useCallback((items: ClientResult[]) => {
     void downloadBatch(
       items.map((item) => ({ blob: item.blob, filename: resultFilename(item) })),
@@ -161,6 +165,7 @@ export function ResultPanel({ runtime }: { runtime: BrowserRuntime }) {
       onShowLog,
       onUpscale,
       onRepaint,
+      onRecolor,
       editGateFor,
       showLogFor,
       onDownloadAll,
@@ -174,6 +179,7 @@ export function ResultPanel({ runtime }: { runtime: BrowserRuntime }) {
       onShowLog,
       onUpscale,
       onRepaint,
+      onRecolor,
       editGateFor,
       showLogFor,
       onDownloadAll,

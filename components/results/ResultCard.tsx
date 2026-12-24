@@ -19,6 +19,7 @@ export type ResultCardProps = {
   onShowLog?: (id: string) => void;
   onUpscale?: (id: string) => void;
   onRepaint?: (id: string) => void;
+  onRecolor?: (id: string) => void;
   editGate?: ResultEditGate;
   className?: string;
 };
@@ -52,6 +53,7 @@ function ResultCardImpl({
   onShowLog,
   onUpscale,
   onRepaint,
+  onRecolor,
   editGate,
   className,
 }: ResultCardProps) {
@@ -124,6 +126,7 @@ function ResultCardImpl({
         onShowLog={onShowLog ? () => onShowLog(result.id) : undefined}
         onUpscale={onUpscale ? () => onUpscale(result.id) : undefined}
         onRepaint={onRepaint ? () => onRepaint(result.id) : undefined}
+        onRecolor={onRecolor ? () => onRecolor(result.id) : undefined}
         onRemove={onRemove ? () => onRemove(result.id) : undefined}
       />
     </div>
