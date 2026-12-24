@@ -4,6 +4,7 @@ import { memo, useMemo, type ReactElement } from 'react';
 import { Download, FolderDown } from 'lucide-react';
 import { buildResultRenderItems, type ResultGroup } from '@/lib/client/result-groups';
 import type { ClientResult } from '@/lib/client/state';
+import type { ResultEditGate } from '@/lib/core/result-edit';
 import { fixedResultRatio, ResultCard } from './ResultCard';
 
 export type ResultGridActions = {
@@ -12,7 +13,8 @@ export type ResultGridActions = {
   onSaveToGallery?: (r: ClientResult) => void;
   onRemove?: (id: string) => void;
   onShowLog?: (id: string) => void;
-  onUpscale?: (id: string) => void;
+  onUpscale?: (id: string) => void | Promise<void>;
+  editGateFor?: (result: ClientResult) => ResultEditGate;
   onRepaint?: (id: string) => void;
   onDownloadAll: (rs: ClientResult[]) => void;
   onSaveAll?: (rs: ClientResult[]) => void;
@@ -114,6 +116,7 @@ function ResultGridImpl({ results, hasRunning, appMode, actions }: ResultGridPro
                 result={item.result}
                 position={item.position}
                 {...shared}
+                editGate={actions.editGateFor?.(item.result)}
               />
             );
           }
@@ -132,6 +135,7 @@ function ResultGridImpl({ results, hasRunning, appMode, actions }: ResultGridPro
                     result={result}
                     position={positions.get(result) ?? 0}
                     {...shared}
+                    editGate={actions.editGateFor?.(result)}
                   />
                 ))}
               </div>

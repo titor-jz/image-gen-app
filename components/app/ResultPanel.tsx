@@ -11,7 +11,8 @@ import {
   type GalleryMedia,
 } from "@/lib/client/images";
 import type { BrowserRuntime } from "@/lib/client/runtime";
-import { useTaskStore, type ClientResult, type GenTaskStatus } from "@/lib/client/state";
+import { useConfigStore, useTaskStore, type ClientResult, type GenTaskStatus } from "@/lib/client/state";
+import { resultEditGate } from "@/lib/core/result-edit";
 import { useIsCapacitor } from "./EngineProvider";
 
 const TERMINAL: ReadonlySet<GenTaskStatus> = new Set([
@@ -50,6 +51,8 @@ export function ResultPanel({ runtime }: { runtime: BrowserRuntime }) {
     (s) => s.loadingCount > 0 || s.tasks.some((t) => !TERMINAL.has(t.status)),
   );
   const appMode = useIsCapacitor();
+  const profiles = useConfigStore((s) => s.profiles);
+  const activeId = useConfigStore((s) => s.activeId);
 
   const onPreview = useCallback((id: string) => {
     useTaskStore.getState().openViewer(id);
@@ -87,12 +90,26 @@ export function ResultPanel({ runtime }: { runtime: BrowserRuntime }) {
   }, []);
 
   const onUpscale = useCallback(
-    (id: string) => {
-      void runtime.engine!.upscale(id).catch((error) => {
+    async (id: string) => {
+      try {
+        await runtime.engine!.upscale(id);
+      } catch (error) {
         toast.error("放大失败", { description: errorDescription(error) });
-      });
+      }
     },
     [runtime],
+  );
+
+  const editGateFor = useCallback(
+    (result: ClientResult) =>
+      resultEditGate({
+        model: result.model,
+        mime: result.mime,
+        nodeId: typeof result.nodeId === "string" ? result.nodeId : undefined,
+        activeId,
+        nodes: profiles.map((p) => ({ id: p.id, hasKey: Boolean(p.apiKey.trim()) })),
+      }),
+    [activeId, profiles],
   );
 
   const onRepaint = useCallback((id: string) => {
@@ -134,6 +151,7 @@ export function ResultPanel({ runtime }: { runtime: BrowserRuntime }) {
       onShowLog,
       onUpscale,
       onRepaint,
+      editGateFor,
       onDownloadAll,
       onSaveAll,
     }),
@@ -145,6 +163,7 @@ export function ResultPanel({ runtime }: { runtime: BrowserRuntime }) {
       onShowLog,
       onUpscale,
       onRepaint,
+      editGateFor,
       onDownloadAll,
       onSaveAll,
     ],
@@ -159,4 +178,3 @@ export function ResultPanel({ runtime }: { runtime: BrowserRuntime }) {
     />
   );
 }
-

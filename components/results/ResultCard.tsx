@@ -1,11 +1,12 @@
 'use client';
 
 import { memo, useState, type CSSProperties } from 'react';
-import { Crop, Download, FolderDown, Maximize2, Receipt, X } from 'lucide-react';
 import { useObjectUrl } from '@/lib/client/use-object-url';
 import type { ClientResult } from '@/lib/client/state';
 import { bananaModelTier } from '@/lib/core/rules';
+import type { ResultEditGate } from '@/lib/core/result-edit';
 import { FadeInImage } from './FadeInImage';
+import { ResultActionMenu } from './ResultActionMenu';
 
 export type ResultCardProps = {
   result: ClientResult;
@@ -18,6 +19,7 @@ export type ResultCardProps = {
   onShowLog?: (id: string) => void;
   onUpscale?: (id: string) => void;
   onRepaint?: (id: string) => void;
+  editGate?: ResultEditGate;
   className?: string;
 };
 
@@ -39,8 +41,6 @@ export function canBananaAction(r: Pick<ClientResult, 'model' | 'mime'>): boolea
 
 const CHECKERBOARD = 'linear-gradient(45deg, rgba(127,127,127,0.35) 25%, transparent 25%), linear-gradient(-45deg, rgba(127,127,127,0.35) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(127,127,127,0.35) 75%), linear-gradient(-45deg, transparent 75%, rgba(127,127,127,0.35) 75%)';
 
-const ACTION_BUTTON = 'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-background/90 text-foreground shadow-sm ring-1 ring-border hover:bg-background focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring';
-
 function ResultCardImpl({
   result,
   position,
@@ -52,6 +52,7 @@ function ResultCardImpl({
   onShowLog,
   onUpscale,
   onRepaint,
+  editGate,
   className,
 }: ResultCardProps) {
   const objectUrl = useObjectUrl(result.blob);
@@ -71,6 +72,7 @@ function ResultCardImpl({
   const showGif = result.mime === 'image/gif';
   const showSvg = result.mime === 'image/svg+xml';
   const showAlpha = Boolean(result.hasAlpha);
+  const resolvedGate = editGate ?? (canBananaAction(result) ? 'ready' : 'unsupported-model');
 
   return (
     <div
@@ -114,50 +116,17 @@ function ResultCardImpl({
         {info}
       </span>
 
-      <div className='pointer-events-none absolute inset-0 z-10 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100'>
-        <div
-          className='pointer-events-auto absolute right-2 top-2 flex flex-wrap justify-end gap-1.5'
-          style={{ maxWidth: 'calc(100% - 1rem)' }}
-        >
-          {onRepaint && canBananaAction(result) ? (
-            <button type='button' aria-label='局部重绘' title='局部重绘' className={ACTION_BUTTON}
-              onClick={(e) => { e.stopPropagation(); onRepaint(result.id); }}>
-              <Crop aria-hidden='true' className='h-4 w-4' />
-            </button>
-          ) : null}
-          {onUpscale && canBananaAction(result) ? (
-            <button type='button' aria-label='4K 重绘' title='4K 重绘' className={ACTION_BUTTON}
-              onClick={(e) => { e.stopPropagation(); onUpscale(result.id); }}>
-              <Maximize2 aria-hidden='true' className='h-4 w-4' />
-            </button>
-          ) : null}
-          {onShowLog ? (
-            <button type='button' aria-label='查看日志' title='查看日志' className={ACTION_BUTTON}
-              onClick={(e) => { e.stopPropagation(); onShowLog(result.id); }}>
-              <Receipt aria-hidden='true' className='h-4 w-4' />
-            </button>
-          ) : null}
-          {onRemove ? (
-            <button type='button' aria-label='移除这张' title='移除这张' className={ACTION_BUTTON}
-              onClick={(e) => { e.stopPropagation(); onRemove(result.id); }}>
-              <X aria-hidden='true' className='h-4 w-4' />
-            </button>
-          ) : null}
-          <button
-            type='button'
-            aria-label={appMode ? '保存到相册' : '下载'}
-            title={appMode ? '保存到相册' : '下载'}
-            className={ACTION_BUTTON}
-            onClick={(e) => {
-              e.stopPropagation();
-              if (appMode) onSaveToGallery?.(result);
-              else onDownload(result);
-            }}
-          >
-            {appMode ? <FolderDown aria-hidden='true' className='h-4 w-4' /> : <Download aria-hidden='true' className='h-4 w-4' />}
-          </button>
-        </div>
-      </div>
+      <ResultActionMenu
+        result={result}
+        appMode={appMode}
+        gate={resolvedGate}
+        onDownload={() => onDownload(result)}
+        onSaveToGallery={onSaveToGallery ? () => onSaveToGallery(result) : undefined}
+        onShowLog={onShowLog ? () => onShowLog(result.id) : undefined}
+        onUpscale={onUpscale ? () => onUpscale(result.id) : undefined}
+        onRepaint={onRepaint ? () => onRepaint(result.id) : undefined}
+        onRemove={onRemove ? () => onRemove(result.id) : undefined}
+      />
     </div>
   );
 }

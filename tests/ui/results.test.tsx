@@ -137,7 +137,8 @@ describe('ResultCard', () => {
     expect(onPreview).toHaveBeenCalledTimes(2);
   });
 
-  it('[UI-03] renders verbatim action labels, stops propagation, and never triggers preview', () => {
+  it('[UI-03] uses one action trigger; menu rows, confirmations, and download stay inside the sheet', async () => {
+    const user = userEvent.setup();
     const parentClick = vi.fn();
     const onPreview = vi.fn();
     const onDownload = vi.fn();
@@ -149,86 +150,80 @@ describe('ResultCard', () => {
     const result = makeResult({ model: 'nano-banana-3', prompt: '可爱的香蕉' });
     render(
       <div onClick={parentClick}>
-        <ResultCard
-          result={result}
-          position={0}
-          appMode={false}
-          onPreview={onPreview}
-          onDownload={onDownload}
-          onSaveToGallery={onSaveToGallery}
-          onRemove={onRemove}
-          onShowLog={onShowLog}
-          onUpscale={onUpscale}
-          onRepaint={onRepaint}
-        />
+        <ResultCard result={result} position={0} appMode={false} onPreview={onPreview} onDownload={onDownload}
+          onSaveToGallery={onSaveToGallery} onRemove={onRemove} onShowLog={onShowLog} onUpscale={onUpscale} onRepaint={onRepaint} />
       </div>,
     );
-    const buttons = screen.getAllByRole('button');
-    expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual([
-      '查看图片 1：可爱的香蕉',
-      '局部重绘',
-      '4K 重绘',
-      '查看日志',
-      '移除这张',
-      '下载',
-    ]);
-    for (const button of buttons) expect(button.getAttribute('type')).toBe('button');
-    fireEvent.click(screen.getByRole('button', { name: '局部重绘' }));
-    fireEvent.click(screen.getByRole('button', { name: '4K 重绘' }));
-    fireEvent.click(screen.getByRole('button', { name: '查看日志' }));
-    fireEvent.click(screen.getByRole('button', { name: '移除这张' }));
-    fireEvent.click(screen.getByRole('button', { name: '下载' }));
+    expect(screen.getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['查看图片 1：可爱的香蕉', '图片操作']);
+    for (const button of screen.getAllByRole('button')) expect(button.getAttribute('type')).toBe('button');
+    await user.click(screen.getByRole('button', { name: '图片操作' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    for (const name of [/局部重绘…/, /^4K 重绘/, /查看日志/, /下载/, /移除图片/]) expect(screen.getByRole('button', { name })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: /局部重绘…/ }));
     expect(onRepaint).toHaveBeenCalledWith(result.id);
-    expect(onUpscale).toHaveBeenCalledWith(result.id);
+    await user.click(screen.getByRole('button', { name: '图片操作' }));
+    await user.click(screen.getByRole('button', { name: /^4K 重绘/ }));
+    expect(screen.getByText(/会再次调用 Nano Banana 3，大约花费 6 积分/)).toBeTruthy();
+    expect(onUpscale).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '取消' }));
+    await user.click(screen.getByRole('button', { name: /^4K 重绘/ }));
+    const confirm = screen.getByRole('button', { name: '确认 4K 重绘' });
+    fireEvent.click(confirm); fireEvent.click(confirm);
+    await waitFor(() => expect(onUpscale).toHaveBeenCalledWith(result.id));
+    expect(onUpscale).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: '图片操作' }));
+    await user.click(screen.getByRole('button', { name: '查看日志' }));
     expect(onShowLog).toHaveBeenCalledWith(result.id);
+    await user.click(screen.getByRole('button', { name: '图片操作' }));
+    await user.click(screen.getByRole('button', { name: '移除图片' }));
+    expect(onRemove).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '确认移除' }));
     expect(onRemove).toHaveBeenCalledWith(result.id);
+    await user.click(screen.getByRole('button', { name: '图片操作' }));
+    await user.click(screen.getByRole('button', { name: '下载' }));
     expect(onDownload).toHaveBeenCalledWith(result);
+    expect(onSaveToGallery).not.toHaveBeenCalled();
     expect(onPreview).not.toHaveBeenCalled();
     expect(parentClick).not.toHaveBeenCalled();
-    fireEvent.click(buttons[0]);
-    expect(onPreview).toHaveBeenCalledWith(result.id);
   });
 
-  it('[UI-03] appMode shows 保存到相册 and calls onSaveToGallery; missing callbacks hide buttons', () => {
-    const onDownload = vi.fn();
-    const onSaveToGallery = vi.fn();
+  it('[UI-03] appMode shows 保存到相册 and missing callbacks hide rows', async () => {
+    const user = userEvent.setup();
+    const onDownload = vi.fn(); const onSaveToGallery = vi.fn();
     const result = makeResult();
-    const { rerender } = render(
-      <ResultCard result={result} position={0} appMode onPreview={vi.fn()} onDownload={onDownload} onSaveToGallery={onSaveToGallery} />,
-    );
-    fireEvent.click(screen.getByRole('button', { name: '保存到相册' }));
+    const { rerender } = render(<ResultCard result={result} position={0} appMode onPreview={vi.fn()} onDownload={onDownload} onSaveToGallery={onSaveToGallery} />);
+    await user.click(screen.getByRole('button', { name: '图片操作' }));
+    await user.click(screen.getByRole('button', { name: '保存到相册' }));
     expect(onSaveToGallery).toHaveBeenCalledWith(result);
     expect(onDownload).not.toHaveBeenCalled();
     rerender(<ResultCard result={result} position={0} appMode={false} onPreview={vi.fn()} onDownload={onDownload} />);
-    expect(screen.queryByRole('button', { name: '局部重绘' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '4K 重绘' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '图片操作' }));
+    expect(screen.queryByRole('button', { name: /局部重绘/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^4K 重绘/ })).toBeNull();
     expect(screen.queryByRole('button', { name: '查看日志' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '移除这张' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '移除图片' })).toBeNull();
     expect(screen.getByRole('button', { name: '下载' })).toBeTruthy();
   });
 
-  it('[UI-03] canBananaAction requires full tier and non-SVG; SVGs and basic tiers hide banana actions', () => {
+  it('[UI-03] canBananaAction requires full tier and non-SVG; edit rows follow the gate', async () => {
+    const user = userEvent.setup();
     expect(canBananaAction({ model: 'nano-banana-3', mime: 'image/png' })).toBe(true);
     expect(canBananaAction({ model: 'nano-banana-2', mime: 'image/png' })).toBe(false);
     expect(canBananaAction({ model: 'gpt-image-2', mime: 'image/png' })).toBe(false);
     expect(canBananaAction({ model: 'nano-banana-3', mime: 'image/svg+xml' })).toBe(false);
-    const props = {
-      position: 0,
-      appMode: false,
-      onPreview: vi.fn(),
-      onDownload: vi.fn(),
-      onUpscale: vi.fn(),
-      onRepaint: vi.fn(),
-    };
+    const props = { position: 0, appMode: false, onPreview: vi.fn(), onDownload: vi.fn(), onUpscale: vi.fn(), onRepaint: vi.fn() };
     const { rerender } = render(<ResultCard {...props} result={makeResult({ model: 'nano-banana-2' })} />);
-    expect(screen.queryByRole('button', { name: '局部重绘' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '4K 重绘' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '图片操作' }));
+    expect(screen.queryByRole('button', { name: /局部重绘/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^4K 重绘/ })).toBeNull();
     rerender(<ResultCard {...props} result={makeResult({ model: 'nano-banana-3', mime: 'image/svg+xml' })} />);
-    expect(screen.queryByRole('button', { name: '局部重绘' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '4K 重绘' })).toBeNull();
-    rerender(<ResultCard {...props} result={makeResult({ model: 'nano-banana-3' })} />);
-    expect(screen.getByRole('button', { name: '局部重绘' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: '4K 重绘' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /局部重绘/ })).toBeNull();
+    rerender(<ResultCard {...props} editGate='ready' result={makeResult({ model: 'nano-banana-3' })} />);
+    expect(screen.getByRole('button', { name: /局部重绘…/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^4K 重绘/ })).toBeTruthy();
+    rerender(<ResultCard {...props} editGate='needs-gemini-key' result={makeResult({ model: 'nano-banana-3' })} />);
+    expect(screen.getByText('需要该节点配置 Gemini 图像 Key')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^4K 重绘/ })).toBeNull();
   });
 
   it('[UI-32] lazy applies, card has no per-card animation classes and no animated size hover', async () => {

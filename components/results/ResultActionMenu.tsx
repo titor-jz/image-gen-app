@@ -1,0 +1,141 @@
+"use client";
+
+import { useRef, useState } from "react";
+import {
+  Crop, Download, Ellipsis, FolderDown, Maximize2, Receipt, X, type LucideIcon,
+} from "lucide-react";
+import { Modal } from "@/components/overlays/Modal";
+import type { ClientResult } from "@/lib/client/state";
+import type { ResultEditGate } from "@/lib/core/result-edit";
+
+export type ResultActionMenuProps = {
+  result: ClientResult;
+  appMode: boolean;
+  gate: ResultEditGate;
+  onDownload: () => void;
+  onSaveToGallery?: () => void;
+  onShowLog?: () => void;
+  onUpscale?: () => void | Promise<void>;
+  onRepaint?: () => void;
+  onRemove?: () => void | Promise<void>;
+  className?: string;
+};
+
+type Confirm = "upscale" | "remove" | null;
+const TRIGGER = "absolute right-2 top-2 z-20 inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-white shadow-sm ring-1 ring-white/20 backdrop-blur-sm transition-colors hover:bg-black/75 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+const ROW = "flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50";
+const QUIET = "rounded-md px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
+const PRIMARY = "rounded-md bg-foreground px-3 py-2 text-sm font-medium text-background transition-opacity disabled:opacity-40";
+
+function ActionRow({ icon: Icon, label, hint, onClick, danger = false }: {
+  icon: LucideIcon;
+  label: string;
+  hint?: string;
+  onClick: () => void;
+  danger?: boolean;
+}) {
+  return (
+    <button type="button" className={ROW + (danger ? " text-destructive hover:bg-destructive/10" : "")} onClick={onClick}>
+      <Icon aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+      <span className="min-w-0">
+        <span className="block font-medium">{label}</span>
+        {hint ? <span className="mt-0.5 block text-xs font-normal text-muted-foreground">{hint}</span> : null}
+      </span>
+    </button>
+  );
+}
+
+export function ResultActionMenu({
+  result, appMode, gate, onDownload, onSaveToGallery, onShowLog, onUpscale, onRepaint, onRemove, className,
+}: ResultActionMenuProps) {
+  const [open, setOpen] = useState(false);
+  const [confirm, setConfirm] = useState<Confirm>(null);
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+
+  function changeOpen(next: boolean) {
+    if (!next && busyRef.current) return;
+    setOpen(next);
+    if (!next) setConfirm(null);
+  }
+
+  async function run(action: () => void | Promise<void>): Promise<void> {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await action();
+      setConfirm(null);
+      setOpen(false);
+    } catch {
+      /* 调用方负责显示错误；保留面板以便重试。 */
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        aria-label="图片操作"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        className={TRIGGER + " " + (className ?? "")}
+        onClick={(event) => { event.stopPropagation(); setOpen(true); }}
+      >
+        <Ellipsis aria-hidden="true" className="h-4 w-4" />
+      </button>
+      <Modal
+        open={open}
+        onOpenChange={changeOpen}
+        title={confirm === "upscale" ? "确认 4K 重绘？" : confirm === "remove" ? "移除这张图片？" : "图片操作"}
+      >
+        <div onClick={(event) => event.stopPropagation()}>
+        {confirm === "upscale" ? (
+          <div className="space-y-4">
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              会再次调用 Nano Banana 3，大约花费 6 积分（以你的渠道实际计费为准）。4K 重绘会重新生成一张图，无法撤销。
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" autoFocus disabled={busy} className={QUIET} onClick={() => setConfirm(null)}>取消</button>
+              <button type="button" disabled={busy} className={PRIMARY} onClick={() => void run(onUpscale!)}>确认 4K 重绘</button>
+            </div>
+          </div>
+        ) : confirm === "remove" ? (
+          <div className="space-y-4">
+            <p className="text-sm leading-relaxed text-muted-foreground">会从输出图库中移除这张图，历史中仍保留记录。</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" autoFocus disabled={busy} className={QUIET} onClick={() => setConfirm(null)}>取消</button>
+              <button type="button" disabled={busy} className="rounded-md bg-destructive px-3 py-2 text-sm font-medium text-white disabled:opacity-40" onClick={() => void run(onRemove!)}>确认移除</button>
+            </div>
+          </div>
+        ) : (
+          <div className="-mx-2 flex flex-col gap-0.5">
+            {gate === "ready" && onRepaint ? (
+              <ActionRow icon={Crop} label="局部重绘…" hint="涂抹要改的区域" onClick={() => void run(onRepaint)} />
+            ) : null}
+            {gate === "ready" && onUpscale ? (
+              <ActionRow icon={Maximize2} label="4K 重绘" hint="重新生成 · 约 6 积分" onClick={() => setConfirm("upscale")} />
+            ) : null}
+            {gate === "needs-gemini-key" && (onRepaint || onUpscale) ? (
+              <p className="px-3 py-2 text-xs leading-relaxed text-muted-foreground">需要该节点配置 Gemini 图像 Key</p>
+            ) : null}
+            {appMode && onSaveToGallery ? (
+              <ActionRow icon={FolderDown} label="保存到相册" onClick={() => void run(onSaveToGallery)} />
+            ) : !appMode ? (
+              <ActionRow icon={Download} label="下载" onClick={() => void run(onDownload)} />
+            ) : null}
+            {onShowLog ? <ActionRow icon={Receipt} label="查看日志" onClick={() => void run(onShowLog)} /> : null}
+            {onRemove ? (
+              <div className="my-1 border-t border-border" />
+            ) : null}
+            {onRemove ? <ActionRow icon={X} label="移除图片" onClick={() => setConfirm("remove")} danger /> : null}
+          </div>
+        )}
+        </div>
+      </Modal>
+    </>
+  );
+}
