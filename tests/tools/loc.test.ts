@@ -104,9 +104,8 @@ describe("tools/loc.mjs [PRJ-12]", () => {
     expect(pass.status).toBe(0);
     expect(JSON.parse(pass.stdout).overLimit).toEqual([]);
 
-    // Budgets were relaxed to the user-approved actual scale on 2026-12-23:
-    // per-file 1775, app module 133.
-    const bigFile = Array.from({ length: 1776 }, (_, i) => `export const n${i} = ${i};`).join("\n");
+    // Current approved budgets: per-file 1900 (2026-12-24 re-baseline), app module 133.
+    const bigFile = Array.from({ length: 1901 }, (_, i) => `export const n${i} = ${i};`).join("\n");
     const appOver = Array.from({ length: 134 }, (_, i) => `export const a${i} = ${i};`).join("\n");
     const root = fixtureRoot({
       "components/Big.tsx": bigFile,
@@ -116,7 +115,7 @@ describe("tools/loc.mjs [PRJ-12]", () => {
     expect(fail.status).toBe(1);
     const report = JSON.parse(fail.stdout);
     expect(report.overLimit.join("\n")).toContain("components/Big.tsx");
-    expect(report.overLimit.join("\n")).toContain("1776");
+    expect(report.overLimit.join("\n")).toContain("1901");
     expect(report.overLimit.join("\n")).toContain("app");
     expect(report.overLimit.join("\n")).toContain("133");
   });

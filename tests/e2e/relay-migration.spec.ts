@@ -56,7 +56,9 @@ test("relay balance and log dialog show matchedBy warning, approximate currency 
   await generateAndWait(page, "一只橘猫", 1);
   const card = page.locator("[data-result-id]").first();
   await card.hover();
-  const logButton = card.getByRole("button", { name: "查看日志" });
+  const menuButton = card.getByRole("button", { name: "图片操作" });
+  await menuButton.click();
+  const logButton = page.getByRole("button", { name: "查看日志" });
   await logButton.click();
   const dialog = page.getByRole("dialog", { name: "中转站日志详情" });
   await expect(dialog).toBeVisible();
@@ -68,7 +70,7 @@ test("relay balance and log dialog show matchedBy warning, approximate currency 
   await expect(dialog.getByText("图片输入", { exact: false }).or(dialog.getByText("图像", { exact: true }))).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
-  await expect(logButton).toBeFocused();
+  await expect(menuButton).toBeFocused();
 });
 
 test("legacy v4 history migrates once, catches up new rows and restores records", async ({ page }) => {

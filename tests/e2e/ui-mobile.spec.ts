@@ -220,3 +220,34 @@ test("@ mention inserts the reference tag and ignores IME composition Enter", as
   await page.keyboard.press("Enter");
   await expect(editor).toHaveValue("测试 @图1 ");
 });
+
+test("banana result action panel is usable on mobile without horizontal overflow", async ({ page }) => {
+  const png = pngBytes(64, 64);
+  upstream.setRoute("/v1beta/models/gemini-nano-banana-3:generateContent", {
+    status: 200,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: png.toString("base64") } }] } }] }),
+  });
+  await seedApp(page, {
+    profile: { baseUrl: `${upstream.baseUrl}/v1` },
+    settings: { defaultModel: "gemini-nano-banana-3", mode: "banana" },
+  });
+  await generateAndWait(page, "手机端操作面板", 1);
+  const card = page.locator("[data-result-id]").first();
+  await card.getByRole("button", { name: "图片操作" }).click();
+  const menu = page.getByRole("dialog", { name: "图片操作" });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("button", { name: /局部重绘…/ })).toBeVisible();
+  await expect(menu.getByRole("button", { name: /^4K 重绘/ })).toBeVisible();
+  const overflow = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }));
+  expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.innerWidth);
+  const box = await menu.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(overflow.innerWidth);
+  await menu.getByRole("button", { name: /^4K 重绘/ }).click();
+  await expect(page.getByRole("button", { name: "确认 4K 重绘" })).toBeVisible();
+  await page.getByRole("button", { name: "取消" }).click();
+  await page.getByRole("button", { name: "关闭" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});

@@ -225,10 +225,21 @@ test("banana 4K upscale sends fixed prompt and records a banana history entry", 
     settings: { defaultModel: "gemini-nano-banana-3", mode: "banana" },
   });
   await generateAndWait(page, "一杯咖啡", 1);
-  await page.locator("[data-result-id]").first().getByRole("button", { name: "4K 重绘" }).click();
+  const card = page.locator("[data-result-id]").first();
+  const requestCount = () => upstream.requests.filter((r) => r.url.includes("gemini-nano-banana-3:generateContent")).length;
+  await card.getByRole("button", { name: "图片操作" }).click();
+  await page.getByRole("button", { name: /^4K 重绘/ }).click();
+  await expect(page.getByRole("button", { name: "确认 4K 重绘" })).toBeVisible();
+  await expect(page.getByText(/大约花费 6 积分/)).toBeVisible();
+  expect(requestCount()).toBe(1);
+  await page.getByRole("button", { name: "取消" }).click();
+  expect(requestCount()).toBe(1);
+  await expect(page.locator("[data-result-id]")).toHaveCount(1);
+  await page.getByRole("button", { name: /^4K 重绘/ }).click();
+  await page.getByRole("button", { name: "确认 4K 重绘" }).click();
   await expect(page.locator("[data-result-id]")).toHaveCount(2, { timeout: 20_000 });
+  expect(requestCount()).toBe(2);
   const requests = upstream.requests.filter((r) => r.url.includes("gemini-nano-banana-3:generateContent"));
-  expect(requests.length).toBe(2);
   const body = new TextDecoder().decode(requests[1].body);
   expect(body).toContain("将这张图重绘为 4K 超高清版本：构图、内容、颜色与风格必须与原图完全一致，只提升分辨率与细节清晰度。");
   expect(body).toContain('"imageSize":"4K"');
@@ -242,6 +253,33 @@ test("banana 4K upscale sends fixed prompt and records a banana history entry", 
   expect(records.some((record) => record.params?.quality === "4k")).toBe(true);
 });
 
+test("查看日志 menu row is gated by the result node accessToken", async ({ page }) => {
+  const png = pngBytes(64, 64);
+  upstream.setRoute("/v1/images/generations/async", { status: 404, body: "not found" });
+  upstream.setRoute("/v1/images/generations", {
+    status: 200,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ data: [{ b64_json: png.toString("base64") }] }),
+  });
+  await seedApp(page, { profile: { baseUrl: `${upstream.baseUrl}/v1` } });
+  await generateAndWait(page, "没有访问令牌的结果", 1);
+  const card = page.locator("[data-result-id]").first();
+  await card.getByRole("button", { name: "图片操作" }).click();
+  await expect(page.getByRole("dialog", { name: "图片操作" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "查看日志" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.evaluate(() => {
+    const key = "image-gen-api-profiles";
+    const profiles = JSON.parse(localStorage.getItem(key) ?? "[]") as Array<Record<string, unknown>>;
+    profiles[0].accessToken = "relay-token-123";
+    localStorage.setItem(key, JSON.stringify(profiles));
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+  });
+  await card.getByRole("button", { name: "图片操作" }).click();
+  await expect(page.getByRole("button", { name: "查看日志" })).toBeVisible();
+});
+
 test("banana region repaint sends MASK inlineData and cancelling a stroke disables submit", async ({ page }) => {
   upstream.setRoute("/v1beta/models/gemini-nano-banana-3:generateContent", bananaResponse([
     { mimeType: "image/png", data: pngBytes(64, 64).toString("base64") },
@@ -252,7 +290,8 @@ test("banana region repaint sends MASK inlineData and cancelling a stroke disabl
   });
   await generateAndWait(page, "桌上的杯子", 1);
   const card = page.locator("[data-result-id]").first();
-  await card.getByRole("button", { name: "局部重绘" }).click();
+  await card.getByRole("button", { name: "图片操作" }).click();
+  await page.getByRole("button", { name: /局部重绘…/ }).click();
   const dialog = page.getByRole("dialog", { name: "局部重绘" });
   await expect(dialog).toBeVisible();
   const canvas = dialog.locator("canvas");
@@ -285,7 +324,8 @@ test("banana region repaint sends MASK inlineData and cancelling a stroke disabl
   expect(texts).toContain("把杯身换成玻璃材质，保持桌面光影不变");
 
   await page.locator("[data-result-id]").first().hover();
-  await page.locator("[data-result-id]").first().getByRole("button", { name: "局部重绘" }).click();
+  await page.locator("[data-result-id]").first().getByRole("button", { name: "图片操作" }).click();
+  await page.getByRole("button", { name: /局部重绘…/ }).click();
   const dialog2 = page.getByRole("dialog", { name: "局部重绘" });
   const canvas2 = dialog2.locator("canvas");
   await dialog2.getByLabel("这块要改成什么").fill("把背景换成浅蓝色");
