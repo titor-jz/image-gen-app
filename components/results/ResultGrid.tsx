@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useMemo, type ReactElement } from 'react';
+import { memo, useMemo, useState, type ReactElement } from 'react';
 import { Download, FolderDown } from 'lucide-react';
 import { buildResultRenderItems, type ResultGroup } from '@/lib/client/result-groups';
 import type { ClientResult } from '@/lib/client/state';
@@ -52,6 +52,15 @@ function ResultGridImpl({ results, hasRunning, appMode, actions }: ResultGridPro
     });
     return map;
   }, [results]);
+  const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set());
+  function toggleGroup(key: string): void {
+    setExpandedGroups((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
 
   if (results.length === 0) {
     return (
@@ -128,24 +137,62 @@ function ResultGridImpl({ results, hasRunning, appMode, actions }: ResultGridPro
           }
           const group = item.group;
           const banner = groupBanner(group);
+          const layerGroup = group.kind === 'group' && banner.startsWith('分层 · ');
+          const expanded = !layerGroup || expandedGroups.has(group.key);
           return (
             <div key={group.key} className='col-span-full min-w-0 space-y-1.5'>
-              <div className='flex flex-wrap items-baseline gap-2 px-1 text-xs text-muted-foreground'>
+              <div className='flex flex-wrap items-center gap-2 px-1 text-xs text-muted-foreground'>
                 <span>{banner}</span>
-                <span className='text-[11px]'>{group.items.length} 份</span>
+                {banner.startsWith('分层 · ') ? null : <span className='text-[11px]'>{group.items.length} 份</span>}
+                {layerGroup ? (
+                  <button
+                    type='button'
+                    aria-expanded={expanded}
+                    className='inline-flex h-7 shrink-0 items-center rounded-full border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
+                    onClick={() => toggleGroup(group.key)}
+                  >
+                    {expanded ? '收起' : `展开 ${group.items.length}`}
+                  </button>
+                ) : null}
+                {group.kind === 'group' ? (
+                  <button
+                    type='button'
+                    aria-label={`${appMode ? '保存' : '下载'}本组：${banner}`}
+                    className='ml-auto inline-flex h-7 shrink-0 items-center rounded-md px-2 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
+                    onClick={() => (appMode ? actions.onSaveAll?.(group.items) : actions.onDownloadAll(group.items))}
+                  >
+                    {appMode ? '保存本组' : '下载本组'}
+                  </button>
+                ) : null}
               </div>
-              <div className={`grid grid-cols-2 items-start gap-3 ${group.items.length >= 3 ? 'sm:grid-cols-3' : ''}`}>
-                {group.items.map((result) => (
-                  <ResultCard
-                    key={result.id}
-                    result={result}
-                    position={positions.get(result) ?? 0}
-                    {...shared}
-                    editGate={actions.editGateFor?.(result)}
-                    onShowLog={actions.showLogFor?.(result) === false ? undefined : actions.onShowLog}
-                  />
-                ))}
-              </div>
+              {expanded ? (
+                <div className={`grid grid-cols-2 items-start gap-3 ${group.items.length >= 3 ? 'sm:grid-cols-3' : ''}`}>
+                  {group.items.map((result) => (
+                    <ResultCard
+                      key={result.id}
+                      result={result}
+                      position={positions.get(result) ?? 0}
+                      {...shared}
+                      editGate={actions.editGateFor?.(result)}
+                      onShowLog={actions.showLogFor?.(result) === false ? undefined : actions.onShowLog}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className='relative mx-auto w-full max-w-sm px-4 pb-2' data-testid='layer-stack'>
+                  <span aria-hidden='true' className='pointer-events-none absolute inset-x-4 top-1 bottom-1 translate-x-1 rotate-1 rounded-xl border border-border bg-background shadow-sm' />
+                  <span aria-hidden='true' className='pointer-events-none absolute inset-x-4 top-2 bottom-0 translate-x-2 rotate-2 rounded-xl border border-border bg-muted/70 shadow-sm' />
+                  <div className='relative z-10'>
+                    <ResultCard
+                      result={group.items[0]}
+                      position={positions.get(group.items[0]) ?? 0}
+                      {...shared}
+                      editGate={actions.editGateFor?.(group.items[0])}
+                      onShowLog={actions.showLogFor?.(group.items[0]) === false ? undefined : actions.onShowLog}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           );
         })}

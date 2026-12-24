@@ -162,11 +162,24 @@ test("banana generation-time layers use the selected 3 count and group the retur
   const countSelect = page.getByLabel("分层数量");
   await expect(countSelect).toBeEnabled();
   await countSelect.selectOption("3");
-  await generateAndWait(page, "一只戴帽子的猫", 4);
-  await expect(page.getByText("分层 · 3 张")).toBeVisible();
+  await page.getByLabel("提示词").fill("一只戴帽子的猫");
+  await page.getByRole("button", { name: "生成", exact: true }).click();
+  await expect(page.getByText("分层 · 3 张")).toBeVisible({ timeout: 30_000 });
   const group = page.getByText("分层 · 3 张").locator("..").locator("..");
+  await expect(page.locator("[data-result-id]")).toHaveCount(2);
+  await expect(group.locator("[data-result-id]")).toHaveCount(1);
+  await page.getByRole("button", { name: "展开 3" }).click();
+  await expect(page.getByRole("button", { name: "收起" })).toHaveAttribute("aria-expanded", "true");
   await expect(group.locator("[data-result-id]")).toHaveCount(3);
   await expect(page.locator("[data-result-id]")).toHaveCount(4);
+  const downloads: string[] = [];
+  page.on("download", (download) => downloads.push(download.suggestedFilename()));
+  await page.getByRole("button", { name: "下载本组：分层 · 3 张" }).click();
+  await expect.poll(() => downloads.length).toBe(3);
+  expect(downloads.every((name) => name.endsWith(".png"))).toBe(true);
+  await expect(page.getByText("成功 3 张")).toBeVisible();
+  await page.getByRole("button", { name: "收起" }).click();
+  await expect(page.locator("[data-result-id]")).toHaveCount(2);
   const layerRequests = () => upstream.requests.filter((r) => r.url.includes("gemini-nano-banana-3:generateContent"));
   await expect.poll(() => layerRequests().length).toBe(2);
   const bodies = layerRequests().map((r) => JSON.parse(new TextDecoder().decode(r.body)) as {
@@ -204,10 +217,14 @@ test("banana generation-time layers default to 5", async ({ page }) => {
   await page.getByRole("switch", { name: /生成时分层/ }).click();
   const countSelect = page.getByLabel("分层数量");
   await expect(countSelect).toHaveValue("5");
-  await generateAndWait(page, "默认五层", 6);
-  await expect(page.getByText("分层 · 5 张")).toBeVisible();
+  await page.getByLabel("提示词").fill("默认五层");
+  await page.getByRole("button", { name: "生成", exact: true }).click();
+  await expect(page.getByText("分层 · 5 张")).toBeVisible({ timeout: 30_000 });
   const group = page.getByText("分层 · 5 张").locator("..").locator("..");
+  await expect(page.locator("[data-result-id]")).toHaveCount(2);
+  await page.getByRole("button", { name: "展开 5" }).click();
   await expect(group.locator("[data-result-id]")).toHaveCount(5);
+  await expect(page.locator("[data-result-id]")).toHaveCount(6);
   const bodies = upstream.requests
     .filter((r) => r.url.includes("gemini-nano-banana-3:generateContent"))
     .map((r) => JSON.parse(new TextDecoder().decode(r.body)));

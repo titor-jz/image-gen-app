@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ResultGrid } from '@/components/results/ResultGrid';
 import { buildResultRenderItems } from '@/lib/client/result-groups';
@@ -84,6 +84,46 @@ describe('[DATA-21] result grouping through ResultGrid', () => {
     const items = buildResultRenderItems(results);
     expect(items.map((it) => it.type)).toEqual(['result', 'group', 'result']);
     expect(buildResultRenderItems(results)).toEqual(items);
+  });
+
+  it('[EDIT-19] layer group batches only its own images and hides the duplicate 份 count', () => {
+    const calls = { ...actions(), onSaveAll: vi.fn() };
+    const single = makeResult('single', { prompt: 'single' });
+    const layer1 = makeResult('layer-1', { prompt: 'layer-1', groupKey: 'layer-group', groupLabel: '分层 · 3 张' });
+    const layer2 = makeResult('layer-2', { prompt: 'layer-2', groupKey: 'layer-group', groupLabel: '分层 · 3 张' });
+    const layer3 = makeResult('layer-3', { prompt: 'layer-3', groupKey: 'layer-group', groupLabel: '分层 · 3 张' });
+    const compare1 = makeResult('compare-1', { prompt: 'compare-1', compareGroup: 'cmp' });
+    const compare2 = makeResult('compare-2', { prompt: 'compare-2', compareGroup: 'cmp' });
+    const results = [single, layer1, layer2, layer3, compare1, compare2];
+    const { rerender } = render(<ResultGrid results={results} hasRunning={false} appMode={false} actions={calls} />);
+    expect(screen.queryByText('3 份')).toBeNull();
+    expect(screen.getAllByRole('button', { name: /下载本组/ })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: '下载本组：分层 · 3 张' }));
+    expect(calls.onDownloadAll).toHaveBeenCalledTimes(1);
+    expect(calls.onDownloadAll.mock.calls[0][0]).toEqual([layer1, layer2, layer3]);
+    rerender(<ResultGrid results={results} hasRunning={false} appMode actions={calls} />);
+    fireEvent.click(screen.getByRole('button', { name: '保存本组：分层 · 3 张' }));
+    expect(calls.onSaveAll).toHaveBeenCalledWith([layer1, layer2, layer3]);
+  });
+
+  it('[EDIT-20] collapses a layer group into a stacked preview, expands on 展开 N, and collapses on 收起', () => {
+    const layer1 = makeResult('layer-1', { prompt: 'layer-1', groupKey: 'layer-group', groupLabel: '分层 · 3 张' });
+    const layer2 = makeResult('layer-2', { prompt: 'layer-2', groupKey: 'layer-group', groupLabel: '分层 · 3 张' });
+    const layer3 = makeResult('layer-3', { prompt: 'layer-3', groupKey: 'layer-group', groupLabel: '分层 · 3 张' });
+    const single = makeResult('single', { prompt: 'single' });
+    render(<ResultGrid results={[single, layer1, layer2, layer3]} hasRunning={false} appMode={false} actions={actions()} />);
+    expect(screen.getByTestId('layer-stack')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '展开 3' }).getAttribute('aria-expanded')).toBe('false');
+    expect(mainImageLabels()).toEqual(['查看图片 1：single', '查看图片 2：layer-1']);
+    fireEvent.click(screen.getByRole('button', { name: '展开 3' }));
+    expect(screen.queryByTestId('layer-stack')).toBeNull();
+    expect(screen.getByRole('button', { name: '收起' }).getAttribute('aria-expanded')).toBe('true');
+    expect(mainImageLabels()).toEqual([
+      '查看图片 1：single', '查看图片 2：layer-1', '查看图片 3：layer-2', '查看图片 4：layer-3',
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: '收起' }));
+    expect(screen.getByTestId('layer-stack')).toBeTruthy();
+    expect(mainImageLabels()).toEqual(['查看图片 1：single', '查看图片 2：layer-1']);
   });
 
   it('groups 10k results in linear time without quadratic index scans', () => {
