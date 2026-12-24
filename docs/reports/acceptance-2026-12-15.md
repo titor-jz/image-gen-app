@@ -1,18 +1,18 @@
 # 验收报告（2026-12-15 zero-based redesign）
 
 - 日期：2026-12-24（Asia/Shanghai）；上一版 2026-12-23。
-- 最终代码基线：`@BASELINE@`（2026-12-24 独立复审修复）；前一根 `53b6012ff9536c84716222f0c290f0f599ab04c1`（`fix(input): restore reference drops and clarify timeout resume`）。分支 `redesign/zero-based`；更早 `966cfec` 修结果卡 hover、`71466af` 恢复三栏 composer。
+- 最终代码基线：`8ee5f5091f98a6f9879ea218aad4baf8ba0c6e5c`（2026-12-24 独立复审修复）；前一根 `53b6012ff9536c84716222f0c290f0f599ab04c1`（`fix(input): restore reference drops and clarify timeout resume`）。分支 `redesign/zero-based`；更早 `966cfec` 修结果卡 hover、`71466af` 恢复三栏 composer。
 - 线上部署基线：VPS `/opt/image-gen-app` 仍是 `53b6012`；`.next/BUILD_ID=8C76fOODpi0wh49pv2RhZ`，`image-gen` 服务于 2026-12-24 00:17:03 CST 启动（2026-12-24 12:08 CST 复核）。**2026-12-24 独立复审修复提交未部署到 VPS**。
 - 重设计前基线：`wip/pre-redesign-2026-12-15` 快照（旧性能基线 commit `cb09e58b9c261d099bb84f66ae710c081c787f2e`）。
 - 结论：**阶段性收口、有条件通过，不是原定所有目标全部达成**。零基重构、兼容性修复与 S4 默认行为变更已实现并上线；按用户签核口径（S1 放宽 LOC、S2 性能指标尽力即可、S4 接受三项默认行为变更）交付。原定「砍 90% / ≤3,200 行」和「100× 锚点」并未全部实现：当前总量 19,551 行，比实测旧基线 11,769 行增加 7,782 行（+66.12%）；P-12 构造次数 50→1 只有 50×，性能夹具也有口径差距。事实均保留在下文。
 
 2026-12-24 补充：用户于 12:28 CST 签核 S4，接受 `/api/models` 统一错误信封、`BANANA_TIMEOUT_MS` 未设时用平台预算（Node 55s / Workers 95s）、ColorPicker→原生 ColorField。S4 不含 S8/S9。独立复审（T24a/T33b/T38/T39/T40/T41）结果与处置见 §8。
 
-## 1. 命令与结果（2026-12-24 复审修复工作树；提交 `@BASELINE@`）
+## 1. 命令与结果（2026-12-24 复审修复工作树；提交 `8ee5f5091f98a6f9879ea218aad4baf8ba0c6e5c`）
 
 | 命令 / 检查 | 退出码 | 结果 / 说明 |
 | --- | --- | --- |
-| `npm run check` | 0 | 2026-12-24 13:30–13:33 在独立复审修复工作树上复跑通过（随后提交 `@BASELINE@`）：lint + typecheck + test:coverage + loc:gate；**73 test files / 1294 tests**；coverage 92.55% statements / 87.73% branch / 92.78% functions / 95.04% lines；`loc:gate` 通过；全量 172.56s。 |
+| `npm run check` | 0 | 2026-12-24 13:30–13:33 在独立复审修复工作树上复跑通过（随后提交 `8ee5f5091f98a6f9879ea218aad4baf8ba0c6e5c`）：lint + typecheck + test:coverage + loc:gate；**73 test files / 1294 tests**；coverage 92.55% statements / 87.73% branch / 92.78% functions / 95.04% lines；`loc:gate` 通过；全量 172.56s。 |
 | `npx vitest run tests/traceability.test.ts` | 0 | 4 passed；§6 的 137 个 Bug ID 与 P-01..P-12 全部被测试标题 `[ID]` 引用（0 缺失），§5 的 32 个测试路径均存在。 |
 | `npm run loc:gate` | 0 | 92 files / **19,551 code 行**（预算 19,555）；最大 `lib/client/engine.ts` 1,773（上限 1,775）；余量与模块数见 §3。 |
 | `npm run build` | 0 | 2026-12-24 复审修复后本机重跑通过（用于 E2E）；53b 的 CI run `51380183162` check job 也通过，本轮新 CI 待返回。 |
@@ -24,7 +24,7 @@
 
 CI 的 check job 实际顺序：`npm ci` → `npm run check` → `npm run build` → `npm run build:cf`；e2e 依赖 check，执行 `npm run build` → 缓存/安装 Playwright chromium → `npm run test:e2e`（本轮补了 `actions/cache@v4` 的 `~/.cache/ms-playwright` 缓存）。本地和历史记录中的 966cfec 数据仅作回归修复说明，不再作为最新数量。
 
-## 2. 覆盖率（2026-12-24 复审修复工作树 `@BASELINE@`；v8 插桩）
+## 2. 覆盖率（2026-12-24 复审修复工作树 `8ee5f5091f98a6f9879ea218aad4baf8ba0c6e5c`；v8 插桩）
 
 | 范围 | lines | branches | functions | statements | 结果 |
 | --- | --- | --- | --- | --- | --- |
@@ -119,6 +119,6 @@ CI 的 check job 实际顺序：`npm ci` → `npm run check` → `npm run build`
 
 ## 11. 独立复审修复的提交、CI 与合入（2026-12-24）
 
-- 复审修复提交：`@BASELINE@`。提交后 `npm run check`（73 test files / 1294 tests）与 `npm run test:e2e`（23 passed）通过；`npm run build` 通过。
-- 本轮新 CI：**待回填**。
+- 复审修复提交：`8ee5f5091f98a6f9879ea218aad4baf8ba0c6e5c`（代码/测试/文档）；随后文档提交 `30ad01dc6279439f1ad4c01f4ecb79155d220f0f` 填回提交哈希与 Task 41 结论。提交后 `npm run check`（73 test files / 1294 tests）与 `npm run test:e2e`（23 passed）通过；`npm run build` 通过。
+- 本轮新 CI（head 30ad01d）：CI run `51521745392` success（check + e2e；e2e 已实际走 Playwright 浏览器缓存）；Android APK run `51521745409` success（PR 触发的 Debug 构建，另一个 `51521737133` 也 success）。
 - PR #1：**待回填**；main：**待回填**。
