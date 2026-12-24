@@ -129,7 +129,7 @@ describe('[DATA-21] result grouping through ResultGrid', () => {
     expect(mainImageLabels()).toEqual(['查看图片 1：single', '查看图片 2：layer-1']);
   });
 
-  it('[EDIT-21] layer-group cards hide single-image edits and download or save the whole group from the menu', async () => {
+  it('[EDIT-21] collapsed layer-group cover hides single-image edits and its menu downloads or saves the whole group', async () => {
     const calls = {
       ...actions(),
       editGateFor: () => 'ready' as const,
@@ -154,6 +154,27 @@ describe('[DATA-21] result grouping through ResultGrid', () => {
     expect(screen.queryByRole('button', { name: '保存到相册' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '保存本组' }));
     expect(calls.onSaveAll).toHaveBeenCalledWith([layer1, layer2]);
+  });
+
+  it('[EDIT-22] expanded layer cards restore normal single-image edits and download', () => {
+    const calls = {
+      ...actions(),
+      editGateFor: () => 'ready' as const,
+      onRepaint: vi.fn(), onRecolor: vi.fn(), onLayer: vi.fn(), onUpscale: vi.fn(),
+    };
+    const layer1 = makeResult('layer-1', { prompt: 'layer-1', groupKey: 'layer-group', groupLabel: '分层 · 2 张' });
+    const layer2 = makeResult('layer-2', { prompt: 'layer-2', groupKey: 'layer-group', groupLabel: '分层 · 2 张' });
+    render(<ResultGrid results={[layer1, layer2]} hasRunning={false} appMode={false} actions={calls} />);
+    fireEvent.click(screen.getByRole('button', { name: '展开 2' }));
+    const firstCard = screen.getAllByRole('button', { name: /^查看图片/ })[0].closest('[data-result-id]') as HTMLElement;
+    fireEvent.click(within(firstCard).getByRole('button', { name: '图片操作' }));
+    for (const name of [/局部重绘/, /指定色值换色/, /对这张图分层/, /^4K 重绘/]) {
+      expect(screen.getByRole('button', { name })).toBeTruthy();
+    }
+    expect(screen.queryByRole('button', { name: '下载本组' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '下载' }));
+    expect(calls.onDownload).toHaveBeenCalledWith(layer1);
+    expect(calls.onDownloadAll).not.toHaveBeenCalled();
   });
 
   it('groups 10k results in linear time without quadratic index scans', () => {

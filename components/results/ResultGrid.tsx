@@ -185,7 +185,6 @@ function ResultGridImpl({ results, hasRunning, appMode, actions }: ResultGridPro
                       {...shared}
                       editGate={actions.editGateFor?.(result)}
                       onShowLog={actions.showLogFor?.(result) === false ? undefined : actions.onShowLog}
-                      groupAction={groupAction}
                       coverAction={index === 0 ? (
                         <LayerGroupToggle expanded count={group.items.length} onToggle={() => toggleGroup(group.key)} />
                       ) : undefined}

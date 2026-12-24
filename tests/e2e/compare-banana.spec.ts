@@ -173,10 +173,6 @@ test("banana generation-time layers use the selected 3 count and group the retur
   const firstLayer = group.locator("[data-result-id]").first();
   await expect(group.getByRole("button", { name: /下载本组：/ })).toHaveCount(0);
   await expect(firstLayer.getByRole("button", { name: "展开 3" })).toBeVisible();
-  await firstLayer.getByRole("button", { name: "展开 3" }).click();
-  await expect(firstLayer.getByRole("button", { name: "收起" })).toHaveAttribute("aria-expanded", "true");
-  await expect(group.locator("[data-result-id]")).toHaveCount(3);
-  await expect(page.locator("[data-result-id]")).toHaveCount(4);
   const downloads: Download[] = [];
   page.on("download", (download) => downloads.push(download));
   await firstLayer.getByRole("button", { name: "图片操作" }).click();
@@ -194,10 +190,24 @@ test("banana generation-time layers use the selected 3 count and group the retur
   expect(Object.keys(groupEntries)).toHaveLength(3);
   expect(Object.keys(groupEntries).every((name) => name.endsWith(".png"))).toBe(true);
   await expect(page.getByText("已打包下载 3 张")).toBeVisible();
-  await page.getByRole("button", { name: "全部下载" }).click();
+  await firstLayer.getByRole("button", { name: "展开 3" }).click();
+  await expect(firstLayer.getByRole("button", { name: "收起" })).toHaveAttribute("aria-expanded", "true");
+  await expect(group.locator("[data-result-id]")).toHaveCount(3);
+  await expect(page.locator("[data-result-id]")).toHaveCount(4);
+  await firstLayer.getByRole("button", { name: "图片操作" }).click();
+  await expect(dialog).toBeVisible();
+  for (const name of [/局部重绘/, /指定色值换色/, /对这张图分层/, /^4K 重绘/]) {
+    await expect(dialog.getByRole("button", { name })).toBeVisible();
+  }
+  await expect(dialog.getByRole("button", { name: "下载本组" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "下载", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
   await expect.poll(() => downloads.length).toBe(2);
-  expect(downloads[1].suggestedFilename()).toMatch(/^ai-images-4-\d{8}-\d{6}\.zip$/);
-  const allEntries = unzipSync(new Uint8Array(await readFile(await downloads[1].path())));
+  expect(downloads[1].suggestedFilename()).toMatch(/\.png$/);
+  await page.getByRole("button", { name: "全部下载" }).click();
+  await expect.poll(() => downloads.length).toBe(3);
+  expect(downloads[2].suggestedFilename()).toMatch(/^ai-images-4-\d{8}-\d{6}\.zip$/);
+  const allEntries = unzipSync(new Uint8Array(await readFile(await downloads[2].path())));
   expect(Object.keys(allEntries)).toHaveLength(4);
   await expect(page.getByText("已打包下载 4 张")).toBeVisible();
   await firstLayer.getByRole("button", { name: "收起" }).click();
