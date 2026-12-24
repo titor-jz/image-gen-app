@@ -47,7 +47,7 @@ npm run lint            # ESLint flat config
 npm run typecheck       # tsc --noEmit
 npm run test            # Vitest 单元 / 集成测试（tests/**）
 npm run test:coverage   # 覆盖率
-npm run test:e2e        # Playwright 端到端（需要先 npx playwright install chromium）
+npm run test:e2e        # Playwright 端到端（先 npm run build，再 npx playwright install chromium）
 npm run loc             # 行数统计
 npm run loc:gate        # 行数预算门禁；不得为通过而删功能或放宽预算
 npm run perf            # 性能探测

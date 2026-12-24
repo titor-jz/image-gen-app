@@ -66,11 +66,31 @@ describe('FadeInImage', () => {
 
   it('[UI-17] FadeInImage ignores a late error from the previous src', () => {
     const { rerender } = render(<FadeInImage src='blob:a' alt='图' />);
-    const stale = screen.getByRole('img', { name: '图' });
     rerender(<FadeInImage src='blob:b' alt='图' />);
-    fireEvent.error(stale);
+    const current = screen.getByRole('img', { name: '图' });
+    // 模拟旧 src 的迟到 error：DOM src 已不是当前 src，事件必须被忽略。
+    current.setAttribute('src', 'blob:a');
+    fireEvent.error(current);
     expect(screen.queryByRole('img', { name: /加载失败/ })).toBeNull();
-    expect(screen.getByRole('img', { name: '图' }).getAttribute('loading')).toBe('lazy');
+    expect(current.getAttribute('class')).toContain('opacity-0');
+    current.setAttribute('src', 'blob:b');
+    fireEvent.load(current);
+    expect(current.getAttribute('class')).toContain('opacity-100');
+  });
+
+  it('[UI-17] FadeInImage ignores a late load from the previous src', () => {
+    const onNatural = vi.fn();
+    const onRatio = vi.fn();
+    const { rerender } = render(
+      <FadeInImage src='blob:a' alt='图' onNatural={onNatural} onRatio={onRatio} />
+    );
+    rerender(<FadeInImage src='blob:b' alt='图' onNatural={onNatural} onRatio={onRatio} />);
+    const current = screen.getByRole('img', { name: '图' });
+    current.setAttribute('src', 'blob:a');
+    fireEvent.load(current);
+    expect(current.getAttribute('class')).toContain('opacity-0');
+    expect(onNatural).not.toHaveBeenCalled();
+    expect(onRatio).not.toHaveBeenCalled();
   });
 
   it('[UI-17] FadeInImage fades on load and reports natural dimensions', () => {

@@ -36,7 +36,12 @@ test("async generation completes, persists to history and restores params after 
 
   await seedApp(page, { profile: { baseUrl: `${upstream.baseUrl}/v1` } });
   const prompt = "中式山水，云雾缭绕的清晨";
-  await generateAndWait(page, prompt, 1);
+  await page.getByLabel("提示词").fill(prompt);
+  await page.getByRole("button", { name: "生成", exact: true }).click();
+  const activeTask = page.locator("[data-task-id]").first();
+  await expect(activeTask).toBeVisible();
+  await expect(activeTask.getByRole("progressbar")).toBeVisible();
+  await expect(page.locator("[data-result-id]")).toHaveCount(1, { timeout: 30_000 });
 
   await expect(page.locator('[role="alert"]:has-text("提示：")')).toHaveCount(0);
   await expect(page.locator("[data-result-id]").first()).toBeVisible();
@@ -62,6 +67,13 @@ test("async generation completes, persists to history and restores params after 
   await row.click();
   await expect(page.getByLabel("提示词")).toHaveValue(prompt);
   await expect(page.locator("[data-result-id]")).toHaveCount(1);
+  const current = page.getByLabel("当前参数");
+  await expect(current).toContainText("模型 gpt-image-2");
+  await expect(current).toContainText("自动");
+  await expect(current).toContainText("1K");
+  const restoredImage = page.locator("[data-result-id] img").first();
+  await expect(restoredImage).toBeVisible();
+  await expect.poll(() => restoredImage.evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
 });
 
 test("falls back to sync generation over NDJSON when the async endpoint is missing", async ({ page }) => {
@@ -120,6 +132,8 @@ test("recovers an in-flight async task after reload and clears in_flight when do
 
   await page.reload();
   await expect(page.getByText(/已恢复 1 个生成中的任务/)).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator("[data-task-id]")).toHaveCount(1);
+  await expect(page.locator("[data-task-id]").getByRole("progressbar")).toBeVisible();
   await expect(page.locator("[data-result-id]")).toHaveCount(0);
   expect(upstream.requests.filter((request) => request.url.startsWith("/v1/images/generations/async")).length).toBe(1);
 
@@ -128,8 +142,8 @@ test("recovers an in-flight async task after reload and clears in_flight when do
   expect(upstream.requests.filter((request) => request.url.startsWith("/v1/images/generations/async")).length).toBe(1);
 
   await expect.poll(async () => {
-    const entries = (await readIndexedDb(page, "image-gen-db", "in_flight")) as Array<{ status?: string }>;
-    return entries.filter((entry) => entry.status === "pending" || entry.status === "polling").length;
+    const entries = (await readIndexedDb(page, "image-gen-db-v5", "in_flight")) as unknown[];
+    return entries.length;
   }, { timeout: 15_000 }).toBe(0);
 
   await openHistory(page);

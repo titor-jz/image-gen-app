@@ -42,6 +42,21 @@ vi.mock("@/lib/client/capabilities", async (importOriginal) => {
   };
 });
 
+const resultGridRenders = vi.hoisted(() => ({ count: 0 }));
+vi.mock("@/components/results/ResultGrid", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/components/results/ResultGrid")>();
+  const ReactModule = await import("react");
+  return {
+    ...actual,
+    ResultGrid: ReactModule.memo(function CountingResultGrid(
+      props: Parameters<typeof actual.ResultGrid>[0],
+    ) {
+      resultGridRenders.count += 1;
+      return ReactModule.createElement(actual.ResultGrid, props);
+    }),
+  };
+});
+
 const overlayProps = vi.hoisted(() => ({ current: null as null | Record<string, unknown> }));
 vi.mock("@/components/app/StudioOverlays", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/components/app/StudioOverlays")>();
@@ -174,6 +189,7 @@ function ReadyProbe() {
 
 beforeEach(() => {
   resetStoresForTests();
+  resultGridRenders.count = 0;
   vi.clearAllMocks();
   toastMock.error.mockReset();
   toastMock.info.mockReset();
@@ -655,6 +671,33 @@ describe("[ENG-06] ComposerPanel generate", () => {
       toastMock.success.mock.calls.some((call) => String(call[0]).includes("该节点最高可用"))
     ).toBe(false);
     expect(screen.getByRole("button", { name: "探测档位" })).toBeTruthy();
+  });
+});
+
+describe("[UI-31][P-04] prompt typing leaves the result grid alone", () => {
+  it("does not re-render ResultGrid while typing into the prompt", async () => {
+    useConfigStore.setState({
+      profiles: [profile("a", { name: "节点 A" })],
+      activeId: "a",
+      catalog: [{ modelId: "gpt-image-2", name: "GPT Image 2", nodes: [{ nodeId: "a", nodeName: "节点 A" }] }],
+      catalogLoading: false,
+    });
+    useSettingsStore.setState({ prompt: "画", model: "gpt-image-2", mode: "standard" });
+    useTaskStore.setState({
+      results: [{ ...meta("r1"), blob: new Blob(["img"], { type: "image/png" }) }],
+    });
+    const { runtime } = makeRuntime();
+    render(
+      <EngineProvider runtime={runtime}>
+        <StudioPage />
+      </EngineProvider>
+    );
+    const editor = await screen.findByRole("combobox", { name: "提示词" });
+    expect(resultGridRenders.count).toBeGreaterThan(0);
+    const before = resultGridRenders.count;
+    fireEvent.change(editor, { target: { value: "画一只猫" } });
+    fireEvent.change(editor, { target: { value: "画一只橘猫" } });
+    expect(resultGridRenders.count).toBe(before);
   });
 });
 

@@ -1300,4 +1300,41 @@ describe("T24 capability integration", () => {
     expect(metaOf(asForm(posts[0])).asyncMode).toBe("skip");
     expect(metaOf(asForm(posts[1])).asyncMode).toBe("auto");
   });
+
+  it("[ENG-12] malformed sync responses do not poison async capability; the next request still probes", async () => {
+    const failures = [
+      { name: "error frame", response: () => ndjsonResponse([{ type: "error", error: { code: "TASK_FAILED", details: "同步失败" } }]) },
+      { name: "empty result images", response: () => ndjsonResponse([{ type: "result", images: [] }]) },
+      { name: "bad JSON line", response: () => streamResponse(["not-json\n"]) },
+    ];
+    for (const failure of failures) {
+      const h = await startHarness();
+      h.http.on("POST", "/api/generate", failure.response);
+      await h.engine.generate(makeRequest({ prompt: `坏流 ${failure.name}` }));
+      expect(h.engine.getState().tasks.at(-1)?.status, failure.name).toBe("failed");
+      const key = await baseKeyOf();
+      expect(readAsyncCapability(h.storage, key, h.now()), failure.name).toBeNull();
+      h.http.on("POST", "/api/generate", () => ndjsonResponse([resultFrame()]));
+      await h.engine.generate(makeRequest({ prompt: `重试 ${failure.name}` }));
+      const posts = h.http.calls.filter((call) => call.method === "POST" && call.path === "/api/generate");
+      expect(posts, failure.name).toHaveLength(2);
+      expect(metaOf(asForm(posts[1])).asyncMode, failure.name).toBe("auto");
+    }
+
+    const interrupted = await startHarness();
+    const stream = controlledStream();
+    interrupted.http.on("POST", "/api/generate", () => stream.response);
+    const generating = interrupted.engine.generate(makeRequest({ prompt: "流中断" }));
+    await waitFor(() => interrupted.http.count("POST", "/api/generate") === 1);
+    stream.push(JSON.stringify(heartbeatFrame()) + "\n");
+    await settle();
+    stream.error(new Error("socket closed"));
+    await generating;
+    expect(interrupted.engine.getState().tasks.at(-1)?.status).toBe("failed");
+    expect(readAsyncCapability(interrupted.storage, await baseKeyOf(), interrupted.now())).toBeNull();
+    interrupted.http.on("POST", "/api/generate", () => ndjsonResponse([resultFrame()]));
+    await interrupted.engine.generate(makeRequest({ prompt: "中断后重试" }));
+    const retryPosts = interrupted.http.calls.filter((call) => call.method === "POST" && call.path === "/api/generate");
+    expect(metaOf(asForm(retryPosts.at(-1)!)).asyncMode).toBe("auto");
+  });
 });

@@ -1,6 +1,6 @@
 # 性能验收报告（2026-12-15 zero-based redesign）
 
-生成时间：2026-12-23（Asia/Shanghai；final.json 测于 2026-12-22T15:57:20Z @ `efc2c5f`）。数值全部来自实测文件；P-04/P-05 测量方法在终测前改为每样本 3 次重复取最小值以过滤宿主机调度/GC 抖动，阈值仍为严格的 4 ms（见下文“复现”）。
+生成时间：2026-12-23；2026-12-24 复核状态（Asia/Shanghai）。数值仍来自 `docs/reports/perf/final.json`（测于 2026-12-22T15:57:20Z @ `efc2c5f`），**未在最新提交 `@BASELINE@` 重跑**。P-04/P-05 测量方法在终测前改为每样本 3 次重复取最小值以过滤宿主机调度/GC 抖动，阈值仍为严格的 4 ms（见下文“复现”）。
 
 ## 环境与夹具
 
@@ -59,3 +59,4 @@ npm run perf:ci     # 仅校验 docs/reports/perf/final.json 与旧基线
 - 旧基线复现入口：`tools/perf/old/measure-old.mjs`（历史脚本，对应旧应用快照）。
 - 新测量脚本：`tools/perf/measure-new.mjs`；每个 P 指标由对应测试用 `tests/helpers/perf-report.ts` 的 `reportPerf()` 输出 `PERF-METRIC` JSON，脚本串行执行并汇总。
 - 本次 `npm run perf:ci` 输出：`perf:ci PASS (12 metrics, thresholds from Spec §7.2)`。
+- 2026-12-24 状态：用户 2026-12-23 已按 S2 签核「各项指标尽力了即可」，接受 12/12 SLO；P-12 仅 50×、夹具/口径差距与「未在 53b 重跑」都保留在案。最终验收报告为 `docs/reports/acceptance-2026-12-15.md`。

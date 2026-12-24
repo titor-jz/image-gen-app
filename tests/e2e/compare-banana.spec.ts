@@ -67,10 +67,22 @@ test("model compare renders two results under a compare group banner", async ({ 
 test("banana SVG layering returns PNG + SVG group, badges and layer panel controls", async ({ page }) => {
   const png = pngBytes(64, 64);
   const svg = svgText();
-  upstream.setRoute("/v1beta/models/gemini-nano-banana-3:generateContent", bananaResponse([
-    { mimeType: "image/png", data: png.toString("base64") },
-    { mimeType: "image/svg+xml", data: Buffer.from(svg, "utf8").toString("base64") },
-  ]));
+  upstream.setRoute("/v1beta/models/gemini-nano-banana-3:generateContent", (req, res) => {
+    const body = JSON.parse(new TextDecoder().decode(req.body)) as {
+      generationConfig?: { imageConfig?: { task?: string; imageSize?: string; background?: string } };
+    };
+    const imageConfig = body.generationConfig?.imageConfig ?? {};
+    const reply = bananaResponse(
+      imageConfig.task === "SVG_LAYERING"
+        ? [
+            { mimeType: "image/png", data: png.toString("base64") },
+            { mimeType: "image/svg+xml", data: Buffer.from(svg, "utf8").toString("base64") },
+          ]
+        : [{ mimeType: "image/png", data: png.toString("base64") }]
+    );
+    res.writeHead(reply.status, reply.headers);
+    res.end(reply.body);
+  });
   await seedApp(page, {
     profile: { baseUrl: `${upstream.baseUrl}/v1` },
     settings: { defaultModel: "gemini-nano-banana-3", mode: "banana" },
@@ -79,6 +91,14 @@ test("banana SVG layering returns PNG + SVG group, badges and layer panel contro
   await svgSwitch.click();
   await expect(svgSwitch).toHaveAttribute("aria-checked", "true");
   await generateAndWait(page, "一枚矢量徽章", 2);
+  const svgRequest = upstream.requests.find((r) => r.url.includes("gemini-nano-banana-3:generateContent"));
+  expect(svgRequest).toBeTruthy();
+  const svgBody = JSON.parse(new TextDecoder().decode(svgRequest!.body)) as {
+    generationConfig?: { imageConfig?: { task?: string; imageSize?: string; background?: string } };
+  };
+  expect(svgBody.generationConfig?.imageConfig?.task).toBe("SVG_LAYERING");
+  expect(svgBody.generationConfig?.imageConfig?.imageSize).toBe("1K");
+  expect(svgBody.generationConfig?.imageConfig?.background).toBeUndefined();
   await expect(page.getByText("SVG 图层 · 矢量 + 预览")).toBeVisible();
   await expect(page.locator("[data-result-id]").getByText("SVG", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: /查看图片 2：/ }).click();
@@ -193,10 +213,13 @@ test("banana region repaint sends MASK inlineData and cancelling a stroke disabl
   await page.locator("[data-result-id]").first().getByRole("button", { name: "局部重绘" }).click();
   const dialog2 = page.getByRole("dialog", { name: "局部重绘" });
   const canvas2 = dialog2.locator("canvas");
+  await dialog2.getByLabel("这块要改成什么").fill("把背景换成浅蓝色");
+  await expect(dialog2.getByRole("button", { name: "开始重绘" })).toBeDisabled();
   const box2 = await canvas2.boundingBox();
   await page.mouse.move(box2!.x + 40, box2!.y + 40);
   await page.mouse.down();
   await page.mouse.move(box2!.x + 80, box2!.y + 60, { steps: 2 });
+  await expect(dialog2.getByRole("button", { name: "开始重绘" })).toBeEnabled();
   await canvas2.dispatchEvent("pointercancel", { pointerId: 1 });
   await page.mouse.up();
   await expect(dialog2.getByRole("button", { name: "开始重绘" })).toBeDisabled();
@@ -229,14 +252,31 @@ test("banana probe page runs one request per double click and copies the report"
   const step2 = page.getByRole("button", { name: /② 基础生图/ });
   await step2.click();
   await step2.dispatchEvent("click");
-  await expect(page.getByRole("button", { name: "复制报告" })).toBeVisible({ timeout: 10_000 });
-  expect(requests).toHaveLength(1);
+  await expect.poll(() => requests.length).toBe(1);
+  await expect(step2).toBeEnabled({ timeout: 10_000 });
   expect(requests[0].step).toBe("image");
   expect(requests[0].model).toBe("gemini-nano-banana-3");
+  const rest: Array<[RegExp, string]> = [
+    [/① 列模型/, "models"],
+    [/③ 透明背景/, "transparent"],
+    [/④ Chat 通道/, "chat"],
+    [/⑤ Gemini 原生/, "gemini"],
+  ];
+  let expected = 1;
+  for (const [name, step] of rest) {
+    const button = page.getByRole("button", { name });
+    await button.click();
+    expected += 1;
+    await expect.poll(() => requests.length).toBe(expected);
+    await expect(button).toBeEnabled({ timeout: 10_000 });
+    expect(requests.at(-1)?.step).toBe(step);
+  }
+  expect(requests.map((r) => r.step)).toEqual(["image", "models", "transparent", "chat", "gemini"]);
+  await expect(page.getByRole("heading", { level: 2 })).toHaveCount(5);
   await page.getByRole("button", { name: "复制报告" }).click();
   await expect(page.getByRole("button", { name: "复制报告" })).toHaveAttribute("data-copied", "true");
   await expect(page.getByText("已复制")).toBeAttached();
   copied = await page.evaluate(() => (window as unknown as { __copied?: string }).__copied ?? "");
-  expect(copied).toContain("\"image\"");
+  for (const step of ["image", "models", "transparent", "chat", "gemini"]) expect(copied).toContain(`"${step}"`);
   expect(copied).toContain("\"model\": \"gemini-nano-banana-3\"");
 });

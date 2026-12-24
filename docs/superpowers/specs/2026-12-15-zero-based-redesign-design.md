@@ -1,9 +1,10 @@
 # AI Image Gen 零基重设计 Spec
 
 - 日期：2026-12-15
-- 状态：待用户评审（未实现）
+- 状态：已实现并上线（2026-12-24 阶段性收口）；有用户签核的豁免与残余项，最终事实见 `docs/reports/acceptance-2026-12-15.md`
 - 基线：仓库 `dev` 分支 `2d02c80` + 当前未提交的香蕉模式/查看器改动（工作树 12 个已改文件 + 香蕉/局部重绘等未跟踪源码）。所有基线数字都来自该工作树，而不是 HEAD。
 - 关联计划：`docs/superpowers/plans/2026-12-15-zero-based-redesign.md`
+- 2026-12-23 入口变更：生产入口为 IP 直连 HTTPS `https://117.72.16.110:8443`；本文涉及旧域名 `ineedjz.us.ci` 的句子均为历史目标，已由当前 IP HTTPS 入口取代（见 RUNBOOK / acceptance）。
 
 > 本 Spec 是“抛开时间与资源限制、重新设计整套项目”的完整设计契约。实现必须按本 Spec + TDD 计划推进；任何与硬不变量的偏离都需要先改 Spec 并经用户确认。
 
@@ -23,7 +24,7 @@
 - 明确排除：模型生成墙钟时间、上游首字节、用户网络 RTT、首次加载的浏览器/框架基线。
 最终用基线脚本在同一台机器、同一夹具上测量并留存 JSON，不接受“体感更快”作为验收。
 
-**（B）90% 代码削减与“功能保留不变”直接冲突。** 基线非空非注释代码 11,319 行（§2）。砍 90% 意味着约 1,132 行要承载：10 个 API、标准+香蕉两条生成管线、4 档清晰度/画幅/格式、并发任务/对比/恢复、配置与多节点、余额/日志、IndexedDB 历史、SVG 图层查看器、4K 重绘/局部重绘、Android/Capacitor、PWA、可访问性、以及本 Spec 要求的测试接线。顶级工程师可以压掉的是重复、死代码、手写基础设施与无效抽象，**不是产品功能**。本 Spec 建议的硬目标是：
+**（B）90% 代码削减与“功能保留不变”直接冲突。** 基线最初估算为非空非注释代码 11,319 行（§2；2026-12-15 工具实测修正为 **11,769 行 / 88 文件**，见 §8.1）。砍 90% 意味着约 1,132 行要承载：10 个 API、标准+香蕉两条生成管线、4 档清晰度/画幅/格式、并发任务/对比/恢复、配置与多节点、余额/日志、IndexedDB 历史、SVG 图层查看器、4K 重绘/局部重绘、Android/Capacitor、PWA、可访问性、以及本 Spec 要求的测试接线。顶级工程师可以压掉的是重复、死代码、手写基础设施与无效抽象，**不是产品功能**。本 Spec 建议的硬目标是：
   - **产品运行时代码 ≤ 3,200 行**（较基线削减 ≥ 71.7%），拉伸目标 ≤ 2,800 行（削减 ≥ 75.3%）；
   - 计数规则与基线一致：只算 `app/`、`components/`、`hooks/`、`lib/` 下 `.ts/.tsx` 的非空非注释行，不含测试、脚本、CSS、配置、生成图标与 `docs/`；
   - 若用户在评审时坚持“必须 ≥90%”，则必须显式同意裁剪功能范围（候选：去掉香蕉模式高级能力/诊断页/局部重绘，或把界面收敛为单页命令式 UI）。本计划默认不裁剪任何用户功能；**3,200 行这一目标需要用户签核**。
@@ -470,7 +471,7 @@ export function runBananaGeneration(input: GenerateInput, ctx: GenerationContext
 ### 6.5 项目工程 / 平台 / 运维
 
 - **PRJ-01 (P0)** 无自动化测试/CI：`tsc`/lint 未在 CI 跑；`.github/workflows/android-apk.yml` 仅 workflow_dispatch 且只构建 APK；`.gitignore` 的 `test-*.js/json/generate-*.js` 规则会隐藏真测试 → vitest/Playwright + CI（lint/typecheck/test/build）+ `.gitignore` 修正（§4.4/§9）。
-- **PRJ-02 (P0)** `cap-www/index.html` 离线重试跳到错误域名 `image-gen-app-rho.vercel.app`（应为 `ineedjz.us.ci`），Android 内置副本同步错误 → 修正源与生成流程（§4.3.4）。
+- **PRJ-02 (P0)** `cap-www/index.html` 离线重试跳到错误域名 `image-gen-app-rho.vercel.app`（应为 `ineedjz.us.ci`；旧域名目标，2026-12-23 起已改 IP HTTPS `https://117.72.16.110:8443`），Android 内置副本同步错误 → 修正源与生成流程（§4.3.4）。
 - **PRJ-03 (P0)** `android/app/src/main/AndroidManifest.xml` `allowBackup=true` 可备份 localStorage（含 API Key/访问令牌）→ 设 `allowBackup=false`/备份规则排除 WebView 数据（§4.3.4/§10）。
 - **PRJ-04 (P1)** `public/apk/app-release.apk`（4.16MB）被仓库跟踪且未被引用；188 个未跟踪文件约 99MB（`design-demos/` 90MB、`archify`、`shots-tmp`、临时图）；`.cf-browser-profile` 296MB 已忽略但含登录态严禁提交；工作树脏（12 改 +1366/-107 香蕉未提交）→ 先提交/备份当前工作，重设计分支隔离；清理不必要资产（§11）。
 - **PRJ-05 (P1)** 文档漂移：`docs/archify` 仍写 60s 缓存、`/api/balance`、Electron；README env 列表缺 `OPENAI_*` 与 `BANANA_TIMEOUT_MS`；本地 `.env` 的 `IMAGE_GEN_*` 全未使用；`docs/review-2026-09/REVIEW.md` 的 A-6/A-7/A-10/A-11/S-* 问题在重设计中逐项关闭 → 重写文档/README/环境变量表并保留历史决策（§11）。
@@ -613,7 +614,7 @@ export function runBananaGeneration(input: GenerateInput, ctx: GenerationContext
 - 上游响应：限制最大读取字节（默认 16MB，`HttpTooLarge`）；`sniffImageMime` 严格识别（BOM/空白后的 SVG、PNG 完整签名、JPEG、GIF87a/89a、WebP `RIFF....WEBP`），不信任上游 `Content-Type`；`/content` 先嗅探 512B 定 MIME，加 `X-Content-Type-Options: nosniff`、`Cache-Control: private`，流式转发并在超限时中止；JSON 非对象/null → 契约错误而非 500。
 - SVG：客户端解析一次并缓存；只以 `<img>`/离线 Blob 渲染**消毒后**的 SVG；消毒删除 `script`、`foreignObject`、`on*` 事件属性、`javascript:` 协议、所有外部 http(s)/协议相对 `href`/`src`/`url()`，拒绝 `<!DOCTYPE`/实体声明；导出与下载都走消毒版本；解析失败给出明确 toast；图层上限 40 显式报错不截断。
 - 安全响应头（`next.config.ts` 的 headers 应用于页面与 API）：`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: strict-origin-when-cross-origin`、`Permissions-Policy: camera=(), microphone=(), geolocation=()`、`Content-Security-Policy` 至少含 `frame-ancestors 'none'; base-uri 'self'; object-src 'none'`。除静态主题脚本外不使用 `dangerouslySetInnerHTML` 渲染外部数据。
-- Android：`android:allowBackup="false"`（并配置 dataExtractionRules/fullBackupContent 排除 WebView 数据）；release 禁止明文流量（现有 HTTPS 部署）；离线页重试域名修正为 `https://ineedjz.us.ci` 并与 `capacitor.config.ts` 一致；不提交密钥或 `.cf-browser-profile`。
+- Android：`android:allowBackup="false"`（并配置 dataExtractionRules/fullBackupContent 排除 WebView 数据）；release 禁止明文流量（现有 HTTPS 部署）；离线页重试域名修正为 `https://ineedjz.us.ci` 并与 `capacitor.config.ts` 一致（旧域名目标，2026-12-23 起已改 IP HTTPS `https://117.72.16.110:8443`）；不提交密钥或 `.cf-browser-profile`。
 - 隐私：不引入分析/遥测/Cookie；服务端零存储；清理历史时同事务删除 images/thumbs；数据只会发往用户配置的生图/优化节点、中转站（日志与余额）以及需要时的 `OPENAI_*` 服务端目标；README 用一张数据流图标明。
 
 ### 10.4 依赖与供应链
@@ -649,9 +650,9 @@ export function runBananaGeneration(input: GenerateInput, ctx: GenerationContext
 | 编号 | 事项 | 默认方案 | 需用户确认/影响 |
 |---|---|---|---|
 | S1 | 90% 代码削减与功能保留冲突 | 硬目标 ≤3,200 行（-71.7%），拉伸 2,800；**功能保留是更高优先级的硬约束，若功能全部保留后仍超行数，放宽行数而不是删功能** | **2026-12-23 已签核：放宽至实测实际规模 19,555 行**（按 `f249dad` 刷新，见 §8.2 注）；不裁剪 §5 功能 |
-| S2 | “100 倍”只限应用自有开销，且仅 P 表 100× 锚点按比值判定，其余守绝对 SLO | 按 §7 口径验收 | **必须签核**；模型推理耗时不计入 |
+| S2 | “100 倍”只限应用自有开销，且仅 P 表 100× 锚点按比值判定，其余守绝对 SLO | 按 §7 口径验收 | **2026-12-23 已签核：各项指标尽力即可；接受 P-01..P-12 SLO 全过，P-12 的 50× 与夹具差距记录在案**；模型推理耗时不计入 |
 | S3 | 真实上游行为与画面正确性无法只靠 mock 证明 | 发布前用真实 Key 手工 smoke（L7） | 需要用户 Key 与少量费用；上游已知限制（mask、部分透明/动图支持）不承诺修复 |
-| S4 | 基线功能与显式行为变更 | WIP（香蕉/局部重绘/查看器/ColorPicker 等）全部算现有功能；`/api/models` 改为错误信封；`BANANA_TIMEOUT_MS` 默认改为平台预算；ColorPicker→原生 ColorField | **必须签核**；若某项变更不接受，先在评审中改 spec |
+| S4 | 基线功能与显式行为变更 | WIP（香蕉/局部重绘/查看器/ColorPicker 等）全部算现有功能；`/api/models` 改为错误信封；`BANANA_TIMEOUT_MS` 默认改为平台预算；ColorPicker→原生 ColorField | **2026-12-24 已签核：全部接受**（三项默认行为变更） |
 | S5 | Workers 运行时无法做 DNS 解析/pin，undici 不可用 | 仅词法 guard + 平台 fetch；README 披露残余风险 | 接受文档化风险；Node/Vercel 做完整 DNS 校验 |
 | S6 | v5 迁移采用移动语义以控制配额 | 已迁移记录从旧库删除；回滚版本看不到它们（仍在 v5） | 接受则回滚不丢“新库数据”但旧库记录减少；若要求完全双份需更多磁盘配额 |
 | S7 | 工具链升级：Node ≥22.19、新增 zod/zustand/react-virtual/vitest/playwright/testing-library/fake-indexeddb | 接受并在 README/.nvmrc 声明 | 影响本地与 CI 环境；本机 Node 22.21.1 已满足 |
@@ -662,6 +663,8 @@ export function runBananaGeneration(input: GenerateInput, ctx: GenerationContext
 无未决的技术设计问题；上述默认方案若在评审中被否，先修订本 spec 再进入实现。
 
 ## 13. Definition of Done
+
+> **2026-12-24 状态**：代码已上线交付，S1/S2/S4 已签核，但未按原字面完成全部 DoD（例如 P-12 仅 50×，未达 100× 字面锚点）。下列复选框保留为原始清单，未逐项回填；验收结论、豁免与残余项以 `docs/reports/acceptance-2026-12-15.md` 为准。
 
 - [ ] 用户签核记录：S1/S2/S4 的最终选择写入验收报告。
 - [ ] §5 功能等价矩阵每一行都有通过的自动化测试（`tests/**` 路径存在且绿色）或 §9.4 手工 smoke 勾选记录。
@@ -674,7 +677,6 @@ export function runBananaGeneration(input: GenerateInput, ctx: GenerationContext
 - [ ] 真实上游 smoke：preview 环境 + 真实 Key 的 §9.4 清单完成并签名（含 Vercel；CF 与 Android 真机若环境可用则勾选并记录版本）；验收报告包含 commit、CI 链接、命令输出摘要、覆盖率/LOC/性能/可追溯性结果与 preview URL。
 - [ ] 文档与仓库：README、AGENTS、环境变量表（含 OPENAI_*、BANANA_TIMEOUT_MS、SSRF_ALLOW_LOOPBACK）、RUNBOOK（Turbopack dev 路由表坑）、旧计划/过期 archify 文档归档或标注、离线页域名修正；`.cf-browser-profile` 与演示资产未被提交/删除；无密钥进入 git 历史；`git status` 只剩预期改动。
 - [ ] 已知残余项（如 Workers DNS 限制、上游不尊重 mask）在 README/验收报告中显式列出并经用户接受；否则不得标记完成。
-
 
 
 

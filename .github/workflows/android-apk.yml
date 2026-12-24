@@ -9,6 +9,9 @@ on:
     paths:
       - "android/**"
       - "cap-www/**"
+      - "capacitor.config.ts"
+      - "assets/**"
+      - ".github/workflows/android-apk.yml"
       - "scripts/generate-cap-assets.js"
       - "package.json"
       - "package-lock.json"
@@ -16,6 +19,9 @@ on:
     paths:
       - "android/**"
       - "cap-www/**"
+      - "capacitor.config.ts"
+      - "assets/**"
+      - ".github/workflows/android-apk.yml"
       - "scripts/generate-cap-assets.js"
       - "package.json"
       - "package-lock.json"

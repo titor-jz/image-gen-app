@@ -160,9 +160,29 @@ test("viewer supports keyboard navigation and touch gestures with focus restore"
   await expect(opener).toBeFocused();
 });
 
-test("dark theme is applied on first load without errors", async ({ page }) => {
+test("dark theme is applied during first parse without errors", async ({ page }) => {
+  await page.addInitScript(() => {
+    const probe = { readyStateAtDark: null as string | null };
+    (window as unknown as { __themeProbe?: typeof probe }).__themeProbe = probe;
+    const check = () => {
+      if (probe.readyStateAtDark === null && document.documentElement?.classList.contains("dark")) {
+        probe.readyStateAtDark = document.readyState;
+      }
+    };
+    new MutationObserver(check).observe(document, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+    document.addEventListener("DOMContentLoaded", check);
+  });
   await seedApp(page, { profile: { baseUrl: `${upstream.baseUrl}/v1` }, theme: "dark" });
   await expect(page.locator("html")).toHaveClass(/dark/);
+  const probe = await page.evaluate(
+    () => (window as unknown as { __themeProbe?: { readyStateAtDark: string | null } }).__themeProbe
+  );
+  expect(probe?.readyStateAtDark).toBe("loading");
   const background = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   expect(background).not.toBe("rgb(255, 255, 255)");
 });

@@ -1279,7 +1279,9 @@ function buildEngine(deps: EngineDeps): Engine {
       }
       const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
       if (ctx.derived || contentType.includes("application/x-ndjson") || req?.mode === "banana") {
-        if (req?.mode === "standard") {
+        await consumeNdjson(taskId, ctx, res);
+        // 只有拿到有效结果才记住“同步回退”；坏流/error 帧/中断不能污染能力记忆。
+        if (req?.mode === "standard" && getTask(taskId)?.status === "success") {
           const still = getTask(taskId);
           if (still?.node) {
             const baseKey = await nodeCapabilityBaseKey(still.node as NodeRef);
@@ -1292,7 +1294,6 @@ function buildEngine(deps: EngineDeps): Engine {
             }
           }
         }
-        await consumeNdjson(taskId, ctx, res);
       } else {
         await consumeAsyncResponse(taskId, ctx, res);
       }

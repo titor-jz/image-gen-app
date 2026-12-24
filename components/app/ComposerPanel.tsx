@@ -100,9 +100,7 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
     () => resolveActiveRoute(profiles, catalog, activeId, effectiveModel),
     [profiles, catalog, activeId, effectiveModel],
   );
-  const routingHint = route?.routedFromNodeName
-    ? { fromNode: route.routedFromNodeName, toNode: route.nodeName }
-    : null;
+  const routingHint = useMemo(() => route?.routedFromNodeName ? { fromNode: route.routedFromNodeName, toNode: route.nodeName } : null, [route]);
 
   const models = useMemo<ModelItem[]>(
     () =>
