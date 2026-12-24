@@ -131,12 +131,10 @@ export function ResultPanel({ runtime }: { runtime: BrowserRuntime }) {
   }, []);
 
   const onLayer = useCallback(
-    async (id: string, count: 2 | 3 | 4 | 5) => {
-      try {
-        await runtime.engine!.layerResult(id, count);
-      } catch (error) {
+    (id: string, count: 2 | 3 | 4 | 5) => {
+      void runtime.engine!.layerResult(id, count).catch((error) => {
         toast.error("分层失败，原图已保留", { description: errorDescription(error) });
-      }
+      });
     },
     [runtime],
   );

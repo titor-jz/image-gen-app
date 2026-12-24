@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FadeInImage } from '@/components/results/FadeInImage';
 import { ResultCard, canBananaAction } from '@/components/results/ResultCard';
 import { ResultGrid, type ResultGridActions } from '@/components/results/ResultGrid';
-import { useSettingsStore, type ClientResult } from '@/lib/client/state';
+import { ResultPanel } from '@/components/app/ResultPanel';
+import type { BrowserRuntime } from '@/lib/client/runtime';
+import { resetStoresForTests, useConfigStore, useSettingsStore, useTaskStore, type ClientResult } from '@/lib/client/state';
 
 const originalCreateObjectURL = URL.createObjectURL;
 const originalRevokeObjectURL = URL.revokeObjectURL;
@@ -304,6 +306,31 @@ describe('ResultCard', () => {
       await waitFor(() => expect(onLayer).toHaveBeenCalledWith(result.id, 2));
     } finally {
       useSettingsStore.setState({ bananaLayerCount: previous });
+    }
+  });
+
+  it('[EDIT-18] manual layer confirmation closes the dialog immediately while layerResult is still pending', async () => {
+    const user = userEvent.setup();
+    resetStoresForTests();
+    try {
+      const layerResult = vi.fn(() => new Promise<void>(() => {}));
+      useConfigStore.setState({
+        profiles: [{ id: 'node-a', name: '节点 A', baseUrl: 'https://a.example/v1', apiKey: 'sk-a', proxyUrl: '' }],
+        activeId: 'node-a',
+      });
+      useTaskStore.setState({
+        results: [makeResult({ id: 'layer-panel', model: 'nano-banana-3', nodeId: 'node-a' })],
+        tasks: [], loadingCount: 0, error: undefined, errorCode: undefined,
+      });
+      render(<ResultPanel runtime={{ engine: { layerResult } } as unknown as BrowserRuntime} />);
+      await user.click(screen.getByRole('button', { name: '图片操作' }));
+      await user.click(screen.getByRole('button', { name: /对这张图分层…/ }));
+      expect((screen.getByLabelText('分层数量') as HTMLSelectElement).value).toBe('5');
+      await user.click(screen.getByRole('button', { name: '确认分层' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(layerResult).toHaveBeenCalledWith('layer-panel', 5);
+    } finally {
+      resetStoresForTests();
     }
   });
 

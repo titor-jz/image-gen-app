@@ -23,7 +23,7 @@ import {
   validateGenerateRules,
 } from "../core/rules";
 import { upstreamUrlError } from "./guard";
-import { HttpError, buildMultipart } from "./http";
+import { DEFAULT_MAX_RESPONSE_BYTES, HttpError, buildMultipart } from "./http";
 import type { HttpClient, HttpResponse, MultipartPart } from "./http";
 import type { Env } from "./env";
 import { envInt } from "./env";
@@ -613,6 +613,7 @@ export async function runBananaGeneration(
     ctx.now(),
   );
   if (timeoutMs <= 0) throw bananaTimeoutError(timeoutMs);
+  const maxResponseBytes = envInt(ctx.env, "TASK_CONTENT_MAX_BYTES", DEFAULT_MAX_RESPONSE_BYTES);
   const url = bananaNativeUrl(ctx.upstream.baseURL, input.meta.model);
   const apiKey = ctx.upstream.apiKey;
   let response: HttpResponse;
@@ -626,6 +627,7 @@ export async function runBananaGeneration(
       },
       body: JSON.stringify(payload),
       ...(ctx.upstream.proxyUrl ? { proxyUrl: ctx.upstream.proxyUrl } : {}),
+      maxResponseBytes,
       timeoutMs,
       signal: ctx.signal,
     });
@@ -634,6 +636,9 @@ export async function runBananaGeneration(
       if (error.code === "ABORTED") throw error;
       if (error.code === "TIMEOUT") throw bananaTimeoutError(timeoutMs);
       if (error.code === "NETWORK") throw new ApiError("GEN_UPSTREAM_NETWORK");
+      if (error.code === "TOO_LARGE") {
+        throw new ApiError("GEN_UPSTREAM_BAD_RESPONSE", "上游返回的图片响应超过大小上限，请降低清晰度或层数");
+      }
       throw new ApiError("GEN_UPSTREAM_BAD_RESPONSE");
     }
     if (error instanceof ApiError) throw error;

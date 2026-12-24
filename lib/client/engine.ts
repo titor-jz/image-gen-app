@@ -130,7 +130,8 @@ export type RequestKeyExtra = {
 const LEASE_MS = 90_000;
 const RENEW_EVERY_MS = 30_000;
 const POLL_TIMEOUT_MS = 20_000;
-const TOTAL_WAIT_MS = 300_000;
+// 本地调试长任务可用 NEXT_PUBLIC_TOTAL_WAIT_MS 覆盖；未设置时保持原来的 300s 总等待上限。
+const TOTAL_WAIT_MS = Number(process.env.NEXT_PUBLIC_TOTAL_WAIT_MS) > 0 ? Number(process.env.NEXT_PUBLIC_TOTAL_WAIT_MS) : 300_000;
 // 终态任务行按旧实现保留 1.5s 展示后自动移除（timeout 不是终态，保留给「继续等待」）。
 const TERMINAL_FADE_MS = 1500;
 const BACKOFF_INITIAL_MS = 1500;

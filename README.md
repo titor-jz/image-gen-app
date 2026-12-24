@@ -85,10 +85,11 @@ npm run cap:assets      # 生成 Android 图标 / 启动图并重写 cap-www/ind
 | `GEN_MAX_BODY_MB` | 4 | generate 请求体上限（MB） |
 | `OPT_MAX_BODY_MB` | 1 | optimize 请求体上限（MB） |
 | `RELAY_TIMEOUT_MS` | 30000 | 中继日志 / 余额查询超时 |
-| `TASK_CONTENT_MAX_BYTES` | 16 MiB | 任务内容响应最大字节数 |
+| `TASK_CONTENT_MAX_BYTES` | 16 MiB | 任务内容与 banana 原生 JSON 响应最大字节数（4K 多图响应更大，可设 100–200MB） |
 | `NEXT_PUBLIC_REF_COMPRESS_THRESHOLD_KB` | 512 | 参考图自动压缩阈值（前端构建期） |
 | `NEXT_PUBLIC_REF_COMPRESS_MAX_EDGE` | 1024 | 参考图压缩最长边（前端构建期） |
 | `NEXT_PUBLIC_ORIGINAL_MAX_MB` | 4 | 原图上传上限（前端构建期） |
+| `NEXT_PUBLIC_TOTAL_WAIT_MS` | 300000 | 客户端单任务总等待上限（前端构建期）；长任务本地调试可调大，如 900000 |
 | `OPENAI_API_KEY` | 空 | 服务端回落 key；公开部署不要设 |
 | `OPENAI_BASE_URL` | 内置默认 | 服务端回落上游 Base URL |
 | `OPENAI_PROXY_URL` | 空 | 服务端回落上游代理 |

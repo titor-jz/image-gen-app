@@ -8,15 +8,15 @@ import ts from "typescript";
 // scale (tools/loc.mjs --json at commit f249dad; +64 lines from review-runtime
 // fixes) so future growth still fails.
 // 2026-12-24 user-approved result-editing upgrade budget: total 20,572 and
-// per-file 1,900. The core and components/client splits were rebalanced within
-// that same total as the new result-edit rules and layer controls landed.
+// per-file 1,900. The core, server and components/client splits were rebalanced
+// within that same total as the new result-edit rules and layer controls landed.
 const BUDGETS = {
   app: 133,
   components: 7030,
   hooks: 100,
   core: 1500,
-  server: 3664,
-  client: 8170,
+  server: 3669,
+  client: 8165,
 };
 const TOTAL_BUDGET = 20572;
 const LIB_SUBTOTAL_BUDGET = 13439;

@@ -10,7 +10,7 @@ import {
   toErrorFrame,
 } from "@/lib/server/generate";
 import type { GenerationContext } from "@/lib/server/generate";
-import { HttpError } from "@/lib/server/http";
+import { DEFAULT_MAX_RESPONSE_BYTES, HttpError } from "@/lib/server/http";
 import type { HttpClient, HttpRequestInit, HttpResponse } from "@/lib/server/http";
 import { resolveUpstream } from "@/lib/server/upstream";
 
@@ -334,6 +334,7 @@ describe("runBananaGeneration", () => {
     });
     expect(calls[0].init.proxyUrl).toBe("http://127.0.0.1:7890");
     expect(calls[0].init.timeoutMs).toBe(55_000);
+    expect(calls[0].init.maxResponseBytes).toBe(DEFAULT_MAX_RESPONSE_BYTES);
     expect(calls[0].init.signal).toBe(context.signal);
     expect(calls[0].init.body).toBe(JSON.stringify(buildBananaPayloadFor(input)));
     expect(JSON.parse(calls[0].init.body as string)).toEqual(buildBananaPayloadFor(input));
@@ -342,6 +343,13 @@ describe("runBananaGeneration", () => {
       images: [{ b64_json: PNG_B64, mime: "image/png" }],
       requestId: "req-banana-1",
     });
+  });
+
+  it("uses TASK_CONTENT_MAX_BYTES as the banana response-size budget", async () => {
+    const envLimit = 200 * 1024 * 1024;
+    const { http, calls } = mockHttp([{ json: successPayload() }]);
+    await runBananaGeneration(bananaInput(), ctx(http, { env: { TASK_CONTENT_MAX_BYTES: String(envLimit) } }));
+    expect(calls[0].init.maxResponseBytes).toBe(envLimit);
   });
 
   it("uses bananaNativeUrl with stripped roots and per-segment encoded models", async () => {
@@ -460,6 +468,7 @@ describe("runBananaGeneration", () => {
 
     const tooLarge = await rejectionFrom(runBananaGeneration(bananaInput(), ctx(mockHttp([{ error: new HttpError("TOO_LARGE") }]).http)));
     expect(tooLarge.code).toBe("GEN_UPSTREAM_BAD_RESPONSE");
+    expect(tooLarge.details).toContain("降低清晰度或层数");
   });
 
   it("propagates ABORTED unchanged and maps unexpected transport errors to typed UNKNOWN", async () => {
