@@ -8,6 +8,8 @@ import { Modal } from "@/components/overlays/Modal";
 import { useSettingsStore } from "@/lib/client/state";
 import type { ResultEditGate } from "@/lib/core/result-edit";
 
+export type ResultGroupAction = { label: string; run: () => void };
+
 export type ResultActionMenuProps = {
   appMode: boolean;
   gate: ResultEditGate;
@@ -19,6 +21,8 @@ export type ResultActionMenuProps = {
   onRecolor?: () => void;
   onLayer?: (count: 2 | 3 | 4 | 5) => void | Promise<void>;
   onRemove?: () => void | Promise<void>;
+  /** 层组卡片：隐藏单图编辑入口，主操作改为整组下载或保存。 */
+  groupAction?: ResultGroupAction;
   className?: string;
 };
 
@@ -47,7 +51,7 @@ function ActionRow({ icon: Icon, label, hint, onClick, danger = false }: {
 }
 
 export function ResultActionMenu({
-  appMode, gate, onDownload, onSaveToGallery, onShowLog, onUpscale, onRepaint, onRecolor, onLayer, onRemove, className,
+  appMode, gate, onDownload, onSaveToGallery, onShowLog, onUpscale, onRepaint, onRecolor, onLayer, onRemove, groupAction, className,
 }: ResultActionMenuProps) {
   const defaultLayerCount = useSettingsStore((s) => s.bananaLayerCount);
   const [open, setOpen] = useState(false);
@@ -145,22 +149,24 @@ export function ResultActionMenu({
           </div>
         ) : (
           <div className="-mx-2 flex flex-col gap-0.5">
-            {gate === "ready" && onRepaint ? (
+            {!groupAction && gate === "ready" && onRepaint ? (
               <ActionRow icon={Crop} label="局部重绘…" hint="涂抹要改的区域" onClick={() => void run(onRepaint)} />
             ) : null}
-            {gate === "ready" && onRecolor ? (
+            {!groupAction && gate === "ready" && onRecolor ? (
               <ActionRow icon={Palette} label="指定色值换色…" hint="涂抹对象 · 输入 HEX 色值" onClick={() => void run(onRecolor)} />
             ) : null}
-            {gate === "ready" && onLayer ? (
+            {!groupAction && gate === "ready" && onLayer ? (
               <ActionRow icon={Layers} label="对这张图分层…" hint="拆成 2–5 张同画幅图层 · 额外计费" onClick={() => { setLayerCount(defaultLayerCount); setConfirm("layer"); }} />
             ) : null}
-            {gate === "ready" && onUpscale ? (
+            {!groupAction && gate === "ready" && onUpscale ? (
               <ActionRow icon={Maximize2} label="4K 重绘" hint="重新生成 · 约 6 积分" onClick={() => setConfirm("upscale")} />
             ) : null}
-            {gate === "needs-gemini-key" && (onRepaint || onUpscale || onRecolor || onLayer) ? (
+            {!groupAction && gate === "needs-gemini-key" && (onRepaint || onUpscale || onRecolor || onLayer) ? (
               <p className="px-3 py-2 text-xs leading-relaxed text-muted-foreground">需要该节点配置 Gemini 图像 Key</p>
             ) : null}
-            {appMode && onSaveToGallery ? (
+            {groupAction ? (
+              <ActionRow icon={appMode ? FolderDown : Download} label={groupAction.label} onClick={() => void run(groupAction.run)} />
+            ) : appMode && onSaveToGallery ? (
               <ActionRow icon={FolderDown} label="保存到相册" onClick={() => void run(onSaveToGallery)} />
             ) : !appMode ? (
               <ActionRow icon={Download} label="下载" onClick={() => void run(onDownload)} />

@@ -176,7 +176,16 @@ test("banana generation-time layers use the selected 3 count and group the retur
   await expect(page.locator("[data-result-id]")).toHaveCount(4);
   const downloads: Download[] = [];
   page.on("download", (download) => downloads.push(download));
-  await page.getByRole("button", { name: "下载本组：分层 · 3 张" }).click();
+  const firstLayer = group.locator("[data-result-id]").first();
+  await firstLayer.getByRole("button", { name: "图片操作" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  for (const name of [/局部重绘/, /指定色值换色/, /对这张图分层/, /^4K 重绘/]) {
+    await expect(dialog.getByRole("button", { name })).toHaveCount(0);
+  }
+  await expect(dialog.getByRole("button", { name: "下载", exact: true })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "下载本组" }).click();
+  await expect(dialog).toHaveCount(0);
   await expect.poll(() => downloads.length).toBe(1);
   expect(downloads[0].suggestedFilename()).toMatch(/^ai-images-3-\d{8}-\d{6}\.zip$/);
   const groupEntries = unzipSync(new Uint8Array(await readFile(await downloads[0].path())));

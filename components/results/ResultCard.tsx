@@ -6,7 +6,7 @@ import type { ClientResult } from '@/lib/client/state';
 import { bananaModelTier } from '@/lib/core/rules';
 import type { ResultEditGate } from '@/lib/core/result-edit';
 import { FadeInImage } from './FadeInImage';
-import { ResultActionMenu } from './ResultActionMenu';
+import { ResultActionMenu, type ResultGroupAction } from './ResultActionMenu';
 
 export type ResultCardProps = {
   result: ClientResult;
@@ -22,6 +22,7 @@ export type ResultCardProps = {
   onRecolor?: (id: string) => void;
   onLayer?: (id: string, count: 2 | 3 | 4 | 5) => void | Promise<void>;
   editGate?: ResultEditGate;
+  groupAction?: ResultGroupAction;
   className?: string;
 };
 
@@ -57,6 +58,7 @@ function ResultCardImpl({
   onRecolor,
   onLayer,
   editGate,
+  groupAction,
   className,
 }: ResultCardProps) {
   const objectUrl = useObjectUrl(result.blob);
@@ -131,6 +133,7 @@ function ResultCardImpl({
         onRecolor={onRecolor ? () => onRecolor(result.id) : undefined}
         onLayer={onLayer && result.mime !== 'image/svg+xml' ? (count) => onLayer(result.id, count) : undefined}
         onRemove={onRemove ? () => onRemove(result.id) : undefined}
+        groupAction={groupAction}
       />
     </div>
   );

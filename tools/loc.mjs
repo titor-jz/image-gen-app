@@ -12,11 +12,11 @@ import ts from "typescript";
 // within that same total as the new result-edit rules and layer controls landed.
 const BUDGETS = {
   app: 133,
-  components: 7083,
+  components: 7098,
   hooks: 100,
   core: 1500,
   server: 3669,
-  client: 8112,
+  client: 8097,
 };
 const TOTAL_BUDGET = 20572;
 const LIB_SUBTOTAL_BUDGET = 13439;

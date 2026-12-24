@@ -139,6 +139,12 @@ function ResultGridImpl({ results, hasRunning, appMode, actions }: ResultGridPro
           const banner = groupBanner(group);
           const layerGroup = group.kind === 'group' && banner.startsWith('分层 · ');
           const expanded = !layerGroup || expandedGroups.has(group.key);
+          const groupAction = layerGroup
+            ? {
+                label: appMode ? '保存本组' : '下载本组',
+                run: () => (appMode ? actions.onSaveAll?.(group.items) : actions.onDownloadAll(group.items)),
+              }
+            : undefined;
           return (
             <div key={group.key} className='col-span-full min-w-0 space-y-1.5'>
               <div className='flex flex-wrap items-center gap-2 px-1 text-xs text-muted-foreground'>
@@ -175,6 +181,7 @@ function ResultGridImpl({ results, hasRunning, appMode, actions }: ResultGridPro
                       {...shared}
                       editGate={actions.editGateFor?.(result)}
                       onShowLog={actions.showLogFor?.(result) === false ? undefined : actions.onShowLog}
+                      groupAction={groupAction}
                     />
                   ))}
                 </div>
@@ -189,6 +196,7 @@ function ResultGridImpl({ results, hasRunning, appMode, actions }: ResultGridPro
                       {...shared}
                       editGate={actions.editGateFor?.(group.items[0])}
                       onShowLog={actions.showLogFor?.(group.items[0]) === false ? undefined : actions.onShowLog}
+                      groupAction={groupAction}
                     />
                   </div>
                 </div>

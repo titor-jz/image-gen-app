@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ResultGrid } from '@/components/results/ResultGrid';
 import { buildResultRenderItems } from '@/lib/client/result-groups';
@@ -124,6 +124,33 @@ describe('[DATA-21] result grouping through ResultGrid', () => {
     fireEvent.click(screen.getByRole('button', { name: '收起' }));
     expect(screen.getByTestId('layer-stack')).toBeTruthy();
     expect(mainImageLabels()).toEqual(['查看图片 1：single', '查看图片 2：layer-1']);
+  });
+
+  it('[EDIT-21] layer-group cards hide single-image edits and download or save the whole group from the menu', async () => {
+    const calls = {
+      ...actions(),
+      editGateFor: () => 'ready' as const,
+      onRepaint: vi.fn(), onRecolor: vi.fn(), onLayer: vi.fn(), onUpscale: vi.fn(),
+      onSaveAll: vi.fn(),
+    };
+    const layer1 = makeResult('layer-1', { prompt: 'layer-1', groupKey: 'layer-group', groupLabel: '分层 · 2 张' });
+    const layer2 = makeResult('layer-2', { prompt: 'layer-2', groupKey: 'layer-group', groupLabel: '分层 · 2 张' });
+    const { rerender } = render(<ResultGrid results={[layer1, layer2]} hasRunning={false} appMode={false} actions={calls} />);
+    const group = screen.getByText('分层 · 2 张').parentElement!.parentElement!;
+    fireEvent.click(within(group).getByRole('button', { name: '图片操作' }));
+    for (const name of [/局部重绘/, /指定色值换色/, /对这张图分层/, /^4K 重绘/]) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
+    expect(screen.queryByRole('button', { name: '下载' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '下载本组' }));
+    expect(calls.onDownloadAll).toHaveBeenCalledWith([layer1, layer2]);
+    expect(calls.onDownload).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    rerender(<ResultGrid results={[layer1, layer2]} hasRunning={false} appMode actions={calls} />);
+    fireEvent.click(screen.getByRole('button', { name: '图片操作' }));
+    expect(screen.queryByRole('button', { name: '保存到相册' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '保存本组' }));
+    expect(calls.onSaveAll).toHaveBeenCalledWith([layer1, layer2]);
   });
 
   it('groups 10k results in linear time without quadratic index scans', () => {
