@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useState, type CSSProperties } from 'react';
+import { memo, useState, type CSSProperties, type ReactNode } from 'react';
 import { useObjectUrl } from '@/lib/client/use-object-url';
 import type { ClientResult } from '@/lib/client/state';
 import { bananaModelTier } from '@/lib/core/rules';
@@ -23,6 +23,7 @@ export type ResultCardProps = {
   onLayer?: (id: string, count: 2 | 3 | 4 | 5) => void | Promise<void>;
   editGate?: ResultEditGate;
   groupAction?: ResultGroupAction;
+  coverAction?: ReactNode;
   className?: string;
 };
 
@@ -59,6 +60,7 @@ function ResultCardImpl({
   onLayer,
   editGate,
   groupAction,
+  coverAction,
   className,
 }: ResultCardProps) {
   const objectUrl = useObjectUrl(result.blob);
@@ -121,6 +123,12 @@ function ResultCardImpl({
       <span className='pointer-events-none absolute bottom-1 left-1 z-20 max-w-[calc(100%-0.5rem)] truncate rounded bg-black/60 px-1.5 text-[10px] leading-4 text-white/90'>
         {info}
       </span>
+
+      {coverAction ? (
+        <div className='pointer-events-none absolute inset-0 z-30 flex items-center justify-center'>
+          {coverAction}
+        </div>
+      ) : null}
 
       <ResultActionMenu
         appMode={appMode}

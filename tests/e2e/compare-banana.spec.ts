@@ -170,13 +170,15 @@ test("banana generation-time layers use the selected 3 count and group the retur
   const group = page.getByText("分层 · 3 张").locator("..").locator("..");
   await expect(page.locator("[data-result-id]")).toHaveCount(2);
   await expect(group.locator("[data-result-id]")).toHaveCount(1);
-  await page.getByRole("button", { name: "展开 3" }).click();
-  await expect(page.getByRole("button", { name: "收起" })).toHaveAttribute("aria-expanded", "true");
+  const firstLayer = group.locator("[data-result-id]").first();
+  await expect(group.getByRole("button", { name: /下载本组：/ })).toHaveCount(0);
+  await expect(firstLayer.getByRole("button", { name: "展开 3" })).toBeVisible();
+  await firstLayer.getByRole("button", { name: "展开 3" }).click();
+  await expect(firstLayer.getByRole("button", { name: "收起" })).toHaveAttribute("aria-expanded", "true");
   await expect(group.locator("[data-result-id]")).toHaveCount(3);
   await expect(page.locator("[data-result-id]")).toHaveCount(4);
   const downloads: Download[] = [];
   page.on("download", (download) => downloads.push(download));
-  const firstLayer = group.locator("[data-result-id]").first();
   await firstLayer.getByRole("button", { name: "图片操作" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
@@ -198,7 +200,7 @@ test("banana generation-time layers use the selected 3 count and group the retur
   const allEntries = unzipSync(new Uint8Array(await readFile(await downloads[1].path())));
   expect(Object.keys(allEntries)).toHaveLength(4);
   await expect(page.getByText("已打包下载 4 张")).toBeVisible();
-  await page.getByRole("button", { name: "收起" }).click();
+  await firstLayer.getByRole("button", { name: "收起" }).click();
   await expect(page.locator("[data-result-id]")).toHaveCount(2);
   const layerRequests = () => upstream.requests.filter((r) => r.url.includes("gemini-nano-banana-3:generateContent"));
   await expect.poll(() => layerRequests().length).toBe(2);

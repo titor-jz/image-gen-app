@@ -1,7 +1,7 @@
 'use client';
 
 import { memo, useMemo, useState, type ReactElement } from 'react';
-import { Download, FolderDown } from 'lucide-react';
+import { ChevronDown, Download, FolderDown } from 'lucide-react';
 import { buildResultRenderItems, type ResultGroup } from '@/lib/client/result-groups';
 import type { ClientResult } from '@/lib/client/state';
 import type { ResultEditGate } from '@/lib/core/result-edit';
@@ -41,6 +41,20 @@ function compareFallback(items: ClientResult[]): string {
 function groupBanner(group: ResultGroup): string {
   if (group.label) return group.label;
   return group.kind === 'compare' ? compareFallback(group.items) : '';
+}
+
+function LayerGroupToggle({ expanded, count, onToggle }: { expanded: boolean; count: number; onToggle: () => void }) {
+  return (
+    <button
+      type='button'
+      aria-expanded={expanded}
+      className='pointer-events-auto inline-flex h-9 items-center gap-1.5 rounded-full border border-white/20 bg-black/60 px-4 text-xs font-medium text-white shadow-lg backdrop-blur-sm transition-colors hover:bg-black/75 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
+      onClick={onToggle}
+    >
+      {expanded ? '收起' : `展开 ${count}`}
+      <ChevronDown aria-hidden='true' className={`h-4 w-4 transition-transform ${expanded ? 'rotate-180' : ''}`} />
+    </button>
+  );
 }
 
 function ResultGridImpl({ results, hasRunning, appMode, actions }: ResultGridProps): ReactElement {
@@ -150,17 +164,7 @@ function ResultGridImpl({ results, hasRunning, appMode, actions }: ResultGridPro
               <div className='flex flex-wrap items-center gap-2 px-1 text-xs text-muted-foreground'>
                 <span>{banner}</span>
                 {banner.startsWith('分层 · ') ? null : <span className='text-[11px]'>{group.items.length} 份</span>}
-                {layerGroup ? (
-                  <button
-                    type='button'
-                    aria-expanded={expanded}
-                    className='inline-flex h-7 shrink-0 items-center rounded-full border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
-                    onClick={() => toggleGroup(group.key)}
-                  >
-                    {expanded ? '收起' : `展开 ${group.items.length}`}
-                  </button>
-                ) : null}
-                {group.kind === 'group' ? (
+                {group.kind === 'group' && !layerGroup ? (
                   <button
                     type='button'
                     aria-label={`${appMode ? '保存' : '下载'}本组：${banner}`}
@@ -173,7 +177,7 @@ function ResultGridImpl({ results, hasRunning, appMode, actions }: ResultGridPro
               </div>
               {expanded ? (
                 <div className={`grid grid-cols-2 items-start gap-3 ${group.items.length >= 3 ? 'sm:grid-cols-3' : ''}`}>
-                  {group.items.map((result) => (
+                  {group.items.map((result, index) => (
                     <ResultCard
                       key={result.id}
                       result={result}
@@ -182,6 +186,9 @@ function ResultGridImpl({ results, hasRunning, appMode, actions }: ResultGridPro
                       editGate={actions.editGateFor?.(result)}
                       onShowLog={actions.showLogFor?.(result) === false ? undefined : actions.onShowLog}
                       groupAction={groupAction}
+                      coverAction={index === 0 ? (
+                        <LayerGroupToggle expanded count={group.items.length} onToggle={() => toggleGroup(group.key)} />
+                      ) : undefined}
                     />
                   ))}
                 </div>
@@ -197,6 +204,9 @@ function ResultGridImpl({ results, hasRunning, appMode, actions }: ResultGridPro
                       editGate={actions.editGateFor?.(group.items[0])}
                       onShowLog={actions.showLogFor?.(group.items[0]) === false ? undefined : actions.onShowLog}
                       groupAction={groupAction}
+                      coverAction={
+                        <LayerGroupToggle expanded={false} count={group.items.length} onToggle={() => toggleGroup(group.key)} />
+                      }
                     />
                   </div>
                 </div>
