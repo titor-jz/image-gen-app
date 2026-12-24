@@ -550,7 +550,7 @@ describe("[ENG-06] ComposerPanel generate", () => {
     ).toBe(true);
   });
 
-  it("routes generation to the node that offers the selected model", async () => {
+  it("uses only the active node instead of routing to another node that lists the selected model", async () => {
     useConfigStore.setState({
       profiles: [profile("a", { name: "节点 A" }), profile("b", { name: "节点 B" })],
       activeId: "a",
@@ -575,6 +575,7 @@ describe("[ENG-06] ComposerPanel generate", () => {
     const { runtime, engine } = makeRuntime();
     render(<ComposerPanel runtime={runtime} />);
 
+    expect(screen.queryByText(/没有这个模型，本次将使用/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "生成" }));
     await waitFor(() => expect(engine.generate).toHaveBeenCalledTimes(1));
     const request = (engine.generate as ReturnType<typeof vi.fn>).mock.calls[0][0] as {
@@ -582,9 +583,9 @@ describe("[ENG-06] ComposerPanel generate", () => {
       nodeB?: unknown;
     };
     expect(request.node).toEqual({
-      id: "b",
-      name: "节点 B",
-      baseUrl: "https://b.example/v1",
+      id: "a",
+      name: "节点 A",
+      baseUrl: "https://a.example/v1",
       proxyUrl: "",
     });
     expect(request.nodeB).toBeUndefined();
@@ -702,7 +703,7 @@ describe("[UI-31][P-04] prompt typing leaves the result grid alone", () => {
 });
 
 describe("[UI/Status] StudioStatus", () => {
-  it("shows mode/model/size/quality/format/count, routed node title and prompt count", () => {
+  it("shows mode/model/size/quality/format/count, the active node and prompt count without auto-routing", () => {
     useConfigStore.setState({
       profiles: [profile("a", { name: "节点 A" }), profile("b", { name: "节点 B" })],
       activeId: "a",
@@ -728,13 +729,11 @@ describe("[UI/Status] StudioStatus", () => {
     expect(current.textContent).toContain("2K");
     expect(current.textContent).toContain("GIF 动图");
     expect(current.textContent).toContain("对比 · 每模型 1 张");
-    expect(current.textContent).toContain("节点 节点 B");
-    expect(current.textContent).toContain("自动路由");
+    expect(current.textContent).toContain("节点 节点 A");
+    expect(current.textContent).not.toContain("节点 节点 B");
+    expect(current.textContent).not.toContain("自动路由");
     expect(current.textContent).toContain("提示词 " + "五个字符".length + " / " + MAX_PROMPT_CHARS);
-
-    const node = screen.getByTitle("模型 gpt-image-2 不在激活节点 节点 A，已自动改用 节点 B 生成");
-    expect(node.textContent).toContain("节点 节点 B");
-    expect(node.textContent).toContain("自动路由");
+    expect(screen.queryByTitle(/自动改用/)).toBeNull();
   });
 
   it("shows banana mode 1K/1 张 and an actionable error block", () => {

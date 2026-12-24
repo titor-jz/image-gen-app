@@ -38,7 +38,6 @@ function baseProps(overrides: Partial<GenerateOptionsProps> = {}): GenerateOptio
     modelB: "", onModelBChange: vi.fn(),
     nodeBId: "", onNodeBIdChange: vi.fn(),
     profiles: [PROFILES[0]], activeId: "active", nodeBProfile: null,
-    routingHint: null,
     sizeCapability: {}, capSummary: "",
     probeState: "idle", onProbeSize: vi.fn(),
     promptEmpty: false, onGenerate: vi.fn(),
@@ -54,10 +53,10 @@ afterEach(() => {
 describe("GenerateOptions memoization and keyboard access", () => {
   it("[UI-31] memoized GenerateOptions does not re-render when sibling prompt changes", () => {
     // React 19 still calls a parent Profiler's onRender when the memoized child bails out,
-    // so count an actual render-only read instead: routingHint.toNode is only read during render.
+    // so count an actual render-only read instead: sizeCapability[quality] is only read during render.
     let reads = 0;
-    const routingHint = { fromNode: "节点 A", get toNode() { reads += 1; return "节点 B"; } };
-    const props = baseProps({ routingHint });
+    const sizeCapability = { get "1k"() { reads += 1; return undefined; } };
+    const props = baseProps({ sizeCapability });
     function Harness() {
       const [prompt, setPrompt] = useState("");
       return (
@@ -220,13 +219,10 @@ describe("GenerateOptions format and model", () => {
     expect(props.onModelChange).toHaveBeenCalledWith("nano-banana-3");
   });
 
-  it("renders routing hint, error retry and bananaOptions slot", () => {
-    const props = baseProps({ routingHint: { fromNode: "节点 A", toNode: "节点 B" }, bananaOptions: <div>香蕉选项槽</div>, mode: "banana" });
+  it("renders the bananaOptions slot", () => {
+    const props = baseProps({ bananaOptions: <div>香蕉选项槽</div>, mode: "banana" });
     render(<GenerateOptions {...props} />);
     expect(screen.getByText("香蕉选项槽")).toBeTruthy();
-    const p = screen.getByText(/没有这个模型/).closest("p");
-    expect(p?.textContent).toContain("节点 A");
-    expect(p?.textContent).toContain("节点 B");
   });
 
   it("renders the models error retry button with its exact text and title", () => {

@@ -23,7 +23,7 @@ import {
   type OptimizeToast,
 } from "@/lib/client/optimize";
 import { REMOVAL_TOASTS, rewritePromptAfterRemoval } from "@/lib/client/reference-input";
-import { reconcileSelectedModel, resolveActiveRoute, resolveNodeB } from "@/lib/client/routing";
+import { reconcileSelectedModel, resolveNodeB } from "@/lib/client/routing";
 import type { BrowserRuntime } from "@/lib/client/runtime";
 import { useConfigStore, useSettingsStore, useTaskStore } from "@/lib/client/state";
 import { capabilityKey, type ApiProfile } from "@/lib/client/storage";
@@ -101,11 +101,6 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
     [profiles, activeId],
   );
   const effectiveModel = reconcileSelectedModel(catalog, model, catalogLoading, mode);
-  const route = useMemo(
-    () => resolveActiveRoute(profiles, catalog, activeId, effectiveModel),
-    [profiles, catalog, activeId, effectiveModel],
-  );
-  const routingHint = useMemo(() => route?.routedFromNodeName ? { fromNode: route.routedFromNodeName, toNode: route.nodeName } : null, [route]);
 
   const models = useMemo<ModelItem[]>(
     () =>
@@ -238,9 +233,7 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
     const s = useSettingsStore.getState();
     const c = useConfigStore.getState();
     const effective = reconcileSelectedModel(c.catalog, s.model, c.catalogLoading, s.mode);
-    const active = c.profiles.find((p) => p.id === c.activeId) ?? null;
-    const route = resolveActiveRoute(c.profiles, c.catalog, c.activeId, effective);
-    const node = route?.node ?? active;
+    const node = c.profiles.find((p) => p.id === c.activeId) ?? null;
     if (!node) {
       toast.error("还没有配置生图节点", { description: "请先在「设置」里添加节点和 API Key" });
       return;
@@ -454,7 +447,7 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
               models={models} modelsLoading={catalogLoading} modelsError={catalogError ? "部分节点模型列表获取失败" : null}
               onReloadModels={handleReloadModels} modelsB={modelsB} isCrossNode={isCrossNode} compareMode={compareMode}
               onCompareModeChange={setCompareMode} modelB={modelB} onModelBChange={setModelB} nodeBId={nodeBId} onNodeBIdChange={setNodeBId}
-              profiles={profiles} activeId={activeId} nodeBProfile={nodeBProfile} routingHint={routingHint} sizeCapability={sizeCapability}
+              profiles={profiles} activeId={activeId} nodeBProfile={nodeBProfile} sizeCapability={sizeCapability}
               capSummary={capSummary} probeState={probeState} onProbeSize={handleProbeSize} bananaOptions={bananaOptions}
               promptEmpty={!prompt.trim()} onGenerate={handleGenerate} bananaSvgLayer={bananaSvgLayer} hideAction />
           </div>
@@ -462,7 +455,7 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
           <div className="flex flex-col justify-between gap-4 border-t border-border/70 bg-[color:var(--inst-sunken)] p-5 lg:border-t-0 lg:border-l">
             <div>
               <div className="inst-label">本次</div>
-              <div className="mt-1.5 inst-mono text-[15px] leading-relaxed text-foreground">{compareMode ? "2 张（对比）" : `${n} 张`}</div>
+              <div className="mt-1.5 inst-mono text-[15px] leading-relaxed text-foreground">{compareMode && mode !== "banana" ? "2 张（对比）" : `${mode === "banana" ? 1 : n} 张`}</div>
               <div className="mt-0.5 inst-mono text-[12px] text-muted-foreground">{summaryMeta}</div>
             </div>
             <div>

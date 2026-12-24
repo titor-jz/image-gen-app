@@ -32,7 +32,6 @@ export type GenerateOptionsProps = {
   modelB: string; onModelBChange: (id: string) => void;
   nodeBId: string; onNodeBIdChange: (id: string) => void;
   profiles: ApiProfile[]; activeId: string; nodeBProfile?: ApiProfile | null;
-  routingHint?: { fromNode: string; toNode: string } | null;
   sizeCapability: Partial<Record<SizeTier, NodeSizeCapability>>;
   capSummary: string;
   probeState: "idle" | "confirm" | "running";
@@ -57,7 +56,6 @@ function GenerateOptionsImpl({
   modelB, onModelBChange,
   nodeBId, onNodeBIdChange,
   profiles, activeId, nodeBProfile,
-  routingHint,
   sizeCapability,
   capSummary,
   probeState, onProbeSize,
@@ -284,9 +282,6 @@ function GenerateOptionsImpl({
       </div>
       {mode === "banana" && bananaOptions ? bananaOptions : null}
 
-      {routingHint && (
-        <p className="self-start text-xs text-muted-foreground"><b className="font-normal text-foreground">{routingHint.fromNode}</b>{" 没有这个模型，本次将使用 "}<b className="font-normal text-foreground">{routingHint.toNode}</b></p>
-      )}
 
       {modelsError && !modelsLoading && (
         <button
@@ -366,7 +361,7 @@ function GenerateOptionsImpl({
           <div>
             <div className="inst-label">本次</div>
             <div className="mt-1.5 inst-mono text-[15px] leading-relaxed text-foreground">
-              {compareMode ? "2 张（对比）" : `${mode === "banana" ? 1 : n} 张`}
+              {compareMode && mode !== "banana" ? "2 张（对比）" : `${mode === "banana" ? 1 : n} 张`}
             </div>
             <div className="mt-0.5 inst-mono text-[12px] text-muted-foreground">
               {`${mode === "banana" && bananaSvgLayer ? "1K" : quality.toUpperCase()} · ${sizeLabel}`}

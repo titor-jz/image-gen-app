@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildApiHeaders, buildRelayHeaders } from "@/lib/client/headers";
-import { reconcileSelectedModel, resolveActiveRoute, resolveNodeB } from "@/lib/client/routing";
+import { reconcileSelectedModel, resolveNodeB } from "@/lib/client/routing";
 import { createStorage, STORAGE_KEYS, StorageWriteError, setStorageErrorReporter } from "@/lib/client/storage";
 import { ApiError } from "@/lib/core/errors";
 import {
@@ -11,8 +11,6 @@ import { memoryStorage } from "../helpers/memory-storage";
 
 const profile = (id: string, patch: Record<string, unknown> = {}) => ({ id, name: `节点 ${id}`, baseUrl: "https://a.example/v1", apiKey: "sk-a", proxyUrl: "", ...patch });
 const prof = profile("p1");
-const entry = (modelId: string, nodeIds: string[]) => ({ modelId, name: modelId, nodes: nodeIds.map((nodeId) => ({ nodeId, nodeName: nodeId })) });
-
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); setStorageErrorReporter(null); });
 
 describe("edge headers", () => {
@@ -24,13 +22,9 @@ describe("edge headers", () => {
   });
 });
 
-describe("edge routing", () => {
-  it("handles missing active profile, duplicate nodes and empty model fallback", () => {
+describe("edge selection helpers", () => {
+  it("handles node-B fallback and empty model fallback", () => {
     const profiles = [prof, profile("b", { apiKey: "", baseUrl: "" })];
-    expect(resolveActiveRoute(profiles, [entry("m", ["b"])], null, "m")).toBeNull();
-    expect(resolveActiveRoute(profiles, [entry("m", ["b", "b", "ghost"])], "p1", "m")?.node.id).toBe("p1");
-    expect(resolveActiveRoute(profiles, [entry("m", ["ghost", "ghost"])], null, "m")).toBeNull();
-    expect(resolveActiveRoute(profiles, [entry("m", ["b", "b"])], "p1", "m")?.node.id).toBe("p1");
     expect(resolveNodeB(profiles, "   ", "p1")?.id).toBe("p1");
     expect(reconcileSelectedModel([{ modelId: "", name: "", nodes: [] }], "selected", false, "standard")).toBe("selected");
   });

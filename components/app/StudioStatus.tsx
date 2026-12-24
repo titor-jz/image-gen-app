@@ -1,9 +1,8 @@
 "use client";
 
-import { useMemo } from "react";
 import { classifyErrorCode, suggestPromptFixes } from "@/lib/core/errors";
 import { MAX_PROMPT_CHARS, SIZES } from "@/lib/core/rules";
-import { reconcileSelectedModel, resolveActiveRoute } from "@/lib/client/routing";
+import { reconcileSelectedModel } from "@/lib/client/routing";
 import { useConfigStore, useSettingsStore, useTaskStore } from "@/lib/client/state";
 
 export function StudioStatus() {
@@ -27,16 +26,7 @@ export function StudioStatus() {
 
   const effectiveModel = reconcileSelectedModel(catalog, selectedModel, catalogLoading, mode);
   const activeProfile = profiles.find((p) => p.id === activeId) ?? null;
-  const route = useMemo(
-    () => resolveActiveRoute(profiles, catalog, activeId, effectiveModel),
-    [profiles, catalog, activeId, effectiveModel],
-  );
-  const routed = Boolean(route?.routedFromNodeName);
-  const activeName = activeProfile?.name || "未命名节点";
-  const nodeName = route?.nodeName ?? activeProfile?.name ?? "未配置";
-  const routedTitle = routed
-    ? `模型 ${effectiveModel} 不在激活节点 ${route?.routedFromNodeName ?? activeProfile?.name ?? "（无）"}，已自动改用 ${route?.nodeName ?? activeName} 生成`
-    : undefined;
+  const nodeName = activeProfile ? (activeProfile.name.trim() || "未命名节点") : "未配置";
 
   const sizeLabel = SIZES.find((s) => s.value === size)?.label ?? size;
   const qualityLabel = mode === "banana" && bananaSvgLayer ? "1K" : quality.toUpperCase();
@@ -66,10 +56,7 @@ export function StudioStatus() {
           <span className="sep" aria-hidden="true" />
           <span>{countLabel}</span>
           <span className="sep" aria-hidden="true" />
-          <span title={routedTitle}>
-            节点 {nodeName}
-            {routed && <span className="ml-1.5 opacity-60">自动路由</span>}
-          </span>
+          <span>节点 {nodeName}</span>
           <span className="ml-auto">
             提示词 {prompt.length} / {MAX_PROMPT_CHARS}
           </span>
@@ -110,4 +97,3 @@ export function StudioStatus() {
     </>
   );
 }
-
