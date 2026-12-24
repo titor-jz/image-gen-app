@@ -90,7 +90,7 @@ CI 的 check job 实际顺序：`npm ci` → `npm run check` → `npm run build`
    - Task 38（中，已修）：自动路由下 `routingHint` 每次渲染新建对象，击穿 `GenerateOptions` 的 React.memo；已 `useMemo` 稳定引用，新增 `tests/ui/composer-routing-memo.test.tsx`（旧代码下测试失败已反证）。范围外观察（未修、登记为残余）：`listActiveInFlight` 不按 `leaseUntil` 过滤，第二标签可能在租约内接管重复轮询；Web Lock 只覆盖扫描阶段。
    - Task 39（低×3，已修）：e2e job 加 Playwright 浏览器缓存（`actions/cache@v4`）；android-apk 的 paths 补 `capacitor.config.ts`、`assets/**`、workflow 自身；README 的 e2e 提示补 `npm run build`。
    - Task 40（中×3、低×3，已修）：in_flight 断言改读 `image-gen-db-v5` 并断 length=0；pointercancel 测试先填指令、确认画后 enabled→cancel 后 disabled；SVG 图层 mock 按 `task==="SVG_LAYERING"` 条件返回并断言 task/1K/无 background；回填断言 model/size/结果图；dark 首帧用 addInitScript 记录到 `readyState==="loading"` 已有 dark；补进度/恢复任务行与 probe 五步覆盖。计划原写「SVG 角标与透明角标」与 spec:225（SVG 图层强制不透明）冲突，按 spec 为准，已修 plan 措辞。
-   - Task 41（文档/真实性与 traceability）复审：见 §11 记录。
+   - Task 41（文档/真实性与 traceability）复审：FINDINGS（3 条低，无中/高）——旧的版本标签、过时的 git status 句子、spec/plan 旧域名句未标历史；**均已修**（见 §11）。复审另外核实 LOC、traceability(4 passed)、1294 tests 与 coverage、E2E 23 passed、perf caveats 与 PR/CI 现状均一致。
 2. **LOC 现实**：按 S1 签核后预算 19,555 / 当前 19,551 通过；原始 90% 削减未实现，当前比实测旧基线 +66.12%；不能写「达标 100×」。
 3. **性能残余（S2 已接受）**：P-12 50× 未达 100× 字面锚点；P-10 result 帧略慢旧值；P-07/P-08/P-09/P-10/P-11 有夹具/口径差距；P-11 余量 0.068 ms、attempts=2。上次终测不是 53b，未声称 53b 已重新测量。
 4. **未做完整 L7**：双参考图图例对照、GIF 动画、SVG 矢量、SVG 图层、4K 重绘 / 局部重绘、刷新恢复；Android 真机返回键/相册仍未验证（APK 构建成功，但不代替真机）。S3 已做标准文生图/参考图/4K/香蕉透明/香蕉 4K。日志/余额按用户指示不测。
