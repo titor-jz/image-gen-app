@@ -15,8 +15,8 @@
 | `npm run check` | 0 | 2026-12-24 13:30–13:33 在独立复审修复工作树上复跑通过（随后提交 `8ee5f5091f98a6f9879ea218aad4baf8ba0c6e5c`）：lint + typecheck + test:coverage + loc:gate；**73 test files / 1294 tests**；coverage 92.55% statements / 87.73% branch / 92.78% functions / 95.04% lines；`loc:gate` 通过；全量 172.56s。 |
 | `npx vitest run tests/traceability.test.ts` | 0 | 4 passed；§6 的 137 个 Bug ID 与 P-01..P-12 全部被测试标题 `[ID]` 引用（0 缺失），§5 的 32 个测试路径均存在。 |
 | `npm run loc:gate` | 0 | 92 files / **19,551 code 行**（预算 19,555）；最大 `lib/client/engine.ts` 1,773（上限 1,775）；余量与模块数见 §3。 |
-| `npm run build` | 0 | 2026-12-24 复审修复后本机重跑通过（用于 E2E）；53b 的 CI run `51380183162` check job 也通过，本轮新 CI 待返回。 |
-| `npm run build:cf` | CI success | 53b 的同一 CI check job 运行并通过（Next build + OpenNext Cloudflare build）；本轮未在本地重跑。 |
+| `npm run build` | 0 | 2026-12-24 复审修复后本机重跑通过（用于 E2E）；53b 的 CI run `51380183162` check job 也通过，本轮新 CI 结果见 §11。 |
+| `npm run build:cf` | 0 | 2026-12-24 15:31 本地 `npm run deploy:cf` 的 OpenNext Cloudflare build 通过（之后以移除 custom_domain 的 config 再次 `npx wrangler deploy`，exit 0）；53b 的 CI check job 也通过。 |
 | `npm run test:e2e` | 0 | 2026-12-24 复审修复后本机重跑：**23 passed / 39.3s**（chromium 18 + mobile-360 5）；53b 的 CI run `51380183162` e2e job 也通过。 |
 | GitHub Actions CI / Android APK | success | 53b：CI run `51380183162` success（check、e2e），Android APK run `51380183143` success（PR 触发仅 Debug），Vercel 与 Workers Builds rollup 也 success。本轮复审修复的新 CI 结果见 §11。 |
 | `npm run perf` / `perf:ci` | 0 | 上一次终测 2026-12-22T15:57:20Z @ `efc2c5f` 的 `final.json`：`perf:ci PASS (12 metrics)`；**未在 53b 或本次复审修复提交重跑 perf**。 |
@@ -104,10 +104,10 @@ CI 的 check job 实际顺序：`npm ci` → `npm run check` → `npm run build`
 
 - PR #1 已合入 `main`：2026-12-24 06:10:49Z MERGED，merge commit `74234b1c9efd5f595796a7e9e898947091035d55`。最终以 `git log -1 main` 与 §11 为准；线上已于 2026-12-24 15:04 CST 部署 `588802d` 的代码树，含复审修复。
 - 证书续期窗口后复核；若仍未续上，按 RUNBOOK 用 `/opt/certbot-venv/bin/certbot renew --cert-name ip-117.72.16.110` 查日志与 deploy hook。
-- 域名备案通过后按 RUNBOOK 切 `ineedjz.xyz`：DNS → 域名证书（当前 IP 证书不覆盖域名）→ nginx server_name/80 跳转 → `capacitor.config.ts` 与 `scripts/generate-cap-assets.js` 离线页同改 → `npm run cap:assets` → 重 build / APK → 验证。保留 IP fallback；不要随手 `npm run deploy:cf`（`wrangler.jsonc` 的 custom_domain 未撤）。
+- 域名备案通过后按 RUNBOOK 切 `ineedjz.xyz`：DNS → 域名证书（当前 IP 证书不覆盖域名）→ nginx server_name/80 跳转 → `capacitor.config.ts` 与 `scripts/generate-cap-assets.js` 离线页同改 → `npm run cap:assets` → 重 build / APK → 验证。保留 IP fallback；Cloudflare 已另行部署复审修复版并用 workers.dev 子域（见 §10），Vercel 未动。
 - 如需继续：按 RUNBOOK 补 L7 清单、Android 真机验证与已登记的残余项；不要为追原 100×/90% 目标造假或删功能。
 
-## 10. 部署现状（2026-12-24 12:08–12:31 CST 复核；15:04 CST 更新为复审修复部署）
+## 10. 部署现状（2026-12-24 12:08–12:31 CST 复核；15:04 VPS / 15:39 Cloudflare 更新）
 
 - 公网入口 `https://117.72.16.110:8443`（IP 直连 HTTPS，nginx → `127.0.0.1:3000`；HTTP 80→301）。`image-gen`、`nginx`、`cloudflared-image-gen` 均 active；旧 Cloudflare tunnel 域名 `ineedjz.us.ci` / `vps.ineedjz.us.ci` 保留备用但不可作正常入口（未备案，80/443 被拦、8443 SNI 重置）。
 - VPS Web 构建（2026-12-24 15:04 CST 部署）：`main` `588802d` 的代码树，BUILD_ID `6OtbVxjOChAK3IgACsEE2`，image-gen MainPID 200254，服务自 15:04:14 CST active。构建：15:02:18 解包、15:02:19 npm ci、15:02:57 build 开始、15:03:48 build 完成并停旧服务换目录、15:04:14 新服务启动（BUILD_ID 见上）。`/opt/image-gen-app.prev` 是上一版 53b（BUILD_ID `8C76fOODpi0wh49pv2RhZ`，12-24 00:17:03 CST 启动），可回滚。部署的 `lib/client/engine.ts` sha256 与 main blob 一致（`da8c8f56947623d8a936b0889b729aeaf4474be08e08a596480ce34d1ed46b2f`）；验证：`127.0.0.1:3000` 200、本机 HTTPS 200（10,508 B，0.052 s）、无 key 访问 `/api/models` 返回 401 统一错误信封，image-gen/nginx/cloudflared-image-gen 均 active，新 bundle 含「没有可续查的任务 ID」文案。
@@ -115,7 +115,7 @@ CI 的 check job 实际顺序：`npm ci` → `npm run check` → `npm run build`
 - TLS：Let's Encrypt IP 证书 `ip-117.72.16.110`，序列号 `057231F47FAAAD3561E3B7AC67CE89434FE8`，notBefore 2026-12-23 10:34:39 GMT，**notAfter 2026-12-30 02:34:38 GMT**（北京 10:34）；preferred_profile shortlived，webroot `/var/www/acme`。`certbot.timer` enabled/active，每日 00:00 / 12:00 + 随机延迟；systemd override 用 `/opt/certbot-venv/bin/certbot` 5.12.1（apt 2.9.0 不支持 IP 证书）；deploy hook 执行 `systemctl reload nginx`。2026-12-23 dry-run exit 0 并成功 nginx reload（用 --run-deploy-hooks）。**真实自动续期尚未发生**。ARI window 2026-12-26T17:28:29Z–20:39:18Z。
 - APK：`public/apk/app-release.apk` 仍为 `6ab5c9b` 的 release 版本，4,158,077 B，SHA-256 `4a02638fb22488db719576bae4c0693a3d253fb3c4b4442e89dd74f9fbf5b4c7`，公网 HEAD 200；capacitor server.url 与离线重试页均为 `https://117.72.16.110:8443`。53b CI 的 Android APK run `51380183143` 仅 PR 的 Debug 构建 success（未自动替换 release APK）；Android 真机未验证。
 - GitHub：分支 `redesign/zero-based`，PR #1（title `refactor: zero-based redesign of AI Image Gen`，base main、head 53b，当时 OPEN/draft，mergeStateStatus CLEAN，https://github.com/titor-jz/image-gen-app/pull/1 ）。主分支 `main` 当时仍 `640e742f107b4e1b38927566556124263878da30`。53b 的 CI run 51380183162 与 Android APK run 51380183143 success；Vercel Preview Comments 与 Workers Builds success。
-- 原 Cloudflare Worker `image-gen-app` 仍存在；仓库 `wrangler.jsonc` 保留 custom_domain `ineedjz.us.ci`，**不要随手 `npm run deploy:cf`**。
+- Cloudflare Worker `image-gen-app`（2026-12-24 15:39 CST 更新）：已部署复审修复版为 100% 流量，Version ID `52a99b55-9f27-41d7-ae0e-a0329ca18933`，并已启用 workers.dev：`https://image-gen-app.492263920.workers.dev`。首次 `npm run deploy:cf` 在 custom_domain `ineedjz.us.ci` 触发步骤报 100117（该域名已有 Cloudflare Tunnel 的外部 DNS 记录），但版本已上传并成为 100%；随后从 `wrangler.jsonc` 移除 custom_domain 声明并显式 `workers_dev: true`，再 `npx wrangler deploy` 成功（exit 0，`Deployed image-gen-app triggers`），新 Version 52a99b55 为 100%。`ineedjz.us.ci` 仍归 Cloudflare Tunnel；本地 DNS 对 workers.dev 不可达，未从本机验证页面（用户口径：用不用得了不管）。Vercel 未动。
 
 ## 11. 独立复审修复的提交、CI 与合入（2026-12-24）
 
@@ -123,4 +123,4 @@ CI 的 check job 实际顺序：`npm ci` → `npm run check` → `npm run build`
 - head 30ad01d 的 CI run `51521745392` success（check + e2e；e2e 已实际走 Playwright 浏览器缓存）；Android APK run `51521745409` success（另一条 `51521737133` 也 success）。
 - head 497ed 的 CI run `51523168534` success（check + e2e），Android APK `51523168594` / `51523133809` success；`gh pr ready 1` 后 mergeStateStatus CLEAN。
 - **PR #1 已于 2026-12-24 06:10:49Z 合入 `main`**（merge commit `74234b1c9efd5f595796a7e9e898947091035d55`，https://github.com/titor-jz/image-gen-app/pull/1 ）。
-- 合入后 `main` 含有上述所有提交；**2026-12-24 15:04 CST 已将 main `588802d` 的代码树部署到 VPS**（BUILD_ID `6OtbVxjOChAK3IgACsEE2`；`/opt/image-gen-app.prev` 为 53b 可回滚，见 §10）。部署后 main 只追加文档更新，不改运行代码。
+- 合入后 `main` 含有上述所有提交；**2026-12-24 15:04 CST 已将 main `588802d` 的代码树部署到 VPS**（BUILD_ID `6OtbVxjOChAK3IgACsEE2`；`/opt/image-gen-app.prev` 为 53b 可回滚，见 §10）。部署后 main 只追加文档更新，不改运行代码。同日 15:39 CST 另将复审修复版部署到 Cloudflare Worker（Version `52a99b55-9f27-41d7-ae0e-a0329ca18933`，100%，见 §10）；**Vercel 未动**。
