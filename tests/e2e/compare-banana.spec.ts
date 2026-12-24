@@ -1,4 +1,6 @@
-import { test, expect } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { test, expect, type Download } from "@playwright/test";
+import { unzipSync } from "fflate";
 import { createMockUpstream, type MockUpstream } from "../helpers/mockUpstream";
 import { generateAndWait, gifBytes, imageDataUrl, openHistory, pngBytes, pngRgbaBytes, readIndexedDb, seedApp, svgText } from "./helpers";
 
@@ -172,12 +174,21 @@ test("banana generation-time layers use the selected 3 count and group the retur
   await expect(page.getByRole("button", { name: "收起" })).toHaveAttribute("aria-expanded", "true");
   await expect(group.locator("[data-result-id]")).toHaveCount(3);
   await expect(page.locator("[data-result-id]")).toHaveCount(4);
-  const downloads: string[] = [];
-  page.on("download", (download) => downloads.push(download.suggestedFilename()));
+  const downloads: Download[] = [];
+  page.on("download", (download) => downloads.push(download));
   await page.getByRole("button", { name: "下载本组：分层 · 3 张" }).click();
-  await expect.poll(() => downloads.length).toBe(3);
-  expect(downloads.every((name) => name.endsWith(".png"))).toBe(true);
-  await expect(page.getByText("成功 3 张")).toBeVisible();
+  await expect.poll(() => downloads.length).toBe(1);
+  expect(downloads[0].suggestedFilename()).toMatch(/^ai-images-3-\d{8}-\d{6}\.zip$/);
+  const groupEntries = unzipSync(new Uint8Array(await readFile(await downloads[0].path())));
+  expect(Object.keys(groupEntries)).toHaveLength(3);
+  expect(Object.keys(groupEntries).every((name) => name.endsWith(".png"))).toBe(true);
+  await expect(page.getByText("已打包下载 3 张")).toBeVisible();
+  await page.getByRole("button", { name: "全部下载" }).click();
+  await expect.poll(() => downloads.length).toBe(2);
+  expect(downloads[1].suggestedFilename()).toMatch(/^ai-images-4-\d{8}-\d{6}\.zip$/);
+  const allEntries = unzipSync(new Uint8Array(await readFile(await downloads[1].path())));
+  expect(Object.keys(allEntries)).toHaveLength(4);
+  await expect(page.getByText("已打包下载 4 张")).toBeVisible();
   await page.getByRole("button", { name: "收起" }).click();
   await expect(page.locator("[data-result-id]")).toHaveCount(2);
   const layerRequests = () => upstream.requests.filter((r) => r.url.includes("gemini-nano-banana-3:generateContent"));

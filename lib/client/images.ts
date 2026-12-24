@@ -6,6 +6,7 @@
  */
 import { ApiError, type ErrorCode } from "@/lib/core/errors";
 import { sniffImageMime } from "@/lib/core/rules";
+import { zipSync } from "fflate";
 
 export type ReferenceQuality = "auto" | "hd" | "original";
 
@@ -599,6 +600,7 @@ export type BatchDownloadResult = {
   failures: string[];
   summary: string;
 };
+export type ZipDownloadResult = { count: number; filename: string; bytes: number };
 
 /**
  * 批量下载：逐张 await，失败收集但不中断；summary 可直接给 toast 文案。
@@ -627,6 +629,38 @@ export async function downloadBatch(
       ? "成功 " + succeeded + " 张"
       : "成功 " + succeeded + " 张，失败 " + failed + " 张：" + failures.join("；");
   return { succeeded, failed, failures, summary };
+}
+
+/**
+ * 批量下载改为单个 ZIP：逐张读取 Blob，保留原始文件字节。
+ * 图片本身已经压缩，level 0 存储避免对 4K 图重复压缩造成卡顿。
+ */
+export async function downloadZip(
+  items: ReadonlyArray<BatchDownloadItem>,
+  zipName: string,
+  download: (blob: Blob, filename: string) => void | Promise<void> = (blob, filename) => {
+    downloadBlob(blob, filename);
+  },
+): Promise<ZipDownloadResult> {
+  if (items.length === 0) throw new Error("没有可打包的图片");
+  const entries: Record<string, Uint8Array> = {};
+  const used = new Set<string>();
+  for (const item of items) {
+    const original = item.filename.trim() || "image.png";
+    let filename = original;
+    for (let n = 2; used.has(filename); n += 1) {
+      const dot = original.lastIndexOf(".");
+      const stem = dot > 0 ? original.slice(0, dot) : original;
+      const suffix = dot > 0 ? original.slice(dot) : "";
+      filename = `${stem}-${n}${suffix}`;
+    }
+    used.add(filename);
+    entries[filename] = new Uint8Array(await item.blob.arrayBuffer());
+  }
+  const bytes = zipSync(entries, { level: 0 });
+  const filename = zipName.endsWith(".zip") ? zipName : `${zipName}.zip`;
+  await download(new Blob([bytes], { type: "application/zip" }), filename);
+  return { count: items.length, filename, bytes: bytes.byteLength };
 }
 
 export type GalleryMedia = {

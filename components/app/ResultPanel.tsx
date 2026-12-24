@@ -4,8 +4,8 @@ import { useCallback, useMemo } from "react";
 import { toast } from "sonner";
 import { ResultGrid, type ResultGridActions } from "@/components/results/ResultGrid";
 import {
-  downloadBatch,
   downloadBlob,
+  downloadZip,
   extOf,
   saveToGallery,
   type GalleryMedia,
@@ -28,6 +28,14 @@ function errorDescription(error: unknown): string {
 
 function resultFilename(result: ClientResult): string {
   return `ai-image-${result.id}.${extOf(result.mime)}`;
+}
+
+function batchZipName(count: number): string {
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const date = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`;
+  const time = `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  return `ai-images-${count}-${date}-${time}.zip`;
 }
 
 /** Save one image to the device gallery through the Capacitor Media adapter. Throws on failure. */
@@ -140,12 +148,13 @@ export function ResultPanel({ runtime }: { runtime: BrowserRuntime }) {
   );
 
   const onDownloadAll = useCallback((items: ClientResult[]) => {
-    void downloadBatch(
+    void downloadZip(
       items.map((item) => ({ blob: item.blob, filename: resultFilename(item) })),
-    ).then((out) => {
-      if (out.failed === 0) toast.success(out.summary);
-      else toast.error(out.summary);
-    });
+      batchZipName(items.length),
+    ).then(
+      (out) => toast.success(`已打包下载 ${out.count} 张`),
+      (error) => toast.error("批量下载失败", { description: errorDescription(error) }),
+    );
   }, []);
 
   const onSaveAll = useCallback((items: ClientResult[]) => {

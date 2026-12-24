@@ -2,6 +2,7 @@
 import { StrictMode, createElement } from "react";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { unzipSync } from "fflate";
 import { ApiError } from "@/lib/core/errors";
 import {
   base64ToBlob,
@@ -12,6 +13,7 @@ import {
   dataUrlToBlob,
   downloadBatch,
   downloadBlob,
+  downloadZip,
   extOf,
   imageDims,
   imageHasAlpha,
@@ -428,6 +430,30 @@ describe("download and gallery", () => {
     expect(result.summary).toContain("成功 2");
     expect(result.summary).toContain("失败 1");
     expect(result.summary).toContain("网络中断");
+  });
+
+  it("[DATA-15] downloadZip creates one zip with every image, deduplicates names, and rejects an empty batch", async () => {
+    const download = vi.fn(async (_blob: Blob, _name: string) => undefined);
+    const result = await downloadZip(
+      [
+        { blob: new Blob(["a"]), filename: "a.png" },
+        { blob: new Blob(["b"]), filename: "b.png" },
+        { blob: new Blob(["a"]), filename: "a.png" },
+        { blob: new Blob(["x"]), filename: "  " },
+      ],
+      "layers",
+      download,
+    );
+    expect(download).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({ count: 4, filename: "layers.zip", bytes: expect.any(Number) });
+    const [blob, name] = download.mock.calls[0];
+    expect(name).toBe("layers.zip");
+    expect(blob.type).toBe("application/zip");
+    const entries = unzipSync(new Uint8Array(await blob.arrayBuffer()));
+    expect(Object.keys(entries).sort()).toEqual(["a-2.png", "a.png", "b.png", "image.png"].sort());
+    expect(new TextDecoder().decode(entries["a-2.png"])).toBe("a");
+    expect(new TextDecoder().decode(entries["b.png"])).toBe("b");
+    await expect(downloadZip([], "empty.zip")).rejects.toThrow("没有可打包的图片");
   });
 
   it("saveToGallery uses only Capacitor media and always passes albumIdentifier", async () => {
