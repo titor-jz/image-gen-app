@@ -64,7 +64,7 @@ npm run cap:assets      # 生成 Android 图标 / 启动图并重写 cap-www/ind
 ## 部署形态
 
 - **Vercel**：`vercel.json` 固定 `hkg1`，API 函数 maxDuration 60s。平台有效生成超时上限 50s。
-- **Cloudflare Workers**：OpenNext（`wrangler.jsonc`），自定义域 https://ineedjz.us.ci，Worker 平台生成上限 90s。
+- **Cloudflare Workers**：OpenNext（`wrangler.jsonc`，`workers_dev: true`）；已启用 https://image-gen-app.492263920.workers.dev ；`ineedjz.us.ci` 仍由 Cloudflare Tunnel 提供。Worker 平台生成上限 90s。
 - **自托管 Node**：`npm run build && npm start`。生产环境不要设置 `OPENAI_API_KEY` 等回落变量。
 - **Android**：`npm run cap:assets` → `npx cap sync android` → 用 Android Studio 构建。应用打开 https://117.72.16.110:8443；离线页 `cap-www/index.html` 的唯一来源是 `scripts/generate-cap-assets.js`，不要手改。Manifest 已关闭 `allowBackup` / `usesCleartextTraffic`，并通过 `dataExtractionRules` 排除 `app_webview`。
 - **CI**：`.github/workflows/ci.yml` 的 `check` job 跑 `npm run check`、`npm run build`、`npm run build:cf`；`e2e` job（needs check）安装 Chromium 后跑 `npm run test:e2e` 并在失败时上传 Playwright trace。`.github/workflows/android-apk.yml` 在 cap sync 前执行 `npm run cap:assets`，并用 `git diff --exit-code -- cap-www/index.html` 防止离线页漂移。
