@@ -141,6 +141,81 @@ test("banana transparent background result shows the alpha badge", async ({ page
   expect(body.generationConfig.imageConfig.background).toBe("TRANSPARENT");
 });
 
+test("banana generation-time layers use the selected 3 count and group the returned parts", async ({ page }) => {
+  const png = pngBytes(64, 64);
+  let calls = 0;
+  upstream.setRoute("/v1beta/models/gemini-nano-banana-3:generateContent", (req, res) => {
+    calls += 1;
+    const reply = bananaResponse(Array.from({ length: calls === 1 ? 1 : 3 }, () => ({
+      mimeType: "image/png", data: png.toString("base64"),
+    })));
+    res.writeHead(reply.status, reply.headers);
+    res.end(reply.body);
+  });
+  await seedApp(page, {
+    profile: { baseUrl: `${upstream.baseUrl}/v1` },
+    settings: { defaultModel: "gemini-nano-banana-3", mode: "banana" },
+  });
+  const layerSwitch = page.getByRole("switch", { name: /生成时分层/ });
+  await layerSwitch.click();
+  await expect(layerSwitch).toHaveAttribute("aria-checked", "true");
+  const countSelect = page.getByLabel("分层数量");
+  await expect(countSelect).toBeEnabled();
+  await countSelect.selectOption("3");
+  await generateAndWait(page, "一只戴帽子的猫", 4);
+  await expect(page.getByText("分层 · 3 张")).toBeVisible();
+  const group = page.getByText("分层 · 3 张").locator("..").locator("..");
+  await expect(group.locator("[data-result-id]")).toHaveCount(3);
+  await expect(page.locator("[data-result-id]")).toHaveCount(4);
+  const layerRequests = () => upstream.requests.filter((r) => r.url.includes("gemini-nano-banana-3:generateContent"));
+  await expect.poll(() => layerRequests().length).toBe(2);
+  const bodies = layerRequests().map((r) => JSON.parse(new TextDecoder().decode(r.body)) as {
+    contents?: Array<{ parts?: Array<{ inlineData?: { mimeType?: string; data?: string } }> }>;
+    generationConfig?: { imageConfig?: { background?: string } };
+  });
+  expect(JSON.stringify(bodies[0])).not.toContain("Decompose this photograph");
+  expect(JSON.stringify(bodies[1])).toContain("exactly 3 full-frame layers");
+  expect(JSON.stringify(bodies[1])).toContain("Output 3 images");
+  expect(JSON.stringify(bodies[1])).not.toContain("exactly 5");
+  const parts = (bodies[1].contents ?? []).flatMap((content) => content.parts ?? []);
+  const inline = parts.filter((part) => part.inlineData);
+  expect(inline).toHaveLength(1);
+  expect(inline[0].inlineData?.data).toBe(png.toString("base64"));
+  expect(bodies[1].generationConfig?.imageConfig?.background).toBe("TRANSPARENT");
+  await page.waitForTimeout(500);
+  expect(layerRequests()).toHaveLength(2);
+});
+
+test("banana generation-time layers default to 5", async ({ page }) => {
+  const png = pngBytes(64, 64);
+  let calls = 0;
+  upstream.setRoute("/v1beta/models/gemini-nano-banana-3:generateContent", (req, res) => {
+    calls += 1;
+    const reply = bananaResponse(Array.from({ length: calls === 1 ? 1 : 5 }, () => ({
+      mimeType: "image/png", data: png.toString("base64"),
+    })));
+    res.writeHead(reply.status, reply.headers);
+    res.end(reply.body);
+  });
+  await seedApp(page, {
+    profile: { baseUrl: `${upstream.baseUrl}/v1` },
+    settings: { defaultModel: "gemini-nano-banana-3", mode: "banana" },
+  });
+  await page.getByRole("switch", { name: /生成时分层/ }).click();
+  const countSelect = page.getByLabel("分层数量");
+  await expect(countSelect).toHaveValue("5");
+  await generateAndWait(page, "默认五层", 6);
+  await expect(page.getByText("分层 · 5 张")).toBeVisible();
+  const group = page.getByText("分层 · 5 张").locator("..").locator("..");
+  await expect(group.locator("[data-result-id]")).toHaveCount(5);
+  const bodies = upstream.requests
+    .filter((r) => r.url.includes("gemini-nano-banana-3:generateContent"))
+    .map((r) => JSON.parse(new TextDecoder().decode(r.body)));
+  expect(bodies).toHaveLength(2);
+  expect(JSON.stringify(bodies[1])).toContain("exactly 5 full-frame layers");
+  expect(JSON.stringify(bodies[1])).toContain("Output 5 images");
+});
+
 test("banana 4K upscale sends fixed prompt and records a banana history entry", async ({ page }) => {
   upstream.setRoute("/v1beta/models/gemini-nano-banana-3:generateContent", bananaResponse([
     { mimeType: "image/png", data: pngBytes(64, 64).toString("base64") },
