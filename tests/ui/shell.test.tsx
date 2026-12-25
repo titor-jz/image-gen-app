@@ -873,6 +873,7 @@ describe("[UI/Status] StudioStatus", () => {
 
     const current = screen.getByLabelText("当前参数");
     expect(current.textContent).toContain("GPT 模式");
+    expect(current.textContent).not.toContain("🍌");
     expect(current.textContent).toContain("模型 gpt-image-2.6-flare");
     expect(current.textContent).toContain(SIZES.find((s) => s.value === "16:9")!.label);
     expect(current.textContent).toContain("2K");
@@ -906,6 +907,8 @@ describe("[UI/Status] StudioStatus", () => {
 
     const current = screen.getByLabelText("当前参数");
     expect(current.textContent).toContain("香蕉模式");
+    expect(current.textContent).toContain("🍌 香蕉模式");
+    expect(Array.from(current.querySelectorAll('[aria-hidden="true"]')).some((node) => node.textContent === "🍌 ")).toBe(true);
     expect(current.textContent).toContain("1K");
     expect(current.textContent).toContain("1 张");
     expect(current.textContent).toContain("静图");

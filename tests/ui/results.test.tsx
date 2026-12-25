@@ -161,7 +161,8 @@ describe('ResultCard', () => {
     for (const button of screen.getAllByRole('button')) expect(button.getAttribute('type')).toBe('button');
     await user.click(screen.getByRole('button', { name: '图片操作' }));
     expect(screen.getByRole('dialog')).toBeTruthy();
-    expect(screen.getByRole('note').textContent).toBe('以下图片编辑会调用所选香蕉模型并产生额外费用，以你的渠道实际计费为准；下载和移除图片不收费。');
+    expect(screen.getByRole('note').textContent).toBe('🍌 以下图片编辑会调用所选香蕉模型并产生额外费用，以你的渠道实际计费为准；下载和移除图片不收费。');
+    expect(screen.getByRole('note').querySelector('[aria-hidden="true"]')?.textContent).toBe('🍌 ');
     expect(screen.getByText('涂抹要改的区域 · 调用香蕉模型，额外计费')).toBeTruthy();
     expect(screen.getByText('重新生成 · 调用香蕉模型，额外计费')).toBeTruthy();
     expect(screen.queryByText(/6 积分/)).toBeNull();
@@ -246,7 +247,7 @@ describe('ResultCard', () => {
     render(<ResultCard result={result} position={0} appMode={false} onPreview={vi.fn()} onDownload={vi.fn()}
       onRepaint={onRepaint} onRecolor={onRecolor} onUpscale={onUpscale} onLayer={onLayer} bananaTargets={targets} />);
     await user.click(screen.getByRole('button', { name: '图片操作' }));
-    expect(screen.getByRole('note').textContent).toBe('以下图片编辑会调用所选香蕉模型并产生额外费用，以你的渠道实际计费为准；下载和移除图片不收费。');
+    expect(screen.getByRole('note').textContent).toBe('🍌 以下图片编辑会调用所选香蕉模型并产生额外费用，以你的渠道实际计费为准；下载和移除图片不收费。');
     let picker = screen.getByLabelText('用于编辑的香蕉模型') as HTMLSelectElement;
     expect(within(picker).getAllByRole('option').map((option) => option.textContent)).toEqual([
       '香蕉节点 A · nano-banana-3', '香蕉节点 B · gemini-nano-banana-3',

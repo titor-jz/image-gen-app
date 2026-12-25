@@ -67,6 +67,7 @@ describe("HexRecolorDialog", () => {
     const onClose = vi.fn();
     render(<HexRecolorDialog result={makeResult()} editTarget="测试节点 · nano-banana-3" onClose={onClose} onSubmit={onSubmit} />);
     expect(screen.getByRole("dialog").textContent).toContain("将使用模型：测试节点 · nano-banana-3（香蕉模型）");
+    expect(screen.getByRole("dialog").textContent).toContain("🍌 将使用模型：测试节点 · nano-banana-3（香蕉模型）");
     expect(screen.getByText("本次调用会产生额外费用，以你的渠道实际计费为准")).toBeTruthy();
     expect(screen.queryByText("会再次调用模型并产生费用")).toBeNull();
     const hex = screen.getByLabelText("十六进制色值");

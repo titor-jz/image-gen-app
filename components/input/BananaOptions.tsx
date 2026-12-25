@@ -72,7 +72,7 @@ function BananaOptionsImpl({
 
   return (
     <div className="space-y-1.5" data-slot="banana-options">
-      <p className="text-[11px] text-muted-foreground">{full ? FULL_TIER_COPY : BASIC_TIER_COPY}</p>
+      <p className="text-[11px] text-muted-foreground"><span aria-hidden="true">🍌 </span>{full ? FULL_TIER_COPY : BASIC_TIER_COPY}</p>
       <div className="flex flex-wrap gap-1.5">
         {BANANA_FEATURES.map((feature) => (
           <span

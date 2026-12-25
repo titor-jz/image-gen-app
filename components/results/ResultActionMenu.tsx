@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { Crop, Download, Ellipsis, FolderDown, Layers, Maximize2, Palette, Receipt, X, type LucideIcon } from "lucide-react";
+import { LayerConfirm } from "@/components/overlays/LayerConfirm";
 import { Modal } from "@/components/overlays/Modal";
 import { useSettingsStore } from "@/lib/client/state";
 import { bananaEditTargetKey, bananaEditTargetLabel, type BananaEditTarget } from "@/lib/core/banana-edit-target";
@@ -143,35 +144,9 @@ export function ResultActionMenu({
             </div>
           </div>
         ) : confirm === "layer" ? (
-          <div className="space-y-4">
-            <p className="text-sm leading-relaxed text-muted-foreground">
-              {`会把这张图交给${layerModel}拆成同画幅的独立图层，原图会保留。会再次调用模型并产生额外费用，以你的渠道实际计费为准。`}
-            </p>
+          <LayerConfirm description={`会把这张图交给${layerModel}拆成同画幅的独立图层，原图会保留。会再次调用模型并产生额外费用，以你的渠道实际计费为准。`} note={`确认后会调用${layerModel}，额外计费`} count={layerCount} onCountChange={setLayerCount} disabled={busy} onCancel={() => setConfirm(null)} onConfirm={() => void run(() => selectedTarget ? onLayer!(layerCount, selectedTarget) : onLayer!(layerCount))}>
             <TargetPicker targets={targets} value={selectedKey} onChange={setTargetKey} disabled={busy} />
-            <label className="flex items-center gap-2 text-sm">
-              层数
-              <select
-                aria-label="分层数量"
-                value={layerCount}
-                disabled={busy}
-                onChange={(event) => {
-                  const next = Number(event.target.value);
-                  if (next === 2 || next === 3 || next === 4 || next === 5) setLayerCount(next);
-                }}
-                className="h-8 rounded-md border border-border bg-background px-2 text-sm text-foreground disabled:opacity-40"
-              >
-                <option value={2}>2 层</option>
-                <option value={3}>3 层</option>
-                <option value={4}>4 层</option>
-                <option value={5}>5 层</option>
-              </select>
-            </label>
-            <p className="text-xs leading-relaxed text-muted-foreground">{`确认后会调用${layerModel}，额外计费`}</p>
-            <div className="flex justify-end gap-2">
-              <button type="button" autoFocus disabled={busy} className={QUIET} onClick={() => setConfirm(null)}>取消</button>
-              <button type="button" disabled={busy} className={PRIMARY} onClick={() => void run(() => selectedTarget ? onLayer!(layerCount, selectedTarget) : onLayer!(layerCount))}>确认分层</button>
-            </div>
-          </div>
+          </LayerConfirm>
         ) : confirm === "remove" ? (
           <div className="space-y-4">
             <p className="text-sm leading-relaxed text-muted-foreground">会从输出图库中移除这张图，历史中仍保留记录。</p>
@@ -182,7 +157,7 @@ export function ResultActionMenu({
           </div>
         ) : (
           <div className="-mx-2 flex flex-col gap-0.5">
-            {!groupAction && gate === "ready" && (onRepaint || onRecolor || onLayer || onUpscale) ? <p role="note" className="px-3 pb-2 text-xs leading-relaxed text-muted-foreground">以下图片编辑会调用所选香蕉模型并产生额外费用，以你的渠道实际计费为准；下载和移除图片不收费。</p> : null}
+            {!groupAction && gate === "ready" && (onRepaint || onRecolor || onLayer || onUpscale) ? <p role="note" className="px-3 pb-2 text-xs leading-relaxed text-muted-foreground"><span aria-hidden="true">🍌 </span>以下图片编辑会调用所选香蕉模型并产生额外费用，以你的渠道实际计费为准；下载和移除图片不收费。</p> : null}
             {!groupAction && gate === "ready" && targets.length > 0 && (onRepaint || onRecolor || onLayer || onUpscale) ? (
               <div className="px-3 pb-2">
                 <TargetPicker targets={targets} value={selectedKey} onChange={setTargetKey} disabled={busy} />

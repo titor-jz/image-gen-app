@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/core/errors";
 import type { BananaEditTarget } from "@/lib/core/banana-edit-target";
-import { UPSCALE_PROMPT, type Engine } from "@/lib/client/engine";
+import { UPSCALE_PROMPT, buildLayerDecomposePrompt, type Engine } from "@/lib/client/engine";
 import type { ClientDb, ResultMeta } from "@/lib/client/db";
-import { useConfigStore, useTaskStore, type ClientResult, type ReferenceItem } from "@/lib/client/state";
+import { useConfigStore, useSettingsStore, useTaskStore, type ClientResult, type ReferenceItem } from "@/lib/client/state";
 import {
   NOW,
   PNG_BASE64,
@@ -784,5 +784,45 @@ describe("cross-model banana editing", () => {
     useConfigStore.setState({ profiles: [{ ...PROFILE_A, apiKey: "   " }, PROFILE_B] });
     await expect(h.engine.repaint(src.id, maskA, "改色", undefined, CROSS_TARGET)).rejects.toMatchObject({ code: "AUTH_MISSING_KEY" });
     expect(h.http.calls).toHaveLength(0);
+  });
+});
+
+describe("uploaded-reference layering", () => {
+  const reference: ReferenceItem = {
+    ...makeRef(1), id: "ref-layer", width: 600, height: 400, previewUrl: "blob:ref-layer", fileName: "参考图.png",
+  };
+
+  it("[EDIT-19] layerReference sends only the uploaded reference and groups the returned layers", async () => {
+    const h = await bananaEngineHarness();
+    useSettingsStore.setState({ references: [reference], primaryRefId: null });
+    h.http.on("POST", "/api/generate", () => multiImageFrame(3, "rq-ref-layer"));
+    await h.engine.layerReference({ reference, model: "nano-banana-3", count: 3 });
+    expect(h.http.count("POST", "/api/generate")).toBe(1);
+    const post = h.http.calls.find((call) => call.method === "POST")!;
+    expect(post.headers.get("x-api-key")).toBe("sk-b-secret");
+    const form = formOf(post);
+    const meta = metaOf(form);
+    expect(meta).toMatchObject({ model: "nano-banana-3", prompt: buildLayerDecomposePrompt(3), quality: "1k", size: "auto", banana: { transparent: true, svgLayer: false } });
+    const images = form.getAll("image") as File[];
+    expect(images).toHaveLength(1);
+    expect(new Uint8Array(await images[0].arrayBuffer())).toEqual(new Uint8Array(await reference.blob.arrayBuffer()));
+    expect(form.getAll("mask")).toHaveLength(0);
+    const founders = h.engine.getState().results;
+    expect(founders).toHaveLength(3);
+    expect(founders.every((item) => item.model === "nano-banana-3" && item.nodeId === "node-b" && item.nodeName === "节点 B")).toBe(true);
+    expect(new Set(founders.map((item) => item.groupKey)).size).toBe(1);
+    expect(founders[0].groupLabel).toBe("分层 · 3 张");
+    expect(useSettingsStore.getState().references).toEqual([reference]);
+  });
+
+  it("[EDIT-19] layerReference refuses a non-full model or missing key before claiming or fetching", async () => {
+    const h = await bananaEngineHarness();
+    await expect(h.engine.layerReference({ reference, model: "nano-banana-2", count: 3 })).rejects.toMatchObject({ code: "REQ_BAD_FORMAT" });
+    const profiles = useConfigStore.getState().profiles.map((profile) => profile.id === "node-b" ? { ...profile, apiKey: "   " } : profile);
+    useConfigStore.setState({ profiles });
+    await expect(h.engine.layerReference({ reference, model: "nano-banana-3", count: 3 })).rejects.toMatchObject({ code: "AUTH_MISSING_KEY" });
+    expect(h.http.calls).toHaveLength(0);
+    expect(h.engine.getState().tasks).toHaveLength(0);
+    expect(await h.db.listActiveInFlight(90_000, h.now())).toHaveLength(0);
   });
 });

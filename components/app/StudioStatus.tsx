@@ -42,7 +42,7 @@ export function StudioStatus() {
           aria-label="当前参数"
           className="inst-state animate-fade-up [animation-delay:60ms]"
         >
-          <span>{modeLabel(mode)}</span>
+          <span>{mode === "banana" ? <><span aria-hidden="true">🍌 </span>{modeLabel(mode)}</> : modeLabel(mode)}</span>
           <span className="sep" aria-hidden="true" />
           <span>
             模型 <b>{effectiveModel || "未选择"}</b>

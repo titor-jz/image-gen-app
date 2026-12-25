@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { ComposerPanel } from "@/components/app/ComposerPanel";
 import type { GenerateRequest } from "@/lib/client/engine";
 import type { BrowserRuntime } from "@/lib/client/runtime";
-import { resetStoresForTests, useConfigStore, useSettingsStore } from "@/lib/client/state";
+import { resetStoresForTests, useConfigStore, useSettingsStore, type ReferenceItem } from "@/lib/client/state";
 import { createStorage, type ApiProfile } from "@/lib/client/storage";
 import { memoryStorage } from "../helpers/memory-storage";
 
@@ -15,6 +17,7 @@ function profile(id: string, name: string): ApiProfile {
 function makeRuntime(): BrowserRuntime {
   const engine = {
     generate: vi.fn(async () => {}),
+    layerReference: vi.fn(async () => {}),
     cancelTask: vi.fn(),
     resumeTask: vi.fn(async () => {}),
     dismissTask: vi.fn(),
@@ -78,6 +81,80 @@ describe("ComposerPanel banana layer options", () => {
     expect(onRequest.banana.layerCount).toBe(3);
     expect(onRequest.banana.transparent).toBe(false);
     expect(onRequest.banana.svgLayer).toBe(false);
+  });
+});
+
+describe("ComposerPanel uploaded-reference layering", () => {
+  it("[EDIT-19] layers a chosen uploaded reference via the active full-tier banana model and closes immediately", async () => {
+    useConfigStore.setState({
+      profiles: [profile("a", "节点 A")], activeId: "a", catalogLoading: false,
+      catalog: [{ modelId: "nano-banana-3", name: "Nano Banana 3", nodes: [{ nodeId: "a", nodeName: "节点 A" }] }],
+    });
+    const reference: ReferenceItem = {
+      id: "ref-layer", label: 1, blob: new Blob(["x"], { type: "image/png" }), mime: "image/png", width: 600, height: 400,
+      sha256: "a".repeat(64), previewUrl: "blob:ref-layer", fileName: "参考图.png",
+    };
+    useSettingsStore.setState({
+      mode: "banana", model: "nano-banana-3", compareMode: false, nodeBId: "",
+      references: [reference], primaryRefId: null, bananaLayerCount: 5, prompt: "",
+    });
+    const runtime = makeRuntime();
+    const layerReference = vi.fn(() => new Promise<void>(() => {}));
+    (runtime.engine as unknown as { layerReference: typeof layerReference }).layerReference = layerReference;
+    const user = userEvent.setup();
+    render(<ComposerPanel runtime={runtime} />);
+    await user.click(screen.getByRole("button", { name: "参考图分层" }));
+    await user.click(screen.getByRole("button", { name: "对参考图 1 分层" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("会把这张参考图交给香蕉模型（节点 A · nano-banana-3）拆成同画幅的独立图层，原图仍留在参考图条。会再次调用模型并产生额外费用，以你的渠道实际计费为准。")).toBeTruthy();
+    await user.selectOptions(within(dialog).getByLabelText("分层数量"), "3");
+    await user.click(within(dialog).getByRole("button", { name: "确认分层" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(layerReference).toHaveBeenCalledWith({ reference, model: "nano-banana-3", count: 3 });
+    expect(layerReference).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("1 / 8 张参考")).toBeTruthy();
+  });
+
+  it("[EDIT-19] surfaces a layer error toast while keeping the uploaded reference", async () => {
+    useConfigStore.setState({
+      profiles: [profile("a", "节点 A")], activeId: "a", catalogLoading: false,
+      catalog: [{ modelId: "nano-banana-3", name: "Nano Banana 3", nodes: [{ nodeId: "a", nodeName: "节点 A" }] }],
+    });
+    const reference: ReferenceItem = {
+      id: "ref-fail", label: 1, blob: new Blob(["x"], { type: "image/png" }), mime: "image/png", width: 600, height: 400,
+      sha256: "a".repeat(64), previewUrl: "blob:ref-fail", fileName: "参考图.png",
+    };
+    useSettingsStore.setState({ mode: "banana", model: "nano-banana-3", references: [reference], primaryRefId: null, prompt: "" });
+    const runtime = makeRuntime();
+    const layerReference = vi.fn(async () => { throw new Error("boom"); });
+    (runtime.engine as unknown as { layerReference: typeof layerReference }).layerReference = layerReference;
+    const errorToast = vi.spyOn(toast, "error");
+    const user = userEvent.setup();
+    render(<ComposerPanel runtime={runtime} />);
+    await user.click(screen.getByRole("button", { name: "参考图分层" }));
+    await user.click(screen.getByRole("button", { name: "对参考图 1 分层" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认分层" }));
+    await waitFor(() => expect(errorToast).toHaveBeenCalledWith("分层失败，参考图已保留", { description: "boom" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("1 / 8 张参考")).toBeTruthy();
+  });
+
+  it("[EDIT-19] hides the reference-layer entry for basic-tier banana models", () => {
+    useConfigStore.setState({
+      profiles: [profile("a", "节点 A")], activeId: "a", catalogLoading: false,
+      catalog: [
+        { modelId: "nano-banana-2", name: "Nano Banana 2", nodes: [{ nodeId: "a", nodeName: "节点 A" }] },
+        { modelId: "nano-banana-3", name: "Nano Banana 3", nodes: [{ nodeId: "a", nodeName: "节点 A" }] },
+      ],
+    });
+    const reference: ReferenceItem = {
+      id: "ref-basic", label: 1, blob: new Blob(["x"], { type: "image/png" }), mime: "image/png", width: 600, height: 400,
+      sha256: "a".repeat(64), previewUrl: "blob:ref-basic", fileName: "参考图.png",
+    };
+    useSettingsStore.setState({ mode: "banana", model: "nano-banana-2", references: [reference], primaryRefId: null, prompt: "" });
+    render(<ComposerPanel runtime={makeRuntime()} />);
+    expect(screen.queryByRole("button", { name: "参考图分层" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "局部重绘参考图" })).toBeNull();
   });
 });
 

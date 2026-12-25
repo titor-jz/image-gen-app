@@ -106,10 +106,13 @@ export type ReferenceRepaintInput = {
   note?: string;
 };
 
+export type ReferenceLayerInput = { reference: ReferenceRepaintInput["reference"]; model: string; count: 2 | 3 | 4 | 5 };
+
 export type Engine = EngineCore & {
   upscale(resultId: string, target?: BananaEditTarget): Promise<void>;
   repaint(resultId: string, maskBlob: Blob, instruction: string, note?: string, target?: BananaEditTarget): Promise<void>;
   repaintReference(input: ReferenceRepaintInput): Promise<void>;
+  layerReference(input: ReferenceLayerInput): Promise<void>;
   layerResult(resultId: string, count: 2 | 3 | 4 | 5, target?: BananaEditTarget): Promise<void>;
   removeResult(resultId: string): void;
 };
@@ -1706,9 +1709,7 @@ function buildEngine(deps: EngineDeps): Engine {
     return runDerived("repaint", resultId, { mask: maskBlob, instruction, ...(note !== undefined ? { note } : {}), ...(target ? { target } : {}) });
   }
 
-  async function layerResult(resultId: string, count: 2 | 3 | 4 | 5, target?: BananaEditTarget): Promise<void> {
-    const source = await findSourceResult(resultId);
-    if (!source) throw new ApiError("GEN_UPSTREAM_FAILED", "找不到源结果");
+  async function runLayer(source: ClientResult, count: 2 | 3 | 4 | 5, target?: BananaEditTarget): Promise<void> {
     if (source.mime === "image/svg+xml") throw new ApiError("REQ_BAD_FORMAT", "SVG 结果不支持再次分层");
     const { node, model } = resolveEditDestination(source, target, "分层");
     buildNodeHeaders(node);
@@ -1739,29 +1740,35 @@ function buildEngine(deps: EngineDeps): Engine {
     }
   }
 
+  async function layerResult(resultId: string, count: 2 | 3 | 4 | 5, target?: BananaEditTarget): Promise<void> {
+    const source = await findSourceResult(resultId);
+    if (!source) throw new ApiError("GEN_UPSTREAM_FAILED", "找不到源结果");
+    return runLayer(source, count, target);
+  }
+
+  function referenceSource(reference: ReferenceRepaintInput["reference"], model: string, profile: { id: string; name: string; baseUrl: string }, prompt: string): ClientResult {
+    return {
+      id: `ref-source-${reference.id}`, imageId: `ref-source-${reference.id}`, blob: reference.blob, mime: reference.mime, prompt, model, size: "auto", createdAt: deps.now(), nodeId: profile.id, nodeName: profile.name, nodeBaseUrl: profile.baseUrl,
+      ...(reference.width > 0 ? { actualWidth: reference.width } : {}), ...(reference.height > 0 ? { actualHeight: reference.height } : {}),
+    };
+  }
+
+  async function layerReference(input: ReferenceLayerInput): Promise<void> {
+    const cfg = useConfigStore.getState();
+    const profile = cfg.profiles.find((item) => item.id === cfg.activeId);
+    if (!profile) throw new ApiError("GEN_UPSTREAM_FAILED", "找不到当前节点");
+    if (!profile.apiKey.trim()) throw new ApiError("AUTH_MISSING_KEY");
+    if (bananaModelTier(input.model) !== "full") throw new ApiError("REQ_BAD_FORMAT", "只有 Nano Banana 3 支持分层");
+    return runLayer(referenceSource(input.reference, input.model, profile, input.reference.fileName || "参考图分层"), input.count);
+  }
+
   async function repaintReference(input: ReferenceRepaintInput): Promise<void> {
     const cfg = useConfigStore.getState();
     const profile = cfg.profiles.find((item) => item.id === cfg.activeId);
     if (!profile) throw new ApiError("GEN_UPSTREAM_FAILED", "找不到当前节点");
     if (!profile.apiKey.trim()) throw new ApiError("AUTH_MISSING_KEY");
     if (bananaModelTier(input.model) !== "full") throw new ApiError("REQ_BAD_FORMAT", "只有 Nano Banana 3 支持局部重绘");
-    const reference = input.reference;
-    const source: ClientResult = {
-      id: `ref-source-${reference.id}`,
-      imageId: `ref-source-${reference.id}`,
-      blob: reference.blob,
-      mime: reference.mime,
-      prompt: reference.fileName || "参考图局部重绘",
-      model: input.model,
-      size: "auto",
-      createdAt: deps.now(),
-      nodeId: profile.id,
-      nodeName: profile.name,
-      nodeBaseUrl: profile.baseUrl,
-      ...(reference.width > 0 ? { actualWidth: reference.width } : {}),
-      ...(reference.height > 0 ? { actualHeight: reference.height } : {}),
-    };
-    return runDerived("repaint", source, { mask: input.mask, instruction: input.instruction, note: input.note });
+    return runDerived("repaint", referenceSource(input.reference, input.model, profile, input.reference.fileName || "参考图局部重绘"), { mask: input.mask, instruction: input.instruction, note: input.note });
   }
 
   function removeResult(resultId: string): void {
@@ -1999,7 +2006,7 @@ function buildEngine(deps: EngineDeps): Engine {
     listeners.clear();
   }
 
-  return { generate, cancelTask, resumeTask, dismissTask, recover, replaceResults, subscribe, getState, dispose, upscale, repaint, repaintReference, layerResult, removeResult };
+  return { generate, cancelTask, resumeTask, dismissTask, recover, replaceResults, subscribe, getState, dispose, upscale, repaint, repaintReference, layerReference, layerResult, removeResult };
 }
 
 export function createEngineCore(deps: EngineDeps): EngineCore {

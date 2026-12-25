@@ -124,7 +124,7 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
   const [capVersion, setCapVersion] = useState(0);
   const [probeState, setProbeState] = useState<"idle" | "confirm" | "running">("idle");
   const [showGuide, setShowGuide] = useState(false);
-  const [referenceRepaintOpen, setReferenceRepaintOpen] = useState(false);
+  const [referencePicker, setReferencePicker] = useState<"repaint" | "layer" | null>(null);
   const probeAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -418,7 +418,7 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
   const sizeLabel = SIZES.find((item) => item.value === size)?.label ?? size;
 
   const summaryMeta = `${mode === "banana" && bananaSvgLayer ? "1K" : quality.toUpperCase()} · ${sizeLabel}`;
-  const canRepaintReference = mode === "banana" && bananaTier === "full" && Boolean(activeProfile?.apiKey.trim());
+  const canEditReference = mode === "banana" && bananaTier === "full" && Boolean(activeProfile?.apiKey.trim());
   return (
     <div className="animate-fade-up">
       <div
@@ -434,7 +434,8 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
               onOptimize={() => void handleOptimize()} optimizeLoading={optimizeLoading} onPasteImage={handlePasteImage} />
             <ReferenceStrip references={references} primaryId={primaryRefId} refQuality={refQuality}
               onRefQualityChange={setRefQuality} onAddFiles={handleAddFiles} onRemove={handleRemoveReference} onSetPrimary={setPrimaryRef}
-              onRepaintReference={canRepaintReference ? () => setReferenceRepaintOpen(true) : undefined} />
+              onRepaintReference={canEditReference ? () => setReferencePicker("repaint") : undefined}
+              onLayerReference={canEditReference ? () => setReferencePicker("layer") : undefined} />
           </div>
           {/* ── 2 · 参数 ── */}
           <div className="min-w-0 border-t border-border/70 p-5 lg:border-t-0 lg:border-l">
@@ -464,13 +465,16 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
         </div>
         {showGuide && <div className="animate-fade-in border-t border-border/70 px-5 py-4"><PromptGuide /></div>}
       </div>
-      <ReferenceRepaintPicker
-        open={referenceRepaintOpen}
-        references={references}
-        onClose={() => setReferenceRepaintOpen(false)}
-        onPick={(id) => { setReferenceRepaintOpen(false); useTaskStore.getState().openReferenceRepaint(id); }}
-        onAddFiles={handleAddFiles}
-      />
+      <ReferenceRepaintPicker open={referencePicker !== null} references={references} onClose={() => setReferencePicker(null)}
+        onPick={(id) => { setReferencePicker(null); useTaskStore.getState().openReferenceRepaint(id); }} onAddFiles={handleAddFiles}
+        layerTargetLabel={activeProfile ? `${activeProfile.name} · ${effectiveModel}` : ""}
+        onLayer={referencePicker === "layer" ? (id, count) => {
+          const reference = references.find((item) => item.id === id);
+          if (!reference) return;
+          void runtime.engine!.layerReference({ reference, model: effectiveModel, count }).catch((error) => {
+            toast.error("分层失败，参考图已保留", { description: errorDescription(error) });
+          });
+        } : undefined} />
       <TaskList
         tasks={tasks}
         onCancelTask={(id) => runtime.engine!.cancelTask(id)}

@@ -283,6 +283,7 @@ describe("[UI-11] modal shell", () => {
   it("shows the chosen banana model and that this call incurs extra fees", () => {
     renderDialog({ editTarget: "测试节点 · nano-banana-3" });
     expect(screen.getByRole("dialog").textContent).toContain("将使用模型：测试节点 · nano-banana-3（香蕉模型）");
+    expect(screen.getByRole("dialog").textContent).toContain("🍌 将使用模型：测试节点 · nano-banana-3（香蕉模型）");
     expect(screen.getByText("本次调用会产生额外费用，以你的渠道实际计费为准")).toBeTruthy();
   });
 

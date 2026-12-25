@@ -1,0 +1,59 @@
+# 上传参考图分层设计
+
+**日期：** 2026-12-25
+**来源：** 用户反馈「不能对上传的图片进行分层，只能对已生成的图片进行分层」。方案已获确认；并明确香蕉专属参数区不要加深色底。
+
+## 1. 目标
+
+- 用户在香蕉模式 full-tier 下，可以直接对已上传的参考图做 2–5 层分层，不必先生成一张结果再分层。
+- 上传原图保留在参考图条；分层结果进入输出图库并按实际张数分组为 `分层 · N 张`。
+- 沿用现有分层提示词、透明静图 banana 请求、源节点必填和额外费用提示；不新增绑定目标选择器的分叉逻辑。
+
+## 2. 非目标
+
+- 不改结果卡上的「对这张图分层…」和「生成时分层」语义，不改已生成结果的分组逻辑。
+- 不改计费、不改模型路由、不新增价格/积分；不把固定积分写进确认文案。
+- 不上传原图到新接口、不写服务端存储；分层返回的图层只进入现有客户端结果流与历史记录。
+- 自动测试与浏览器验证全部使用 mock 上游；真实付费上游未验证。
+
+## 3. 交互
+
+- 入口条件与「局部重绘参考图」一致：`mode === "banana"`、当前 full-tier 香蕉模型、当前节点有 API Key。`ReferenceStrip` 在 `局部重绘…` 旁显示 `分层…`（无障碍名称 `参考图分层`），只在已有参考图时显示。
+- 复用 `ReferenceRepaintPicker` 的选图表单：点击入口后先进入 `选择参考图做分层` 选图弹窗；无参考图时可在弹窗里上传新参考图。多张参考图时逐张选择。
+- 选中参考图后在同一弹窗显示 `确认对参考图分层？`，内容与结果分层确认一致，由共享 `LayerConfirm` 渲染：
+  - 说明会再次调用香蕉模型并产生额外费用，以渠道实际计费为准；
+  - 2 / 3 / 4 / 5 层选择（`aria-label="分层数量"`，初始读取 `bananaLayerCount`，默认 5）；
+  - 显示实际调用节点与模型：`香蕉模型（{节点名} · {模型 id}）`；
+  - 不显示固定积分；`取消` 返回选择参考图界面，`确认分层` 后立即关闭弹窗。
+- 确认按钮 fire-and-forget 调用 `engine.layerReference`。失败时 toast 标题 `分层失败，参考图已保留`，描述取错误信息；不改变参考图条内容、不关闭/回滚已经产生的结果。
+
+## 4. 引擎接口
+
+`lib/client/engine.ts` 新增：
+
+```ts
+export type ReferenceLayerInput = {
+  reference: Pick<ReferenceItem, "id" | "blob" | "mime" | "width" | "height" | "fileName">;
+  model: string;
+  count: 2 | 3 | 4 | 5;
+};
+Engine.layerReference(input: ReferenceLayerInput): Promise<void>;
+```
+
+- 用当前 `activeId` 的节点与传入的当前模型；发送前拒绝缺节点、无 Key 或 non-full 模型，不调用 fetch。
+- 复用 `ReferenceRepaintInput["reference"]` 的字段集合构造一次性源对象（不写入结果列表）：标题取上传文件名，无扩展时回退 `参考图分层`，带原始 width/height；`nodeId/nodeName/nodeBaseUrl` 对应实际节点。
+- `layerResult` 与 `layerReference` 共用 `runLayer(source, count, target?)`：同一 `buildLayerDecomposePrompt(count)`、`mode:"banana"`、香蕉源模型校验、`n:1`、`outputFormat:"static"`、`primaryRefLabel:1`、单张源图 reference（原始字节 + sha256）、`banana:{transparent:true,svgLayer:false}`、`layerGroup:true`。上传参考图的 quality 回退 `1k`，size 为上传源对象的 `auto`。
+- 返回值进入既有 `generate` / `finishSuccess` 结果链，多图使用同一 groupKey 与 `分层 · N 张`；上传参考图对象不被修改。实际数量不足时继续用现有告警提示，不冒充成功层数。
+- `ResultActionMenu` 的层确认与上传参考图的确认共用 `components/overlays/LayerConfirm.tsx`，避免同一套层数控制和费用提示漂移。
+
+## 5. 香蕉模式视觉收尾
+
+- 保留：模式按钮 `🍌 香蕉`、香蕉专属参数行前缀、图片操作收费说明前缀、局部重绘/换色对话框模型行前缀、底部状态栏 `🍌 香蕉模式`。
+- 按用户明确要求，香蕉专属参数区不加淡暖色底也不加深色底，恢复原有浅背景与 `space-y-1.5` 布局；不再使用负边距的底色衬底。
+- 装饰性 `🍌` 用 `aria-hidden="true"` 包裹，可访问名称仍为「香蕉」「香蕉模型」，不改变功能；GPT 模式不出现香蕉标记。
+
+## 6. 验证
+
+- 单元/UI：`reference-strip` 入口可见性/回调；`reference-repaint-picker` 选图、2–5 层、目标标签、费用文案、取消返回与确认；`composer-banana-options` 真实接线、确认后立即关闭、保留参考图、错误 toast、basic tier 隐藏入口；`engine` 检查透明静图多图请求、sha256/源字节、结果分组与未改动参考图，以及 non-full/缺 Key 在 fetch 前拒绝。
+- 浏览器 mock E2E：上传参考图 → `参考图分层` → 选 `3` 层 → 确认 → 关闭 → `分层 · 3 张` 展开 3 张 → 请求只含该上传图且 `background=TRANSPARENT` → 参考图条仍显示 `1 / 8 张参考`。
+- 回归：原有结果卡分层、生成时分层、参考图局部重绘、视觉标记相关测试；`npm run check`、`npm run build`、全量 Playwright。

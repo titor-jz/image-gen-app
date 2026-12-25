@@ -94,6 +94,16 @@ describe("GenerateOptions mode and counts", () => {
     expect(props.onOutputFormatChange).toHaveBeenCalledWith("static");
   });
 
+  it("marks only the banana mode button with an aria-hidden decorative banana", () => {
+    const view = render(<GenerateOptions {...baseProps()} />);
+    const banana = screen.getByRole("button", { name: "香蕉" });
+    expect(banana.querySelector('[aria-hidden="true"]')?.textContent).toBe("🍌 ");
+    expect(banana.textContent).toBe("🍌 香蕉");
+    expect(screen.getByRole("button", { name: "GPT" }).textContent).toBe("GPT");
+    view.rerender(<GenerateOptions {...baseProps({ mode: "banana" })} />);
+    expect(screen.getByRole("button", { name: "香蕉" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("shows the banana hint and the dev probe link", () => {
     render(<GenerateOptions {...baseProps({ mode: "banana" })} />);
     expect(screen.getByText("仅 Gemini 图像模型")).toBeTruthy();

@@ -117,7 +117,7 @@ function GenerateOptionsImpl({
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
-                {option.label}
+                {option.value === "banana" ? <span aria-hidden="true">🍌 </span> : null}{option.label}
               </button>
             );
           })}

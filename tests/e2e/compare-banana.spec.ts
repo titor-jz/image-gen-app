@@ -299,6 +299,49 @@ test("recolor dialog zooms only its fixed canvas viewport and exposes a color pi
   await expect(page.getByLabel("十六进制色值")).toHaveValue("#123456");
 });
 
+test("uploaded reference can be layered with the chosen count and stays in the reference strip", async ({ page }) => {
+  const png = pngBytes(64, 64);
+  upstream.setRoute("/v1beta/models/gemini-nano-banana-3:generateContent", bananaResponse([
+    { mimeType: "image/png", data: png.toString("base64") },
+    { mimeType: "image/png", data: png.toString("base64") },
+    { mimeType: "image/png", data: png.toString("base64") },
+  ]));
+  await seedApp(page, {
+    profile: { baseUrl: `${upstream.baseUrl}/v1` },
+    settings: { defaultModel: "gemini-nano-banana-3", mode: "banana" },
+  });
+  await page.locator('input[type="file"]').setInputFiles({ name: "原图.png", mimeType: "image/png", buffer: png });
+  await expect(page.getByText("1 / 8 张参考")).toBeVisible();
+  await page.getByRole("button", { name: "参考图分层" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("选择参考图做分层")).toBeVisible();
+  await dialog.getByRole("button", { name: "对参考图 1 分层" }).click();
+  await expect(dialog.getByText("确认对参考图分层？")).toBeVisible();
+  await expect(dialog.getByText("会把这张参考图交给香蕉模型（测试节点 · gemini-nano-banana-3）拆成同画幅的独立图层，原图仍留在参考图条。会再次调用模型并产生额外费用，以你的渠道实际计费为准。")).toBeVisible();
+  await expect(dialog.getByText("确认后会调用香蕉模型（测试节点 · gemini-nano-banana-3），额外计费")).toBeVisible();
+  await expect(dialog.getByLabel("分层数量")).toHaveValue("5");
+  await dialog.getByLabel("分层数量").selectOption("3");
+  await dialog.getByRole("button", { name: "确认分层" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("分层 · 3 张")).toBeVisible({ timeout: 30_000 });
+  const group = page.getByText("分层 · 3 张").locator("..").locator("..");
+  await page.getByRole("button", { name: "展开 3" }).click();
+  await expect(group.locator("[data-result-id]")).toHaveCount(3);
+  await expect(page.getByText("1 / 8 张参考")).toBeVisible();
+  const requests = upstream.requests.filter((request) => request.url.includes("gemini-nano-banana-3:generateContent"));
+  expect(requests).toHaveLength(1);
+  const body = JSON.parse(new TextDecoder().decode(requests[0].body)) as {
+    contents?: Array<{ parts?: Array<{ inlineData?: { data?: string } }> }>;
+    generationConfig?: { imageConfig?: { background?: string } };
+  };
+  expect(JSON.stringify(body)).toContain("exactly 3 full-frame layers");
+  expect(JSON.stringify(body)).toContain("Output 3 images");
+  const inline = (body.contents ?? []).flatMap((content) => content.parts ?? []).filter((part) => part.inlineData);
+  expect(inline).toHaveLength(1);
+  expect(inline[0].inlineData?.data).toBe(png.toString("base64"));
+  expect(body.generationConfig?.imageConfig?.background).toBe("TRANSPARENT");
+});
+
 test("banana generation-time layers default to 5", async ({ page }) => {
   const png = pngBytes(64, 64);
   let calls = 0;
@@ -345,7 +388,7 @@ test("banana 4K upscale sends fixed prompt and records a banana history entry", 
   const card = page.locator("[data-result-id]").first();
   const requestCount = () => upstream.requests.filter((r) => r.url.includes("gemini-nano-banana-3:generateContent")).length;
   await card.getByRole("button", { name: "图片操作" }).click();
-  await expect(page.getByRole("note")).toHaveText("以下图片编辑会调用所选香蕉模型并产生额外费用，以你的渠道实际计费为准；下载和移除图片不收费。");
+  await expect(page.getByRole("note")).toHaveText("🍌 以下图片编辑会调用所选香蕉模型并产生额外费用，以你的渠道实际计费为准；下载和移除图片不收费。");
   await expect(page.getByText("重新生成 · 调用香蕉模型，额外计费")).toBeVisible();
   await page.getByRole("button", { name: /^4K 重绘/ }).click();
   await expect(page.getByRole("button", { name: "确认 4K 重绘" })).toBeVisible();
@@ -394,7 +437,7 @@ test("gpt-image result opens banana edits and 4K uses the explicitly selected ba
   await expect(card).toContainText("gpt-image-2");
   await card.getByRole("button", { name: "图片操作" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("note")).toHaveText("以下图片编辑会调用所选香蕉模型并产生额外费用，以你的渠道实际计费为准；下载和移除图片不收费。");
+  await expect(dialog.getByRole("note")).toHaveText("🍌 以下图片编辑会调用所选香蕉模型并产生额外费用，以你的渠道实际计费为准；下载和移除图片不收费。");
   for (const name of [/局部重绘…/, /指定色值换色…/, /对这张图分层…/, /^4K 重绘/]) {
     await expect(dialog.getByRole("button", { name })).toBeVisible();
   }

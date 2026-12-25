@@ -53,8 +53,11 @@ describe("BananaOptions model availability", () => {
 
 describe("BananaOptions tier capabilities", () => {
   it("renders the full tier copy and each feature hint as its title", () => {
-    render(<BananaOptions {...baseProps({ tier: "full" })} />);
+    const view = render(<BananaOptions {...baseProps({ tier: "full" })} />);
+    expect(view.container.querySelector('[data-slot="banana-options"]')?.className).toBe("space-y-1.5");
     expect(screen.getByText(FULL_TIER)).toBeTruthy();
+    expect(screen.getByText(FULL_TIER).textContent).toBe("🍌 " + FULL_TIER);
+    expect(screen.getByText(FULL_TIER).querySelector('[aria-hidden="true"]')?.textContent).toBe("🍌 ");
     expect(screen.queryByText(BASIC_TIER)).toBeNull();
     LABELS.forEach((label, index) => expect(screen.getByText(label).getAttribute("title")).toBe(HINTS[index]));
     expect(BANANA_FEATURES.map((feature) => feature.label)).toEqual(LABELS);
@@ -64,6 +67,7 @@ describe("BananaOptions tier capabilities", () => {
   it("shows only the basic copy and basic chip titles, without full-only controls", () => {
     render(<BananaOptions {...baseProps({ tier: "basic" })} />);
     expect(screen.getByText(BASIC_TIER)).toBeTruthy();
+    expect(screen.getByText(BASIC_TIER).textContent).toBe("🍌 " + BASIC_TIER);
     expect(screen.queryByText(FULL_TIER)).toBeNull();
     for (const label of LABELS) {
       expect(screen.getByText(label).getAttribute("title")).toBe("仅 Nano Banana 3 支持");

@@ -15,6 +15,7 @@ export type ReferenceStripProps = {
   onRemove: (id: string) => void;
   onSetPrimary: (id: string | null) => void;
   onRepaintReference?: () => void;
+  onLayerReference?: () => void;
   disabled?: boolean;
   error?: string | null;
 };
@@ -29,6 +30,7 @@ const ACCEPT_ATTRIBUTE = ACCEPTED_REFERENCE_TYPES.filter((type) => type !== "ima
 const THUMB_BASE = "block h-14 w-11 overflow-hidden rounded-[2px] border";
 const THUMB_PRIMARY = "border-[color:var(--inst-accent)] ring-2 ring-[color:var(--inst-accent)] ring-offset-1 ring-offset-background";
 const THUMB_IDLE = "border-border hover:border-foreground";
+const REF_ACTION = "h-8 rounded-md border border-border px-2.5 text-xs text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-40";
 
 export function ReferenceStrip({
   references,
@@ -38,7 +40,7 @@ export function ReferenceStrip({
   onAddFiles,
   onRemove,
   onSetPrimary,
-  onRepaintReference,
+  onRepaintReference, onLayerReference,
   disabled = false,
   error,
 }: ReferenceStripProps) {
@@ -164,17 +166,8 @@ export function ReferenceStrip({
           </>
         )}
 
-        {onRepaintReference && references.length > 0 ? (
-          <button
-            type="button"
-            aria-label="局部重绘参考图"
-            onClick={onRepaintReference}
-            disabled={disabled}
-            className="h-8 rounded-md border border-border px-2.5 text-xs text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-40"
-          >
-            局部重绘…
-          </button>
-        ) : null}
+        {onRepaintReference && references.length > 0 ? <button type="button" aria-label="局部重绘参考图" onClick={onRepaintReference} disabled={disabled} className={REF_ACTION}>局部重绘…</button> : null}
+        {onLayerReference && references.length > 0 ? <button type="button" aria-label="参考图分层" onClick={onLayerReference} disabled={disabled} className={REF_ACTION}>分层…</button> : null}
 
         <SelectChip
           label="参考图清晰度"

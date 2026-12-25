@@ -1,0 +1,14 @@
+# 上传参考图分层 Implementation Plan
+
+**Goal:** 在香蕉 full-tier 下直接对上传参考图做 2–5 层分层；原图留在参考图条，结果按实际张数分组；同时收尾已确认的香蕉视觉调整（参数区恢复浅背景）。
+
+**Spec:** `docs/superpowers/specs/2026-12-25-reference-image-layering-design.md`
+
+## Steps
+
+- [x] 入口与选图：`ReferenceStrip` 增加可选 `onLayerReference`，在 `局部重绘…` 旁显示 `分层…`；`ReferenceRepaintPicker` 支持层模式，沿用选图/上传表单。
+- [x] 确认体验：提取共享 `LayerConfirm`，复用 2–5 层选择、默认设置层数、实际 `节点 · 模型` 文案、额外费用提示；确认后立即关闭，错误 toast 保留参考图。
+- [x] 引擎：新增 `ReferenceLayerInput` / `engine.layerReference`；抽出 `runLayer` 与 `referenceSource`，复用现有透明静图 banana 请求、sha256 和 `layerGroup`，不改结果卡分层调用。
+- [x] 测试：补 UI（入口、选图、确认、取消、关闭、错误、门控）、引擎（请求、分组、不改参考图、拒绝）和 E2E（上传 → 3 层 → 展开 → 请求校验 → 原图仍在）。
+- [x] 视觉：移除香蕉专属参数区淡暖色底并恢复 `space-y-1.5`；保留其余 `🍌` 装饰与状态栏标记；重出预览确认浅背景。
+- [ ] 完整验证（`npm run check`、`npm run build`、全量 Playwright）、提交推送，记录上线与回滚版本。

@@ -91,7 +91,7 @@ export function HexRecolorDialog({ result, editTarget, onClose, onSubmit }: HexR
   return (
     <Modal open onOpenChange={(open) => { if (!open) onClose(); }} title="指定色值换色" ariaLabel="指定色值换色"
       description="涂抹或框选要换色的对象，输入十六进制色值；保留原图，新图进入结果区。">
-      {editTarget ? <p className="text-xs text-muted-foreground">将使用模型：<span className="text-foreground">{editTarget}</span>（香蕉模型）</p> : null}
+      {editTarget ? <p className="text-xs text-muted-foreground"><span aria-hidden="true">🍌 </span>将使用模型：<span className="text-foreground">{editTarget}</span>（香蕉模型）</p> : null}
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex items-center gap-1" role="group" aria-label="绘制工具">
           <button type="button" aria-pressed={shownMode === "brush"} onClick={() => setMode("brush")} className={chipClass}><Brush className="size-3.5" aria-hidden="true" />画笔</button>
