@@ -46,3 +46,11 @@
 - `npm run check`：77 文件 / 1391 测试通过，覆盖率、lint、typecheck、LOC total 20572 / 20572。
 - `npm run build` 成功；全量 Playwright 36/36 通过（E2E 覆盖香蕉模式默认原图直传与提示、2480×3508 推荐 4K、手动 2K 降档、动态预计耗时、最终 `imageSize=2K` 且上传字节为原图）。首轮、二轮曾分别偶发 v4 历史迁移和 mobile 布局 502，相关路径未在本轮改动；单独重跑及最终全量均通过。
 - 提交 `fbe8b6e` 已推送。VPS Build `DAMIx-LeHBpBzJS-1sSQV`，回滚 `Hiiial5p6apcar4mZlK3K`（`02377cd`）；Worker Version `b53f749e-1675-40bb-8865-1ab323d2edf3`、Build `CD56tXvw27HyyeQUzfXvZ`（100%），回滚 `09eef227-35ef-4a2e-997f-0687c3d7487f`（`02377cd`，Build `vDOPQy2Baj1GmFHrrsF3t`）。VPS 环境备份 `/root/image-gen.env.before-fbe8b6e`。
+
+## 档位上限与分档预计耗时验证结果（2026-12-25 22:57 CST）
+
+- 用户补充：1K 参考图不能手动选 4K；耗时不能所有非 3 层 1K 都写 2–5 分钟。实现为高于推荐档的选项禁用（1K→1K，2K→2K/1K，4K→4K/2K/1K），picker 将 `layerQuality` 夹到推荐档并在说明中写最高可选推荐档。
+- 预计耗时改为 `35 秒/层 × 层数 × 档位系数`（2K=1.6、4K=2.5），0.8–1.25 倍范围向上取整到分钟；仅 3 层 1K 使用实测约 105 秒→约 2 分钟。示例：1K 4 层约 2–3 分钟，4K 5 层约 6–10 分钟，两者不再相同；所有非实测组合仍标注未实测、粗略估算、可能更久、以上游实际为准。本轮未重新调用真实付费上游。
+- `npm run check`：77 文件 / 1392 测试通过，覆盖率、lint、typecheck、LOC total 20572 / 20572。
+- `npm run build` 成功；全量 Playwright 37/37 通过（新增 E2E：1024×1024 图 4K/2K 选项禁用，确认后请求 `imageSize=1K`；4K 5 层=6–10 分钟，1K 4 层=2–3 分钟，3 层 1K 实测文案）。
+- 提交 `60afeea` 已推送。VPS Build `EDw-nGBBI6p3QX23u3O3F`，回滚 `DAMIx-LeHBpBzJS-1sSQV`（`fbe8b6e`）；Worker Version `7881d1ad-e29c-4d11-98f3-1f2814abe1ef`、Build `ClgciQtkyW7a4eNshvL8z`（100%），回滚 `b53f749e-1675-40bb-8865-1ab323d2edf3`（`fbe8b6e`，Build `CD56tXvw27HyyeQUzfXvZ`）。VPS 环境备份 `/root/image-gen.env.before-60afeea`。
