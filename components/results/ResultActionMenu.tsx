@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { Modal } from "@/components/overlays/Modal";
 import { useSettingsStore } from "@/lib/client/state";
+import { bananaEditTargetKey, bananaEditTargetLabel, type BananaEditTarget } from "@/lib/core/banana-edit-target";
 import type { ResultEditGate } from "@/lib/core/result-edit";
 
 export type ResultGroupAction = { label: string; run: () => void };
@@ -16,11 +17,12 @@ export type ResultActionMenuProps = {
   onDownload: () => void;
   onSaveToGallery?: () => void;
   onShowLog?: () => void;
-  onUpscale?: () => void | Promise<void>;
-  onRepaint?: () => void;
-  onRecolor?: () => void;
-  onLayer?: (count: 2 | 3 | 4 | 5) => void | Promise<void>;
+  onUpscale?: (target?: BananaEditTarget) => void | Promise<void>;
+  onRepaint?: (target?: BananaEditTarget) => void;
+  onRecolor?: (target?: BananaEditTarget) => void;
+  onLayer?: (count: 2 | 3 | 4 | 5, target?: BananaEditTarget) => void | Promise<void>;
   onRemove?: () => void | Promise<void>;
+  bananaTargets?: BananaEditTarget[];
   /** 层组卡片：隐藏单图编辑入口，主操作改为整组下载或保存。 */
   groupAction?: ResultGroupAction;
   className?: string;
@@ -31,6 +33,32 @@ const TRIGGER = "absolute right-2 top-2 z-20 inline-flex h-8 w-8 items-center ju
 const ROW = "flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50";
 const QUIET = "rounded-md px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
 const PRIMARY = "rounded-md bg-foreground px-3 py-2 text-sm font-medium text-background transition-opacity disabled:opacity-40";
+
+function TargetPicker({ targets, value, onChange, disabled }: {
+  targets: BananaEditTarget[];
+  value: string;
+  onChange: (key: string) => void;
+  disabled: boolean;
+}) {
+  if (targets.length === 0) return null;
+  return (
+    <label className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+      <span className="shrink-0">使用模型</span>
+      <select
+        aria-label="用于编辑的香蕉模型"
+        value={value}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+        className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-xs text-foreground disabled:opacity-40"
+      >
+        {targets.map((target) => {
+          const key = bananaEditTargetKey(target);
+          return <option key={key} value={key}>{bananaEditTargetLabel(target)}</option>;
+        })}
+      </select>
+    </label>
+  );
+}
 
 function ActionRow({ icon: Icon, label, hint, onClick, danger = false }: {
   icon: LucideIcon;
@@ -51,14 +79,18 @@ function ActionRow({ icon: Icon, label, hint, onClick, danger = false }: {
 }
 
 export function ResultActionMenu({
-  appMode, gate, onDownload, onSaveToGallery, onShowLog, onUpscale, onRepaint, onRecolor, onLayer, onRemove, groupAction, className,
+  appMode, gate, onDownload, onSaveToGallery, onShowLog, onUpscale, onRepaint, onRecolor, onLayer, onRemove, groupAction, className, bananaTargets,
 }: ResultActionMenuProps) {
   const defaultLayerCount = useSettingsStore((s) => s.bananaLayerCount);
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
   const [layerCount, setLayerCount] = useState<2 | 3 | 4 | 5>(defaultLayerCount);
+  const [targetKey, setTargetKey] = useState("");
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  const targets = bananaTargets ?? [];
+  const selectedTarget = targets.find((target) => bananaEditTargetKey(target) === targetKey) ?? targets[0];
+  const selectedKey = selectedTarget ? bananaEditTargetKey(selectedTarget) : "";
 
   function changeOpen(next: boolean) {
     if (!next && busyRef.current) return;
@@ -105,9 +137,10 @@ export function ResultActionMenu({
             <p className="text-sm leading-relaxed text-muted-foreground">
               会再次调用 Nano Banana 3，大约花费 6 积分（以你的渠道实际计费为准）。4K 重绘会重新生成一张图，无法撤销。
             </p>
+            <TargetPicker targets={targets} value={selectedKey} onChange={setTargetKey} disabled={busy} />
             <div className="flex justify-end gap-2">
               <button type="button" autoFocus disabled={busy} className={QUIET} onClick={() => setConfirm(null)}>取消</button>
-              <button type="button" disabled={busy} className={PRIMARY} onClick={() => void run(onUpscale!)}>确认 4K 重绘</button>
+              <button type="button" disabled={busy} className={PRIMARY} onClick={() => void run(() => selectedTarget ? onUpscale!(selectedTarget) : onUpscale!())}>确认 4K 重绘</button>
             </div>
           </div>
         ) : confirm === "layer" ? (
@@ -115,6 +148,7 @@ export function ResultActionMenu({
             <p className="text-sm leading-relaxed text-muted-foreground">
               会把这张图交给 Nano Banana 3 拆成同画幅的独立图层，原图会保留。会再次调用模型并产生额外费用，以你的渠道实际计费为准。
             </p>
+            <TargetPicker targets={targets} value={selectedKey} onChange={setTargetKey} disabled={busy} />
             <label className="flex items-center gap-2 text-sm">
               层数
               <select
@@ -136,7 +170,7 @@ export function ResultActionMenu({
             <p className="text-xs leading-relaxed text-muted-foreground">生成后会再调用一次 Nano Banana 3，额外计费</p>
             <div className="flex justify-end gap-2">
               <button type="button" autoFocus disabled={busy} className={QUIET} onClick={() => setConfirm(null)}>取消</button>
-              <button type="button" disabled={busy} className={PRIMARY} onClick={() => void run(() => onLayer!(layerCount))}>确认分层</button>
+              <button type="button" disabled={busy} className={PRIMARY} onClick={() => void run(() => selectedTarget ? onLayer!(layerCount, selectedTarget) : onLayer!(layerCount))}>确认分层</button>
             </div>
           </div>
         ) : confirm === "remove" ? (
@@ -149,11 +183,16 @@ export function ResultActionMenu({
           </div>
         ) : (
           <div className="-mx-2 flex flex-col gap-0.5">
+            {!groupAction && gate === "ready" && targets.length > 0 && (onRepaint || onRecolor || onLayer || onUpscale) ? (
+              <div className="px-3 pb-2">
+                <TargetPicker targets={targets} value={selectedKey} onChange={setTargetKey} disabled={busy} />
+              </div>
+            ) : null}
             {!groupAction && gate === "ready" && onRepaint ? (
-              <ActionRow icon={Crop} label="局部重绘…" hint="涂抹要改的区域" onClick={() => void run(onRepaint)} />
+              <ActionRow icon={Crop} label="局部重绘…" hint="涂抹要改的区域" onClick={() => void run(() => selectedTarget ? onRepaint(selectedTarget) : onRepaint())} />
             ) : null}
             {!groupAction && gate === "ready" && onRecolor ? (
-              <ActionRow icon={Palette} label="指定色值换色…" hint="涂抹对象 · 输入 HEX 色值" onClick={() => void run(onRecolor)} />
+              <ActionRow icon={Palette} label="指定色值换色…" hint="涂抹对象 · 输入 HEX 色值" onClick={() => void run(() => selectedTarget ? onRecolor(selectedTarget) : onRecolor())} />
             ) : null}
             {!groupAction && gate === "ready" && onLayer ? (
               <ActionRow icon={Layers} label="对这张图分层…" hint="拆成 2–5 张同画幅图层 · 额外计费" onClick={() => { setLayerCount(defaultLayerCount); setConfirm("layer"); }} />
@@ -161,8 +200,8 @@ export function ResultActionMenu({
             {!groupAction && gate === "ready" && onUpscale ? (
               <ActionRow icon={Maximize2} label="4K 重绘" hint="重新生成 · 约 6 积分" onClick={() => setConfirm("upscale")} />
             ) : null}
-            {!groupAction && gate === "needs-gemini-key" && (onRepaint || onUpscale || onRecolor || onLayer) ? (
-              <p className="px-3 py-2 text-xs leading-relaxed text-muted-foreground">需要该节点配置 Gemini 图像 Key</p>
+            {!groupAction && gate === "needs-banana-target" && (onRepaint || onUpscale || onRecolor || onLayer) ? (
+              <p className="px-3 py-2 text-xs leading-relaxed text-muted-foreground">需要配置可用的 Nano Banana 3 节点与 Key</p>
             ) : null}
             {groupAction ? (
               <ActionRow icon={appMode ? FolderDown : Download} label={groupAction.label} onClick={() => void run(groupAction.run)} />

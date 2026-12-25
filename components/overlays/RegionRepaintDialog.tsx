@@ -17,6 +17,7 @@ export { drawMaskPreview };
 export type RegionRepaintDialogProps = {
   result?: ClientResult;
   reference?: ReferenceItem;
+  editTarget?: string;
   onClose: () => void;
   onSubmit: (mask: Blob, instruction: string, note: string) => Promise<void>;
 };
@@ -26,7 +27,7 @@ const chipClass = "inline-flex items-center gap-1 rounded-md border border-borde
 const primaryClass = "inline-flex items-center gap-1.5 rounded-md bg-foreground px-3 py-1.5 text-sm font-medium text-background transition-opacity disabled:cursor-not-allowed disabled:opacity-40";
 const quietClass = "rounded-md px-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
 
-export function RegionRepaintDialog({ result, reference, onClose, onSubmit }: RegionRepaintDialogProps) {
+export function RegionRepaintDialog({ result, reference, editTarget, onClose, onSubmit }: RegionRepaintDialogProps) {
   const sourceSize = result
     ? initialDimensions(result)
     : { width: Math.max(1, reference?.width || 1024), height: Math.max(1, reference?.height || 1024) };
@@ -94,6 +95,8 @@ export function RegionRepaintDialog({ result, reference, onClose, onSubmit }: Re
       placement="center"
       contentClassName="flex max-h-[90vh] max-w-full flex-col gap-3 overflow-x-hidden overflow-y-auto"
     >
+      {editTarget ? <p className="text-xs text-muted-foreground">将使用模型：<span className="text-foreground">{editTarget}</span></p> : null}
+
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex items-center gap-1" role="group" aria-label="绘制工具">
           <button type="button" aria-pressed={mode === "brush"} onClick={() => setMode("brush")} className={chipClass}>

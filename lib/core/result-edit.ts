@@ -1,22 +1,10 @@
-import { bananaModelTier } from "./rules";
+export type ResultEditGate = "ready" | "unsupported-format" | "needs-banana-target";
 
-export type ResultEditGate = "ready" | "needs-gemini-key" | "unsupported-model" | "unsupported-format" | "missing-node";
-
-export type ResultEditGateInput = {
-  model: string;
-  mime: string;
-  nodeId?: string;
-  activeId: string;
-  nodes: ReadonlyArray<{ id: string; hasKey: boolean }>;
-};
+export type ResultEditGateInput = { mime: string; hasBananaTarget: boolean };
 
 export function resultEditGate(input: ResultEditGateInput): ResultEditGate {
   if (input.mime === "image/svg+xml") return "unsupported-format";
-  if (bananaModelTier(input.model) !== "full") return "unsupported-model";
-  const node = input.nodes.find((item) => item.id === (input.nodeId || input.activeId));
-  if (!node) return "missing-node";
-  if (!node.hasKey) return "needs-gemini-key";
-  return "ready";
+  return input.hasBananaTarget ? "ready" : "needs-banana-target";
 }
 
 export function normalizeHexColor(value: string): string | null {

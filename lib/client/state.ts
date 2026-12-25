@@ -11,6 +11,7 @@ import {
   type ClientStorage,
   type OptimizeConfig,
 } from "@/lib/client/storage";
+import type { BananaEditTarget } from "@/lib/core/banana-edit-target";
 import type { ErrorCode } from "@/lib/core/errors";
 import type { AspectRatio, GenerateMode, OutputFormat, Quality } from "@/lib/core/rules";
 import type { GenerateResult } from "@/lib/types";
@@ -123,8 +124,10 @@ export type TaskState = {
   errorCode: ErrorCode | undefined;
   viewerId: string | null;
   repaintResultId: string | null;
+  repaintTarget: BananaEditTarget | null;
   repaintReferenceId: string | null;
   recolorResultId: string | null;
+  recolorTarget: BananaEditTarget | null;
   relayLogResultId: string | null;
   historyOpen: boolean;
   settingsOpen: boolean;
@@ -144,11 +147,11 @@ export type TaskState = {
   clearError: () => void;
   openViewer: (id: string) => void;
   closeViewer: () => void;
-  openRepaint: (id: string) => void;
+  openRepaint: (id: string, target?: BananaEditTarget) => void;
   closeRepaint: () => void;
   openReferenceRepaint: (id: string) => void;
   closeReferenceRepaint: () => void;
-  openRecolor: (id: string) => void;
+  openRecolor: (id: string, target?: BananaEditTarget) => void;
   closeRecolor: () => void;
   openRelayLog: (id: string) => void;
   closeRelayLog: () => void;
@@ -529,8 +532,10 @@ export const useTaskStore = create<TaskState>()(subscribeWithSelector((set, get)
   errorCode: undefined,
   viewerId: null,
   repaintResultId: null,
+  repaintTarget: null,
   repaintReferenceId: null,
   recolorResultId: null,
+  recolorTarget: null,
   relayLogResultId: null,
   historyOpen: false,
   settingsOpen: false,
@@ -574,12 +579,12 @@ export const useTaskStore = create<TaskState>()(subscribeWithSelector((set, get)
   clearError: () => set({ error: undefined, errorCode: undefined }),
   openViewer: (id) => set({ viewerId: id }),
   closeViewer: () => set({ viewerId: null }),
-  openRepaint: (id) => set({ repaintResultId: id }),
-  closeRepaint: () => set({ repaintResultId: null }),
+  openRepaint: (id, target) => set({ repaintResultId: id, repaintTarget: target ?? null }),
+  closeRepaint: () => set({ repaintResultId: null, repaintTarget: null }),
   openReferenceRepaint: (id) => set({ repaintReferenceId: id }),
   closeReferenceRepaint: () => set({ repaintReferenceId: null }),
-  openRecolor: (id) => set({ recolorResultId: id }),
-  closeRecolor: () => set({ recolorResultId: null }),
+  openRecolor: (id, target) => set({ recolorResultId: id, recolorTarget: target ?? null }),
+  closeRecolor: () => set({ recolorResultId: null, recolorTarget: null }),
   openRelayLog: (id) => set({ relayLogResultId: id }),
   closeRelayLog: () => set({ relayLogResultId: null }),
   setHistoryOpen: (open) => set({ historyOpen: open }),
@@ -727,8 +732,10 @@ export function resetStoresForTests(): void {
     errorCode: undefined,
     viewerId: null,
     repaintResultId: null,
+    repaintTarget: null,
     repaintReferenceId: null,
     recolorResultId: null,
+    recolorTarget: null,
     relayLogResultId: null,
     historyOpen: false,
     settingsOpen: false,

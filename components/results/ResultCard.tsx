@@ -3,7 +3,7 @@
 import { memo, useState, type CSSProperties, type ReactNode } from 'react';
 import { useObjectUrl } from '@/lib/client/use-object-url';
 import type { ClientResult } from '@/lib/client/state';
-import { bananaModelTier } from '@/lib/core/rules';
+import type { BananaEditTarget } from '@/lib/core/banana-edit-target';
 import type { ResultEditGate } from '@/lib/core/result-edit';
 import { FadeInImage } from './FadeInImage';
 import { ResultActionMenu, type ResultGroupAction } from './ResultActionMenu';
@@ -17,10 +17,11 @@ export type ResultCardProps = {
   onSaveToGallery?: (r: ClientResult) => void;
   onRemove?: (id: string) => void;
   onShowLog?: (id: string) => void;
-  onUpscale?: (id: string) => void;
-  onRepaint?: (id: string) => void;
-  onRecolor?: (id: string) => void;
-  onLayer?: (id: string, count: 2 | 3 | 4 | 5) => void | Promise<void>;
+  onUpscale?: (id: string, target?: BananaEditTarget) => void;
+  onRepaint?: (id: string, target?: BananaEditTarget) => void;
+  onRecolor?: (id: string, target?: BananaEditTarget) => void;
+  onLayer?: (id: string, count: 2 | 3 | 4 | 5, target?: BananaEditTarget) => void | Promise<void>;
+  bananaTargets?: BananaEditTarget[];
   editGate?: ResultEditGate;
   groupAction?: ResultGroupAction;
   coverAction?: ReactNode;
@@ -39,10 +40,6 @@ export function fixedResultRatio(size: string): number {
   return SIZE_RATIOS[size] ?? 1;
 }
 
-export function canBananaAction(r: Pick<ClientResult, 'model' | 'mime'>): boolean {
-  return bananaModelTier(r.model) === 'full' && r.mime !== 'image/svg+xml';
-}
-
 const CHECKERBOARD = 'linear-gradient(45deg, rgba(127,127,127,0.35) 25%, transparent 25%), linear-gradient(-45deg, rgba(127,127,127,0.35) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(127,127,127,0.35) 75%), linear-gradient(-45deg, transparent 75%, rgba(127,127,127,0.35) 75%)';
 
 function ResultCardImpl({
@@ -58,6 +55,7 @@ function ResultCardImpl({
   onRepaint,
   onRecolor,
   onLayer,
+  bananaTargets,
   editGate,
   groupAction,
   coverAction,
@@ -80,7 +78,7 @@ function ResultCardImpl({
   const showGif = result.mime === 'image/gif';
   const showSvg = result.mime === 'image/svg+xml';
   const showAlpha = Boolean(result.hasAlpha);
-  const resolvedGate = editGate ?? (canBananaAction(result) ? 'ready' : 'unsupported-model');
+  const resolvedGate = editGate ?? (result.mime === 'image/svg+xml' ? 'unsupported-format' : 'ready');
 
   return (
     <div
@@ -136,11 +134,12 @@ function ResultCardImpl({
         onDownload={() => onDownload(result)}
         onSaveToGallery={onSaveToGallery ? () => onSaveToGallery(result) : undefined}
         onShowLog={onShowLog ? () => onShowLog(result.id) : undefined}
-        onUpscale={onUpscale ? () => onUpscale(result.id) : undefined}
-        onRepaint={onRepaint ? () => onRepaint(result.id) : undefined}
-        onRecolor={onRecolor ? () => onRecolor(result.id) : undefined}
-        onLayer={onLayer && result.mime !== 'image/svg+xml' ? (count) => onLayer(result.id, count) : undefined}
+        onUpscale={onUpscale ? (target) => (target ? onUpscale(result.id, target) : onUpscale(result.id)) : undefined}
+        onRepaint={onRepaint ? (target) => (target ? onRepaint(result.id, target) : onRepaint(result.id)) : undefined}
+        onRecolor={onRecolor ? (target) => (target ? onRecolor(result.id, target) : onRecolor(result.id)) : undefined}
+        onLayer={onLayer && result.mime !== 'image/svg+xml' ? (count, target) => (target ? onLayer(result.id, count, target) : onLayer(result.id, count)) : undefined}
         onRemove={onRemove ? () => onRemove(result.id) : undefined}
+        bananaTargets={bananaTargets}
         groupAction={groupAction}
       />
     </div>

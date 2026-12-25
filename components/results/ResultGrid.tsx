@@ -4,6 +4,7 @@ import { memo, useMemo, useState, type ReactElement } from 'react';
 import { ChevronDown, Download, FolderDown } from 'lucide-react';
 import { buildResultRenderItems, type ResultGroup } from '@/lib/client/result-groups';
 import type { ClientResult } from '@/lib/client/state';
+import type { BananaEditTarget } from '@/lib/core/banana-edit-target';
 import type { ResultEditGate } from '@/lib/core/result-edit';
 import { fixedResultRatio, ResultCard } from './ResultCard';
 
@@ -13,12 +14,13 @@ export type ResultGridActions = {
   onSaveToGallery?: (r: ClientResult) => void;
   onRemove?: (id: string) => void;
   onShowLog?: (id: string) => void;
-  onUpscale?: (id: string) => void | Promise<void>;
+  onUpscale?: (id: string, target?: BananaEditTarget) => void | Promise<void>;
   editGateFor?: (result: ClientResult) => ResultEditGate;
   showLogFor?: (result: ClientResult) => boolean;
-  onRepaint?: (id: string) => void;
-  onRecolor?: (id: string) => void;
-  onLayer?: (id: string, count: 2 | 3 | 4 | 5) => void | Promise<void>;
+  onRepaint?: (id: string, target?: BananaEditTarget) => void;
+  onRecolor?: (id: string, target?: BananaEditTarget) => void;
+  onLayer?: (id: string, count: 2 | 3 | 4 | 5, target?: BananaEditTarget) => void | Promise<void>;
+  bananaTargets?: BananaEditTarget[];
   onDownloadAll: (rs: ClientResult[]) => void;
   onSaveAll?: (rs: ClientResult[]) => void;
 };
@@ -112,6 +114,7 @@ function ResultGridImpl({ results, hasRunning, appMode, actions }: ResultGridPro
     onRepaint: actions.onRepaint,
     onRecolor: actions.onRecolor,
     onLayer: actions.onLayer,
+    bananaTargets: actions.bananaTargets,
   };
 
   return (

@@ -6,17 +6,12 @@ import {
   resultEditGate,
 } from "@/lib/core/result-edit";
 
-const nodes = [{ id: "n1", hasKey: true }];
-const base = { model: "nano-banana-3", mime: "image/png", nodeId: "n1", activeId: "n1", nodes };
-
 describe("result edit helpers", () => {
-  it("[EDIT-01] computes gate by format, tier, node and key", () => {
-    expect(resultEditGate(base)).toBe("ready");
-    expect(resultEditGate({ ...base, nodes: [{ id: "n1", hasKey: false }] })).toBe("needs-gemini-key");
-    expect(resultEditGate({ ...base, model: "nano-banana-2" })).toBe("unsupported-model");
-    expect(resultEditGate({ ...base, mime: "image/svg+xml" })).toBe("unsupported-format");
-    expect(resultEditGate({ ...base, nodeId: "gone" })).toBe("missing-node");
-    expect(resultEditGate({ ...base, nodeId: undefined })).toBe("ready");
+  it("[EDIT-01] gates by source format and an explicit banana target, not the source model", () => {
+    expect(resultEditGate({ mime: "image/png", hasBananaTarget: true })).toBe("ready");
+    expect(resultEditGate({ mime: "image/jpeg", hasBananaTarget: true })).toBe("ready");
+    expect(resultEditGate({ mime: "image/png", hasBananaTarget: false })).toBe("needs-banana-target");
+    expect(resultEditGate({ mime: "image/svg+xml", hasBananaTarget: true })).toBe("unsupported-format");
   });
 
   it("[EDIT-02] normalizes hex and embeds the exact color in the prompt", () => {

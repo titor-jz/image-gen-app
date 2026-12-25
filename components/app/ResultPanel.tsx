@@ -12,6 +12,7 @@ import {
 } from "@/lib/client/images";
 import type { BrowserRuntime } from "@/lib/client/runtime";
 import { useConfigStore, useTaskStore, type ClientResult, type GenTaskStatus } from "@/lib/client/state";
+import { availableBananaEditTargets, type BananaEditTarget } from "@/lib/core/banana-edit-target";
 import { hasRelayLogAccess, resultEditGate } from "@/lib/core/result-edit";
 import { useIsCapacitor } from "./EngineProvider";
 
@@ -61,6 +62,11 @@ export function ResultPanel({ runtime }: { runtime: BrowserRuntime }) {
   const appMode = useIsCapacitor();
   const profiles = useConfigStore((s) => s.profiles);
   const activeId = useConfigStore((s) => s.activeId);
+  const catalog = useConfigStore((s) => s.catalog);
+  const bananaTargets = useMemo(
+    () => availableBananaEditTargets(catalog, profiles, activeId),
+    [catalog, profiles, activeId],
+  );
 
   const onPreview = useCallback((id: string) => {
     useTaskStore.getState().openViewer(id);
@@ -98,9 +104,9 @@ export function ResultPanel({ runtime }: { runtime: BrowserRuntime }) {
   }, []);
 
   const onUpscale = useCallback(
-    async (id: string) => {
+    async (id: string, target?: BananaEditTarget) => {
       try {
-        await runtime.engine!.upscale(id);
+        await runtime.engine!.upscale(id, target);
       } catch (error) {
         toast.error("放大失败", { description: errorDescription(error) });
       }
@@ -108,16 +114,11 @@ export function ResultPanel({ runtime }: { runtime: BrowserRuntime }) {
     [runtime],
   );
 
+  const hasBananaTarget = bananaTargets.length > 0;
   const editGateFor = useCallback(
     (result: ClientResult) =>
-      resultEditGate({
-        model: result.model,
-        mime: result.mime,
-        nodeId: typeof result.nodeId === "string" ? result.nodeId : undefined,
-        activeId,
-        nodes: profiles.map((p) => ({ id: p.id, hasKey: Boolean(p.apiKey.trim()) })),
-      }),
-    [activeId, profiles],
+      resultEditGate({ mime: result.mime, hasBananaTarget }),
+    [hasBananaTarget],
   );
 
   const showLogFor = useCallback(
@@ -130,17 +131,17 @@ export function ResultPanel({ runtime }: { runtime: BrowserRuntime }) {
     [activeId, profiles],
   );
 
-  const onRepaint = useCallback((id: string) => {
-    useTaskStore.getState().openRepaint(id);
+  const onRepaint = useCallback((id: string, target?: BananaEditTarget) => {
+    useTaskStore.getState().openRepaint(id, target);
   }, []);
 
-  const onRecolor = useCallback((id: string) => {
-    useTaskStore.getState().openRecolor(id);
+  const onRecolor = useCallback((id: string, target?: BananaEditTarget) => {
+    useTaskStore.getState().openRecolor(id, target);
   }, []);
 
   const onLayer = useCallback(
-    (id: string, count: 2 | 3 | 4 | 5) => {
-      void runtime.engine!.layerResult(id, count).catch((error) => {
+    (id: string, count: 2 | 3 | 4 | 5, target?: BananaEditTarget) => {
+      void runtime.engine!.layerResult(id, count, target).catch((error) => {
         toast.error("分层失败，原图已保留", { description: errorDescription(error) });
       });
     },
@@ -185,6 +186,7 @@ export function ResultPanel({ runtime }: { runtime: BrowserRuntime }) {
       onRepaint,
       onRecolor,
       onLayer,
+      bananaTargets,
       editGateFor,
       showLogFor,
       onDownloadAll,
@@ -200,6 +202,7 @@ export function ResultPanel({ runtime }: { runtime: BrowserRuntime }) {
       onRepaint,
       onRecolor,
       onLayer,
+      bananaTargets,
       editGateFor,
       showLogFor,
       onDownloadAll,

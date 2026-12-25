@@ -10,6 +10,17 @@
 
 **Spec:** 增量约束来自 2026-12-25 对话；旧流程见 `docs/superpowers/specs/2026-12-24-result-editing-upgrade-design.md`，其中按源模型 gate 的规则由本计划替代。
 
+
+## 实现结果（2026-12-25）
+
+- 已完成：`BananaEditTarget` / `availableBananaEditTargets`、source-model-independent gate、显式目标贯穿 upscale/repaint/layer、新结果记录实际香蕉节点与模型；旧的无 target 内部调用保留 fallback。
+- 已完成：四个结果编辑入口对普通位图开放；操作面板/4K 确认/分层确认显示 `节点 · 模型` 选择器；重绘/换色对话框显示 `将使用模型`；无目标时显示配置提示。
+- 已完成：SlimSAM（`Xenova/slimsam-77-uniform`, Apache-2.0）q8 权重自托管于 `public/models/Xenova/slimsam-77-uniform/`；Transformers.js 4.3.2 浏览器包与 onnxruntime-web 1.31 wasm 自托管于 `public/smart-select/`。只在点击「智能点选」后创建 `/smart-select/worker.js`；同图后续点击复用图像 embedding。
+- 智能点选仅放在「指定色值换色」：点画面位置生成最多 640px 的蒙版位图并加入 `MaskDraft`，可撤销/清空，可继续用画笔/矩形加选或提交。当前没有减选/橡皮擦；自动区域过大时可撤销后重选。
+- 本次采用兼容性优先的 Web Worker + 单线程 WASM（未启用 WebGPU）。实测（本机 Chromium，360×801 测试图）：模型加载约 2.1 秒，首次点选到蒙版约 11.2 秒；真实网络和手机需按设备实测。
+- 验证：`npm run check` 通过；`npm run build` 通过；原有 30 条 Playwright E2E 全部通过；新增 2 条 E2E（gpt-image 的显式香蕉节点 4K、懒加载真实 SlimSAM 点选换色）通过。
+- LOC：总预算 20,572 保持不变，仅重新分配模块配额（components 7,232 / core 1,509 / client 7,954）。
+
 ## 约束
 
 - 不自动切节点/路由；每个编辑请求必须带用户在本轮操作弹窗中见到的目标。

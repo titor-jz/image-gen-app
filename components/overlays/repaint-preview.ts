@@ -15,6 +15,8 @@ export type PreviewContext = Pick<
   | "moveTo"
   | "lineTo"
   | "stroke"
+  | "drawImage"
+  | "globalAlpha"
 >;
 
 export function clamp01(value: number): number {
@@ -61,6 +63,12 @@ export function drawMaskPreview(
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   for (const shape of draft.shapes) {
+    if (shape.kind === "raster") {
+      ctx.globalAlpha = 0.38;
+      ctx.drawImage(shape.bitmap, 0, 0, width, height);
+      ctx.globalAlpha = 1;
+      continue;
+    }
     if (shape.kind === "rect") {
       const x0 = clamp01(Math.min(shape.x0, shape.x1));
       const y0 = clamp01(Math.min(shape.y0, shape.y1));

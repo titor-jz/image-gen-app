@@ -19,6 +19,11 @@ const eslintConfig = defineConfig([
     "design-demos/**",
     "docs/archify/**",
     "public/shots-tmp/**",
+    // 本地智能点选自托管的第三方运行时（原样文件，不属于项目源码）
+    "public/smart-select/transformers.min.js",
+    "public/smart-select/ort-wasm-simd-threaded.mjs",
+    // 临时解包/试跑件（不入库）
+    ".tmp-deploy/**",
     // scripts/ 下的构建脚本运行在 Node CommonJS 上下文，
     // 必须使用 require()，ESM 规则 @typescript-eslint/no-require-imports 不适用
     "scripts/**",

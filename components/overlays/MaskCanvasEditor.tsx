@@ -3,11 +3,11 @@
 import * as React from "react";
 import { Hand, ZoomIn, ZoomOut } from "lucide-react";
 import {
-  addRect, beginStroke, cancelShape, endStroke, extendStroke, type MaskDraft,
+  addRect, beginStroke, cancelShape, endStroke, extendStroke, type MaskDraft, type MaskPoint,
 } from "@/lib/client/mask";
 import { clamp01, drawMaskPreview } from "./repaint-preview";
 
-export type MaskEditorMode = "brush" | "rect";
+export type MaskEditorMode = "brush" | "rect" | "smart";
 
 export type MaskCanvasEditorProps = {
   imageUrl: string;
@@ -18,6 +18,7 @@ export type MaskCanvasEditorProps = {
   disabled?: boolean;
   onDraftChange: (next: MaskDraft) => void;
   onNaturalSize?: (width: number, height: number) => void;
+  onSmartPoint?: (point: MaskPoint) => void;
 };
 
 type Gesture =
@@ -36,7 +37,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 export function MaskCanvasEditor({
-  imageUrl, imageAlt, mode, brushSize, draft, disabled = false, onDraftChange, onNaturalSize,
+  imageUrl, imageAlt, mode, brushSize, draft, disabled = false, onDraftChange, onNaturalSize, onSmartPoint,
 }: MaskCanvasEditorProps) {
   const [zoom, setZoom] = React.useState(1);
   const [natural, setNatural] = React.useState<{ width: number; height: number } | null>(null);
@@ -148,6 +149,9 @@ export function MaskCanvasEditor({
         kind: "pan", pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
         left: viewport?.scrollLeft ?? 0, top: viewport?.scrollTop ?? 0,
       };
+    } else if (mode === "smart") {
+      onSmartPoint?.(pointFromEvent(event));
+      return;
     } else {
       gestureRef.current = { kind: "draw", pointerId: event.pointerId, anchor: pointFromEvent(event), mode };
       const anchor = gestureRef.current.anchor;
@@ -261,6 +265,9 @@ export function MaskCanvasEditor({
             onPointerCancel={handlePointerCancel}
             onLostPointerCapture={handleLostPointerCapture}
           />
+          {draft.shapes.map((shape, index) => shape.kind === "raster" && shape.point ? (
+            <span key={index} aria-hidden="true" data-smart-point className="pointer-events-none absolute z-10 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-sky-500 shadow" style={{ left: `${clamp01(shape.point.x) * 100}%`, top: `${clamp01(shape.point.y) * 100}%` }} />
+          ) : null)}
         </div>
       </div>
     </div>

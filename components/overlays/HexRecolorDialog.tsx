@@ -1,14 +1,15 @@
 "use client";
 import * as React from "react";
-import { Brush, Loader2, Square, Trash2, Undo2 } from "lucide-react";
+import { Brush, Loader2, Sparkles, Square, Trash2, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { Modal } from "@/components/overlays/Modal";
 import { MaskCanvasEditor, type MaskEditorMode } from "./MaskCanvasEditor";
 import { drawMaskPreview, initialDimensions } from "@/components/overlays/repaint-preview";
 import {
-  cancelShape, clearMask, createMaskDraft, describeMaskSelection, hasMaskContent,
+  addMaskRaster, cancelShape, clearMask, createMaskDraft, describeMaskSelection, hasMaskContent,
   isMaskDrawing, renderMaskToPngBlob, undoMask, type MaskDraft,
 } from "@/lib/client/mask";
+import { useSmartSelection } from "@/lib/client/smart-selection";
 import type { ClientResult } from "@/lib/client/state";
 import { useObjectUrl } from "@/lib/client/use-object-url";
 import { buildRecolorPrompt, normalizeHexColor } from "@/lib/core/result-edit";
@@ -22,11 +23,12 @@ const quietClass = "rounded-md px-2.5 py-1.5 text-sm text-muted-foreground trans
 
 export type HexRecolorDialogProps = {
   result: ClientResult;
+  editTarget?: string;
   onClose: () => void;
   onSubmit: (mask: Blob, instruction: string, note: string) => Promise<void>;
 };
 
-export function HexRecolorDialog({ result, onClose, onSubmit }: HexRecolorDialogProps) {
+export function HexRecolorDialog({ result, editTarget, onClose, onSubmit }: HexRecolorDialogProps) {
   const [draft, setDraft] = React.useState<MaskDraft>(() => {
     const size = initialDimensions(result);
     return createMaskDraft(size.width, size.height);
@@ -38,6 +40,16 @@ export function HexRecolorDialog({ result, onClose, onSubmit }: HexRecolorDialog
   const [busy, setBusy] = React.useState(false);
   const busyRef = React.useRef(false);
   const previewUrl = useObjectUrl(result.blob);
+  const smart = useSmartSelection(async (mask) => {
+    const rgba = new Uint8ClampedArray(mask.width * mask.height * 4);
+    for (let i = 0; i < mask.data.length; i += 1) {
+      const at = i * 4;
+      rgba[at] = 255; rgba[at + 1] = 255; rgba[at + 2] = 255; rgba[at + 3] = mask.data[i];
+    }
+    const bitmap = await createImageBitmap(new ImageData(rgba, mask.width, mask.height));
+    setDraft((current) => addMaskRaster(current, { kind: "raster", width: mask.width, height: mask.height, bitmap, point: mask.point }));
+  });
+  const shownMode = smart.error && mode === "smart" ? "brush" : mode;
   const normalized = normalizeHexColor(hex);
   const invalid = hex.trim().length > 0 && normalized === null;
 
@@ -75,14 +87,16 @@ export function HexRecolorDialog({ result, onClose, onSubmit }: HexRecolorDialog
     }
   }
 
-  const canSubmit = !busy && hasMaskContent(draft) && Boolean(normalized);
+  const canSubmit = !busy && smart.phase !== "selecting" && hasMaskContent(draft) && Boolean(normalized);
   return (
     <Modal open onOpenChange={(open) => { if (!open) onClose(); }} title="指定色值换色" ariaLabel="指定色值换色"
       description="涂抹或框选要换色的对象，输入十六进制色值；保留原图，新图进入结果区。">
+      {editTarget ? <p className="text-xs text-muted-foreground">将使用模型：<span className="text-foreground">{editTarget}</span></p> : null}
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex items-center gap-1" role="group" aria-label="绘制工具">
-          <button type="button" aria-pressed={mode === "brush"} onClick={() => setMode("brush")} className={chipClass}><Brush className="size-3.5" aria-hidden="true" />画笔</button>
-          <button type="button" aria-pressed={mode === "rect"} onClick={() => setMode("rect")} className={chipClass}><Square className="size-3.5" aria-hidden="true" />矩形</button>
+          <button type="button" aria-pressed={shownMode === "brush"} onClick={() => setMode("brush")} className={chipClass}><Brush className="size-3.5" aria-hidden="true" />画笔</button>
+          <button type="button" aria-pressed={shownMode === "rect"} onClick={() => setMode("rect")} className={chipClass}><Square className="size-3.5" aria-hidden="true" />矩形</button>
+          <button type="button" aria-pressed={shownMode === "smart"} onClick={() => { if (!busy) { setMode("smart"); smart.start(); } }} className={chipClass}><Sparkles className="size-3.5" aria-hidden="true" />智能点选</button>
         </div>
         <label className="flex items-center gap-2 text-xs text-muted-foreground">笔刷
           <input type="range" min={1} max={20} step={1} aria-label="笔刷" value={Math.round(brushSize * 100)} onChange={(event) => setBrushSize(Number(event.target.value) / 100)} className="h-1 w-20 accent-foreground" />
@@ -93,8 +107,17 @@ export function HexRecolorDialog({ result, onClose, onSubmit }: HexRecolorDialog
           <button type="button" onClick={handleClear} disabled={busy || draft.shapes.length === 0} className={chipClass}><Trash2 className="size-3.5" aria-hidden="true" />清空</button>
         </div>
       </div>
-      <MaskCanvasEditor imageUrl={previewUrl ?? ""} imageAlt={result.prompt || "原图"} mode={mode} brushSize={brushSize}
-        draft={draft} disabled={busy} onDraftChange={setDraft} onNaturalSize={handleNaturalSize} />
+      {shownMode === "smart" && smart.phase === "loading" ? (
+        <p role="status" className="text-xs text-muted-foreground">正在下载本地选区模型…{smart.progress === null ? "" : ` ${smart.progress}%`} <button type="button" className="underline" onClick={() => { smart.cancel(); setMode("brush"); }}>取消加载</button></p>
+      ) : shownMode === "smart" && smart.phase === "selecting" ? (
+        <p role="status" className="text-xs text-muted-foreground">正在识别选区…</p>
+      ) : shownMode === "smart" && smart.phase === "ready" ? (
+        <p className="text-xs text-muted-foreground">点击图中的物体，自动生成蒙版；可继续点选多个主体。</p>
+      ) : null}
+      {smart.error ? <p role="alert" className="text-xs text-destructive">{smart.error}（已回退到手动画笔/矩形）</p> : null}
+      <MaskCanvasEditor imageUrl={previewUrl ?? ""} imageAlt={result.prompt || "原图"} mode={shownMode} brushSize={brushSize}
+        draft={draft} disabled={busy} onDraftChange={setDraft} onNaturalSize={handleNaturalSize}
+        onSmartPoint={(point) => { if (!busy && smart.phase === "ready") smart.select(result.blob, result.id, point); }} />
       <p className="text-xs text-muted-foreground" aria-live="polite">{describeMaskSelection(draft)}</p>
       <div className="space-y-3">
         <div className="flex items-end gap-2">

@@ -9,7 +9,8 @@
 export type MaskPoint = { x: number; y: number };
 export type MaskStroke = { kind: "brush"; size: number; points: MaskPoint[] };
 export type MaskRect = { kind: "rect"; x0: number; y0: number; x1: number; y1: number };
-export type MaskShape = MaskStroke | MaskRect;
+export type MaskRaster = { kind: "raster"; width: number; height: number; bitmap: ImageBitmap; point?: MaskPoint };
+export type MaskShape = MaskStroke | MaskRect | MaskRaster;
 
 export type MaskDraft = {
   width: number;
@@ -126,6 +127,11 @@ export function addRect(draft: MaskDraft, x0: number, y0: number, x1: number, y1
   };
 }
 
+export function addMaskRaster(draft: MaskDraft, raster: MaskRaster): MaskDraft {
+  const committed = draft.active ? draft.shapes.slice(0, -1) : draft.shapes;
+  return { width: draft.width, height: draft.height, shapes: [...committed, raster].slice(-MAX_MASK_UNDO), redo: [] };
+}
+
 export function cancelShape(draft: MaskDraft): MaskDraft {
   if (!draft.active) return draft;
   return {
@@ -167,6 +173,7 @@ export function clearMask(draft: MaskDraft): MaskDraft {
 
 function isDrawable(shape: MaskShape): boolean {
   if (shape.kind === "brush") return shape.points.length > 0;
+  if (shape.kind === "raster") return shape.width > 0 && shape.height > 0;
   return Math.abs(shape.x1 - shape.x0) > 0 && Math.abs(shape.y1 - shape.y0) > 0;
 }
 
@@ -179,6 +186,8 @@ export function isMaskDrawing(draft: MaskDraft): boolean {
 }
 
 export function describeMaskSelection(draft: MaskDraft): string {
+  const rasters = draft.shapes.filter((shape) => shape.kind === "raster").length;
+  if (rasters > 0) return `${rasters} 个智能选区${draft.shapes.some((shape) => shape.kind !== "raster" && isDrawable(shape)) ? " + 手动选区" : ""}`;
   for (let i = draft.shapes.length - 1; i >= 0; i--) {
     const shape = draft.shapes[i];
     if (shape.kind === "rect" && isDrawable(shape)) {
@@ -214,6 +223,7 @@ type Mask2DContext = {
   moveTo(x: number, y: number): void;
   lineTo(x: number, y: number): void;
   stroke(): void;
+  drawImage(image: CanvasImageSource, dx: number, dy: number, dw: number, dh: number): void;
 };
 
 function paintMaskShapes(ctx: Mask2DContext, draft: MaskDraft, outWidth: number, outHeight: number): void {
@@ -225,6 +235,10 @@ function paintMaskShapes(ctx: Mask2DContext, draft: MaskDraft, outWidth: number,
   ctx.lineJoin = "round";
 
   for (const shape of draft.shapes) {
+    if (shape.kind === "raster") {
+      ctx.drawImage(shape.bitmap, 0, 0, outWidth, outHeight);
+      continue;
+    }
     if (shape.kind === "rect") {
       const x0 = clampUnit(Math.min(shape.x0, shape.x1));
       const y0 = clampUnit(Math.min(shape.y0, shape.y1));

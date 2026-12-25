@@ -3,11 +3,12 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FadeInImage } from '@/components/results/FadeInImage';
-import { ResultCard, canBananaAction } from '@/components/results/ResultCard';
+import { ResultCard } from '@/components/results/ResultCard';
 import { ResultGrid, type ResultGridActions } from '@/components/results/ResultGrid';
 import { ResultPanel } from '@/components/app/ResultPanel';
 import type { BrowserRuntime } from '@/lib/client/runtime';
 import { resetStoresForTests, useConfigStore, useSettingsStore, useTaskStore, type ClientResult } from '@/lib/client/state';
+import type { BananaEditTarget } from '@/lib/core/banana-edit-target';
 
 const originalCreateObjectURL = URL.createObjectURL;
 const originalRevokeObjectURL = URL.revokeObjectURL;
@@ -207,25 +208,114 @@ describe('ResultCard', () => {
     expect(screen.getByRole('button', { name: '下载' })).toBeTruthy();
   });
 
-  it('[UI-03] canBananaAction requires full tier and non-SVG; edit rows follow the gate', async () => {
+  it('[UI-03] edit rows follow the raster/target gate, including non-banana source models', async () => {
     const user = userEvent.setup();
-    expect(canBananaAction({ model: 'nano-banana-3', mime: 'image/png' })).toBe(true);
-    expect(canBananaAction({ model: 'nano-banana-2', mime: 'image/png' })).toBe(false);
-    expect(canBananaAction({ model: 'gpt-image-2', mime: 'image/png' })).toBe(false);
-    expect(canBananaAction({ model: 'nano-banana-3', mime: 'image/svg+xml' })).toBe(false);
     const props = { position: 0, appMode: false, onPreview: vi.fn(), onDownload: vi.fn(), onUpscale: vi.fn(), onRepaint: vi.fn() };
-    const { rerender } = render(<ResultCard {...props} result={makeResult({ model: 'nano-banana-2' })} />);
+    const { rerender } = render(<ResultCard {...props} result={makeResult({ model: 'gpt-image-2' })} />);
     await user.click(screen.getByRole('button', { name: '图片操作' }));
-    expect(screen.queryByRole('button', { name: /局部重绘/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /^4K 重绘/ })).toBeNull();
-    rerender(<ResultCard {...props} result={makeResult({ model: 'nano-banana-3', mime: 'image/svg+xml' })} />);
-    expect(screen.queryByRole('button', { name: /局部重绘/ })).toBeNull();
-    rerender(<ResultCard {...props} editGate='ready' result={makeResult({ model: 'nano-banana-3' })} />);
     expect(screen.getByRole('button', { name: /局部重绘…/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /^4K 重绘/ })).toBeTruthy();
-    rerender(<ResultCard {...props} editGate='needs-gemini-key' result={makeResult({ model: 'nano-banana-3' })} />);
-    expect(screen.getByText('需要该节点配置 Gemini 图像 Key')).toBeTruthy();
+    rerender(<ResultCard {...props} result={makeResult({ model: 'nano-banana-3', mime: 'image/svg+xml' })} />);
+    expect(screen.queryByRole('button', { name: /局部重绘/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /^4K 重绘/ })).toBeNull();
+    rerender(<ResultCard {...props} result={makeResult({ model: 'gpt-image-2' })} editGate='needs-banana-target' />);
+    expect(screen.getByText('需要配置可用的 Nano Banana 3 节点与 Key')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^4K 重绘/ })).toBeNull();
+    rerender(<ResultCard {...props} editGate='ready' result={makeResult({ model: 'gpt-image-2' })} />);
+    expect(screen.getByRole('button', { name: /局部重绘…/ })).toBeTruthy();
+  });
+
+  it('[TARGET-UI-01] lets a non-banana source choose a full-tier banana target for all four edits', async () => {
+    const user = userEvent.setup();
+    const onRepaint = vi.fn();
+    const onRecolor = vi.fn();
+    const onUpscale = vi.fn();
+    const onLayer = vi.fn();
+    const targets: BananaEditTarget[] = [
+      { nodeId: 'node-a', nodeName: '香蕉节点 A', model: 'nano-banana-3', modelName: 'Nano Banana 3' },
+      { nodeId: 'node-b', nodeName: '香蕉节点 B', model: 'gemini-nano-banana-3', modelName: 'Nano Banana 3 Pro' },
+    ];
+    const result = makeResult({ id: 'gpt-src', model: 'gpt-image-2.6' });
+    render(<ResultCard result={result} position={0} appMode={false} onPreview={vi.fn()} onDownload={vi.fn()}
+      onRepaint={onRepaint} onRecolor={onRecolor} onUpscale={onUpscale} onLayer={onLayer} bananaTargets={targets} />);
+    await user.click(screen.getByRole('button', { name: '图片操作' }));
+    let picker = screen.getByLabelText('用于编辑的香蕉模型') as HTMLSelectElement;
+    expect(within(picker).getAllByRole('option').map((option) => option.textContent)).toEqual([
+      '香蕉节点 A · nano-banana-3', '香蕉节点 B · gemini-nano-banana-3',
+    ]);
+    await user.selectOptions(picker, 'node-b::gemini-nano-banana-3');
+    await user.click(screen.getByRole('button', { name: /指定色值换色…/ }));
+    expect(onRecolor).toHaveBeenLastCalledWith('gpt-src', targets[1]);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    await user.click(screen.getByRole('button', { name: '图片操作' }));
+    picker = screen.getByLabelText('用于编辑的香蕉模型') as HTMLSelectElement;
+    expect(picker.value).toBe('node-b::gemini-nano-banana-3');
+    await user.click(screen.getByRole('button', { name: /局部重绘…/ }));
+    expect(onRepaint).toHaveBeenLastCalledWith('gpt-src', targets[1]);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    await user.click(screen.getByRole('button', { name: '图片操作' }));
+    await user.click(screen.getByRole('button', { name: /^4K 重绘/ }));
+    expect((screen.getByLabelText('用于编辑的香蕉模型') as HTMLSelectElement).value).toBe('node-b::gemini-nano-banana-3');
+    await user.click(screen.getByRole('button', { name: '确认 4K 重绘' }));
+    await waitFor(() => expect(onUpscale).toHaveBeenCalledWith('gpt-src', targets[1]));
+
+    await user.click(screen.getByRole('button', { name: '图片操作' }));
+    await user.click(screen.getByRole('button', { name: /对这张图分层…/ }));
+    await user.selectOptions(screen.getByLabelText('分层数量'), '4');
+    await user.click(screen.getByRole('button', { name: '确认分层' }));
+    await waitFor(() => expect(onLayer).toHaveBeenCalledWith('gpt-src', 4, targets[1]));
+  });
+
+  it('[TARGET-UI-02] ResultPanel shows a configuration hint when no banana target is available', async () => {
+    const user = userEvent.setup();
+    resetStoresForTests();
+    try {
+      useConfigStore.setState({
+        profiles: [{ id: 'node-a', name: '节点 A', baseUrl: 'https://a.example/v1', apiKey: 'sk-a', proxyUrl: '' }],
+        activeId: 'node-a', catalog: [],
+      });
+      useTaskStore.setState({ results: [makeResult({ id: 'no-target', model: 'gpt-image-2.6', nodeId: 'node-a' })], tasks: [], loadingCount: 0, error: undefined, errorCode: undefined });
+      render(<ResultPanel runtime={{ engine: {} } as unknown as BrowserRuntime} />);
+      await user.click(screen.getByRole('button', { name: '图片操作' }));
+      expect(screen.getByText('需要配置可用的 Nano Banana 3 节点与 Key')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /^4K 重绘/ })).toBeNull();
+    } finally {
+      resetStoresForTests();
+    }
+  });
+
+  it('[TARGET-UI-03] ResultPanel computes a catalog banana target for a gpt-image source and passes it to the engine', async () => {
+    const user = userEvent.setup();
+    resetStoresForTests();
+    try {
+      const upscale = vi.fn(async () => {});
+      useConfigStore.setState({
+        profiles: [
+          { id: 'node-gpt', name: 'GPT 节点', baseUrl: 'https://gpt.example/v1', apiKey: 'sk-gpt', proxyUrl: '' },
+          { id: 'node-banana', name: '香蕉节点', baseUrl: 'https://banana.example/v1', apiKey: 'sk-banana', proxyUrl: '' },
+        ],
+        activeId: 'node-gpt',
+        catalog: [
+          { modelId: 'gpt-image-2.6', name: 'ChatGPT Image 2.6', nodes: [{ nodeId: 'node-gpt', nodeName: 'GPT 节点' }] },
+          { modelId: 'nano-banana-3', name: 'Nano Banana 3', nodes: [{ nodeId: 'node-banana', nodeName: '香蕉节点' }] },
+        ],
+      });
+      useTaskStore.setState({ results: [makeResult({ id: 'gpt-panel', model: 'gpt-image-2.6', nodeId: 'node-gpt' })], tasks: [], loadingCount: 0, error: undefined, errorCode: undefined });
+      render(<ResultPanel runtime={{ engine: { upscale } } as unknown as BrowserRuntime} />);
+      await user.click(screen.getByRole('button', { name: '图片操作' }));
+      expect(screen.queryByText('需要配置可用的 Nano Banana 3 节点与 Key')).toBeNull();
+      const picker = screen.getByLabelText('用于编辑的香蕉模型') as HTMLSelectElement;
+      expect(picker.value).toBe('node-banana::nano-banana-3');
+      await user.click(screen.getByRole('button', { name: /^4K 重绘/ }));
+      await user.click(screen.getByRole('button', { name: '确认 4K 重绘' }));
+      await waitFor(() => expect(upscale).toHaveBeenCalledWith('gpt-panel', {
+        nodeId: 'node-banana', nodeName: '香蕉节点', model: 'nano-banana-3', modelName: 'Nano Banana 3',
+      }));
+    } finally {
+      resetStoresForTests();
+    }
   });
 
   it('[EDIT-03] renders 查看日志 only when showLogFor allows it', async () => {
@@ -248,7 +338,7 @@ describe('ResultCard', () => {
     await user.click(screen.getByRole('button', { name: '图片操作' }));
     await user.click(screen.getByRole('button', { name: /指定色值换色…/ }));
     expect(onRecolor).toHaveBeenCalledWith(result.id);
-    rerender(<ResultCard result={result} position={0} appMode={false} onPreview={vi.fn()} onDownload={vi.fn()} onRecolor={onRecolor} editGate='needs-gemini-key' />);
+    rerender(<ResultCard result={result} position={0} appMode={false} onPreview={vi.fn()} onDownload={vi.fn()} onRecolor={onRecolor} editGate='needs-banana-target' />);
     await user.click(screen.getByRole('button', { name: '图片操作' }));
     expect(screen.queryByRole('button', { name: /指定色值换色…/ })).toBeNull();
   });
@@ -281,9 +371,9 @@ describe('ResultCard', () => {
       await user.click(screen.getByRole('button', { name: '取消' }));
       rerender(<ResultCard {...base} result={makeResult({ id: 'svg', model: 'nano-banana-3', mime: 'image/svg+xml' })} editGate='ready' />);
       expect(screen.queryByRole('button', { name: /对这张图分层…/ })).toBeNull();
-      rerender(<ResultCard {...base} result={result} editGate='needs-gemini-key' />);
+      rerender(<ResultCard {...base} result={result} editGate='needs-banana-target' />);
       expect(screen.queryByRole('button', { name: /对这张图分层…/ })).toBeNull();
-      expect(screen.getByText('需要该节点配置 Gemini 图像 Key')).toBeTruthy();
+      expect(screen.getByText('需要配置可用的 Nano Banana 3 节点与 Key')).toBeTruthy();
     } finally {
       useSettingsStore.setState({ bananaLayerCount: previous });
     }
@@ -317,6 +407,7 @@ describe('ResultCard', () => {
       useConfigStore.setState({
         profiles: [{ id: 'node-a', name: '节点 A', baseUrl: 'https://a.example/v1', apiKey: 'sk-a', proxyUrl: '' }],
         activeId: 'node-a',
+        catalog: [{ modelId: 'nano-banana-3', name: 'Nano Banana 3', nodes: [{ nodeId: 'node-a', nodeName: '节点 A' }] }],
       });
       useTaskStore.setState({
         results: [makeResult({ id: 'layer-panel', model: 'nano-banana-3', nodeId: 'node-a' })],
@@ -328,7 +419,9 @@ describe('ResultCard', () => {
       expect((screen.getByLabelText('分层数量') as HTMLSelectElement).value).toBe('5');
       await user.click(screen.getByRole('button', { name: '确认分层' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-      expect(layerResult).toHaveBeenCalledWith('layer-panel', 5);
+      expect(layerResult).toHaveBeenCalledWith('layer-panel', 5, {
+        nodeId: 'node-a', nodeName: '节点 A', model: 'nano-banana-3', modelName: 'Nano Banana 3',
+      });
     } finally {
       resetStoresForTests();
     }

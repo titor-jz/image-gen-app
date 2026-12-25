@@ -10,13 +10,14 @@ import ts from "typescript";
 // 2026-12-24 user-approved result-editing upgrade budget: total 20,572 and
 // per-file 1,900. The core, server and components/client splits were rebalanced
 // within that same total as the new result-edit rules and layer controls landed.
+// 2026-12-25 cross-model editing and lazy smart selection rebalanced the same quota.
 const BUDGETS = {
   app: 133,
-  components: 7168,
+  components: 7232,
   hooks: 100,
-  core: 1500,
+  core: 1509,
   server: 3669,
-  client: 8027,
+  client: 7954,
 };
 const TOTAL_BUDGET = 20572;
 const LIB_SUBTOTAL_BUDGET = 13439;

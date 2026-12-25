@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   MAX_MASK_UNDO,
+  addMaskRaster,
   addRect,
   beginStroke,
   cancelShape,
@@ -17,6 +18,7 @@ import {
   renderMaskToPngBlob,
   undoMask,
   type MaskDraft,
+  type MaskRaster,
   type MaskRect,
   type MaskRenderer,
   type MaskStroke,
@@ -57,6 +59,9 @@ function createRecorder(): { ctx: Record<string, unknown>; ops: PaintOp[] } {
       cap: ctx.lineCap,
       join: ctx.lineJoin,
     });
+  });
+  ctx.drawImage = vi.fn((image: unknown, ...args: unknown[]) => {
+    ops.push({ kind: "drawImage", image, args });
   });
   return { ctx, ops };
 }
@@ -335,6 +340,33 @@ describe("mask draft primitives", () => {
     expect(hasMaskContent(addRect(d, 0.1, 0.1, 0.2, 0.2))).toBe(true);
     expect(hasMaskContent(addRect(d, 0.1, 0.1, 0.1, 0.2))).toBe(false);
     expect(hasMaskContent({ ...d, shapes: [{ kind: "brush", size: 0.1, points: [] }] })).toBe(false);
+  });
+});
+
+describe("automatic smart-mask regions", () => {
+  function raster(): MaskRaster {
+    return { kind: "raster", width: 2, height: 1, bitmap: { width: 2, height: 1 } as ImageBitmap, point: { x: 0.25, y: 0.75 } };
+  }
+
+  it("adds an undoable smart region, counts it as content, and describes it", () => {
+    const d = addMaskRaster(createMaskDraft(100, 50), raster());
+    expect(d.shapes).toHaveLength(1);
+    expect(d.shapes[0]).toMatchObject({ kind: "raster", point: { x: 0.25, y: 0.75 } });
+    expect(hasMaskContent(d)).toBe(true);
+    expect(describeMaskSelection(d)).toBe("1 个智能选区");
+    expect(describeMaskSelection(addMaskRaster(withRect(createMaskDraft(100, 50)), raster()))).toBe("1 个智能选区 + 手动选区");
+    expect(undoMask(d).shapes).toHaveLength(0);
+  });
+
+  it("draws the raster bitmap scaled to the output canvas and keeps later shapes", async () => {
+    const h = createOffscreenHarness();
+    const masks = addMaskRaster(createMaskDraft(1000, 500), raster());
+    const d = withStroke(masks);
+    await renderMaskToPngBlob(d, 1000, { OffscreenCanvas: h.OffscreenCanvas });
+    const drew = h.ops.find((op) => op.kind === "drawImage");
+    expect(drew?.image).toBe(masks.shapes[0].kind === "raster" ? masks.shapes[0].bitmap : undefined);
+    expect(drew?.args).toEqual([0, 0, 1000, 500]);
+    expect(h.ops.indexOf(drew!)).toBeLessThan(h.ops.findIndex((op) => op.kind === "stroke"));
   });
 });
 

@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import type { HistoryRecordV5 } from "@/lib/client/db";
 import { downloadBlob, extOf } from "@/lib/client/images";
 import type { BrowserRuntime } from "@/lib/client/runtime";
+import { bananaEditTargetLabel } from "@/lib/core/banana-edit-target";
 import { hasRelayLogAccess } from "@/lib/core/result-edit";
 import { useConfigStore, useSettingsStore, useTaskStore, type ClientResult } from "@/lib/client/state";
 import { reconcileSelectedModel } from "@/lib/client/routing";
@@ -52,8 +53,10 @@ export function StudioOverlays({
   const settingsOpen = useTaskStore((s) => s.settingsOpen);
   const viewerId = useTaskStore((s) => s.viewerId);
   const repaintResultId = useTaskStore((s) => s.repaintResultId);
+  const repaintTarget = useTaskStore((s) => s.repaintTarget);
   const repaintReferenceId = useTaskStore((s) => s.repaintReferenceId);
   const recolorResultId = useTaskStore((s) => s.recolorResultId);
+  const recolorTarget = useTaskStore((s) => s.recolorTarget);
   const relayLogResultId = useTaskStore((s) => s.relayLogResultId);
   const results = useTaskStore((s) => s.results);
   const profiles = useConfigStore((s) => s.profiles);
@@ -166,9 +169,10 @@ export function StudioOverlays({
       {repaintResult && (
         <RegionRepaintDialog
           result={repaintResult}
+          editTarget={repaintTarget ? bananaEditTargetLabel(repaintTarget) : undefined}
           onClose={() => useTaskStore.getState().closeRepaint()}
           onSubmit={async (mask, instruction, note) => {
-            await runtime.engine!.repaint(repaintResult.id, mask, instruction, note);
+            await runtime.engine!.repaint(repaintResult.id, mask, instruction, note, repaintTarget ?? undefined);
           }}
         />
       )}
@@ -188,9 +192,10 @@ export function StudioOverlays({
       {recolorResult && (
         <HexRecolorDialog
           result={recolorResult}
+          editTarget={recolorTarget ? bananaEditTargetLabel(recolorTarget) : undefined}
           onClose={() => useTaskStore.getState().closeRecolor()}
           onSubmit={async (mask, instruction, note) => {
-            await runtime.engine!.repaint(recolorResult.id, mask, instruction, note);
+            await runtime.engine!.repaint(recolorResult.id, mask, instruction, note, recolorTarget ?? undefined);
           }}
         />
       )}

@@ -19,6 +19,7 @@ import { paintQualityFor } from "@/lib/client/mask";
 import { useConfigStore, whenHydrated, type ClientResult, type GenTask, type GenTaskStatus, type ReferenceItem } from "@/lib/client/state";
 import { capabilityKey, type ClientStorage } from "@/lib/client/storage";
 import { observeSizeOutcome, rememberAsyncCapability, shouldSkipAsync } from "@/lib/client/capabilities";
+import type { BananaEditTarget } from "@/lib/core/banana-edit-target";
 import {
   ApiError,
   ERROR_MESSAGES,
@@ -106,10 +107,10 @@ export type ReferenceRepaintInput = {
 };
 
 export type Engine = EngineCore & {
-  upscale(resultId: string): Promise<void>;
-  repaint(resultId: string, maskBlob: Blob, instruction: string, note?: string): Promise<void>;
+  upscale(resultId: string, target?: BananaEditTarget): Promise<void>;
+  repaint(resultId: string, maskBlob: Blob, instruction: string, note?: string, target?: BananaEditTarget): Promise<void>;
   repaintReference(input: ReferenceRepaintInput): Promise<void>;
-  layerResult(resultId: string, count: 2 | 3 | 4 | 5): Promise<void>;
+  layerResult(resultId: string, count: 2 | 3 | 4 | 5, target?: BananaEditTarget): Promise<void>;
   removeResult(resultId: string): void;
 };
 
@@ -1526,10 +1527,33 @@ function buildEngine(deps: EngineDeps): Engine {
     return { id: profile.id, name: profile.name, baseUrl: profile.baseUrl, proxyUrl: profile.proxyUrl ?? "" };
   }
 
+  function resolveEditDestination(
+    source: ClientResult,
+    target: BananaEditTarget | undefined,
+    label: string
+  ): { node: NodeRef; model: string } {
+    if (target) {
+      if (bananaModelTier(target.model) !== "full") {
+        throw new ApiError("REQ_BAD_FORMAT", `只有 Nano Banana 3 支持${label}`);
+      }
+      const profile = useConfigStore.getState().profiles.find((item) => item.id === target.nodeId);
+      if (!profile) throw new ApiError("GEN_UPSTREAM_FAILED", "所选香蕉节点已不存在");
+      if (!profile.apiKey.trim() || !profile.baseUrl.trim()) throw new ApiError("AUTH_MISSING_KEY");
+      return {
+        node: { id: profile.id, name: profile.name, baseUrl: profile.baseUrl, proxyUrl: profile.proxyUrl ?? "" },
+        model: target.model,
+      };
+    }
+    if (bananaModelTier(source.model) !== "full") {
+      throw new ApiError("REQ_BAD_FORMAT", `只有 Nano Banana 3 支持${label}`);
+    }
+    return { node: derivedNode(source), model: source.model };
+  }
+
   async function runDerived(
     kind: "upscale" | "repaint",
     resultId: string | ClientResult,
-    opts: { mask?: Blob; instruction?: string; note?: string }
+    opts: { mask?: Blob; instruction?: string; note?: string; target?: BananaEditTarget }
   ): Promise<void> {
     if (disposed) return;
     clearError();
@@ -1542,15 +1566,12 @@ function buildEngine(deps: EngineDeps): Engine {
         prompt = (opts.instruction ?? "").trim();
         if (!prompt) throw new ApiError("REQ_MISSING_PROMPT");
       }
-      if (bananaModelTier(source.model) !== "full") {
-        throw new ApiError("REQ_BAD_FORMAT", `只有 Nano Banana 3 支持${label}`);
-      }
       if (normalizeMime(source.mime) === "image/svg+xml") {
         throw new ApiError("REQ_BAD_FORMAT", `SVG 不支持${label}`);
       }
       const blob = source.blob ?? (await deps.db.getImageBlob(source.imageId));
       if (!blob) throw new ApiError("GEN_UPSTREAM_FAILED", "找不到源图片");
-      const node = derivedNode(source);
+      const { node, model } = resolveEditDestination(source, opts.target, label);
       const quality: Quality =
         kind === "upscale" ? "4k" : paintQualityFor(source.actualWidth, source.actualHeight);
       const mask = kind === "repaint" ? opts.mask : undefined;
@@ -1559,7 +1580,7 @@ function buildEngine(deps: EngineDeps): Engine {
       const keyRequest: GenerateRequest = {
         mode: "banana",
         prompt,
-        model: source.model,
+        model,
         node,
         size: "auto",
         quality,
@@ -1586,7 +1607,7 @@ function buildEngine(deps: EngineDeps): Engine {
         batchId,
         slot: 0,
         prompt: source.prompt,
-        model: source.model,
+        model,
         size: source.size,
         quality,
         status: "submitting",
@@ -1608,7 +1629,7 @@ function buildEngine(deps: EngineDeps): Engine {
             batchId,
             slot: 0,
             prompt: source.prompt,
-            model: source.model,
+            model,
             size: source.size,
             quality,
             createdAt,
@@ -1634,7 +1655,7 @@ function buildEngine(deps: EngineDeps): Engine {
       }
       const historyParams: HistoryParams = {
         prompt: source.prompt,
-        model: source.model,
+        model,
         size: source.size as HistoryParams["size"],
         quality,
         n: 1,
@@ -1677,26 +1698,25 @@ function buildEngine(deps: EngineDeps): Engine {
     }
   }
 
-  function upscale(resultId: string): Promise<void> {
-    return runDerived("upscale", resultId, {});
+  function upscale(resultId: string, target?: BananaEditTarget): Promise<void> {
+    return runDerived("upscale", resultId, target ? { target } : {});
   }
 
-  function repaint(resultId: string, maskBlob: Blob, instruction: string, note?: string): Promise<void> {
-    return runDerived("repaint", resultId, { mask: maskBlob, instruction, ...(note !== undefined ? { note } : {}) });
+  function repaint(resultId: string, maskBlob: Blob, instruction: string, note?: string, target?: BananaEditTarget): Promise<void> {
+    return runDerived("repaint", resultId, { mask: maskBlob, instruction, ...(note !== undefined ? { note } : {}), ...(target ? { target } : {}) });
   }
 
-  async function layerResult(resultId: string, count: 2 | 3 | 4 | 5): Promise<void> {
+  async function layerResult(resultId: string, count: 2 | 3 | 4 | 5, target?: BananaEditTarget): Promise<void> {
     const source = await findSourceResult(resultId);
     if (!source) throw new ApiError("GEN_UPSTREAM_FAILED", "找不到源结果");
     if (source.mime === "image/svg+xml") throw new ApiError("REQ_BAD_FORMAT", "SVG 结果不支持再次分层");
-    if (bananaModelTier(source.model) !== "full") throw new ApiError("REQ_BAD_FORMAT", "只有 Nano Banana 3 支持分层");
-    const node = derivedNode(source);
+    const { node, model } = resolveEditDestination(source, target, "分层");
     buildNodeHeaders(node);
     const quality: Quality = source.quality === "2k" || source.quality === "4k" ? source.quality : "1k";
     const req: GenerateRequest = {
       mode: "banana",
       prompt: buildLayerDecomposePrompt(count),
-      model: source.model,
+      model,
       node,
       size: source.size,
       quality,

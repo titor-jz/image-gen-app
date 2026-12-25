@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/core/errors";
+import type { BananaEditTarget } from "@/lib/core/banana-edit-target";
 import { UPSCALE_PROMPT, type Engine } from "@/lib/client/engine";
 import type { ClientDb, ResultMeta } from "@/lib/client/db";
 import { useConfigStore, useTaskStore, type ClientResult, type ReferenceItem } from "@/lib/client/state";
@@ -705,5 +706,83 @@ describe("result lifecycle and history failures", () => {
     const report = h.reportError.mock.calls.find((call) => call[1] === "history")?.[0] as ApiError;
     expect(report.code).toBe("HISTORY_WRITE_FAILED");
     expect(h.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "error", title: "这张图没能存进历史" }));
+  });
+});
+const CROSS_TARGET: BananaEditTarget = {
+  nodeId: "node-a",
+  nodeName: "节点 A",
+  model: "gemini-nano-banana-3",
+  modelName: "Nano Banana 3",
+};
+const GPT_SOURCE = {
+  model: "gpt-image-2.6",
+  nodeId: "node-b",
+  nodeName: "节点 B",
+  nodeBaseUrl: "https://b.example/v1",
+};
+
+describe("cross-model banana editing", () => {
+  it("[TARGET-ENG-01] upscale and repaint use the explicit banana target for any raster source and record it", async () => {
+    const h = await bananaEngineHarness();
+    const src = await seedBananaResult(h.engine, h.db, GPT_SOURCE);
+    const frames = ["rq-cross-upscale", "rq-cross-repaint"];
+    h.http.on("POST", "/api/generate", () => ndjsonResponse([resultFrame(frames.shift() ?? "rq-extra")]));
+    await h.engine.upscale(src.id, CROSS_TARGET);
+    expect(h.http.calls).toHaveLength(1);
+    let post = h.http.calls[0];
+    expect(post.headers.get("x-api-key")).toBe("sk-a-secret");
+    expect(post.headers.get("x-base-url")).toBe("https://a.example/v1");
+    expect(metaOf(formOf(post))).toMatchObject({ model: CROSS_TARGET.model, quality: "4k", prompt: UPSCALE_PROMPT });
+    let state = h.engine.getState();
+    let made = state.results.find((item) => item.id !== src.id)!;
+    expect(made).toMatchObject({ model: CROSS_TARGET.model, nodeId: "node-a", nodeName: "节点 A", nodeBaseUrl: "https://a.example/v1" });
+    expect(state.tasks.at(-1)?.model).toBe(CROSS_TARGET.model);
+    let batchId = state.tasks.at(-1)!.batchId;
+    let record = await eventually(() => h.db.getHistoryRecord(batchId));
+    expect(record.params.model).toBe(CROSS_TARGET.model);
+    expect(record.results[0]).toMatchObject({ nodeId: "node-a", model: CROSS_TARGET.model });
+
+    await h.engine.repaint(src.id, maskA, "把背景改成红色", "换色", CROSS_TARGET);
+    expect(h.http.calls).toHaveLength(2);
+    post = h.http.calls[1];
+    expect(post.headers.get("x-api-key")).toBe("sk-a-secret");
+    expect(metaOf(formOf(post))).toMatchObject({ model: CROSS_TARGET.model, prompt: "把背景改成红色" });
+    expect(formOf(post).getAll("mask")).toHaveLength(1);
+    state = h.engine.getState();
+    made = state.results.find((item) => item.id !== src.id && item.id !== made.id)!;
+    expect(made).toMatchObject({ model: CROSS_TARGET.model, nodeId: "node-a", nodeName: "节点 A" });
+    batchId = state.tasks.at(-1)!.batchId;
+    record = await eventually(() => h.db.getHistoryRecord(batchId));
+    expect(record.params.model).toBe(CROSS_TARGET.model);
+  });
+
+  it("[TARGET-ENG-02] layerResult edits a gpt-image source through the explicit banana node and groups its layers", async () => {
+    const h = await bananaEngineHarness();
+    const src = await seedBananaResult(h.engine, h.db, GPT_SOURCE);
+    h.http.on("POST", "/api/generate", () => multiImageFrame(3, "rq-cross-layer"));
+    await h.engine.layerResult(src.id, 3, CROSS_TARGET);
+    expect(h.http.calls).toHaveLength(1);
+    const post = h.http.calls[0];
+    expect(post.headers.get("x-api-key")).toBe("sk-a-secret");
+    expect(post.headers.get("x-base-url")).toBe("https://a.example/v1");
+    expect(metaOf(formOf(post))).toMatchObject({ model: CROSS_TARGET.model });
+    expect(formOf(post).getAll("image")).toHaveLength(1);
+    const state = h.engine.getState();
+    const layers = state.results.filter((item) => item.id !== src.id);
+    expect(layers).toHaveLength(3);
+    expect(layers.every((item) => item.model === CROSS_TARGET.model && item.nodeId === "node-a" && item.nodeName === "节点 A")).toBe(true);
+    expect(new Set(layers.map((item) => item.groupKey)).size).toBe(1);
+    expect(layers[0].groupLabel).toBe("分层 · 3 张");
+    expect(state.tasks.at(-1)?.status).toBe("success");
+  });
+
+  it("[TARGET-ENG-03] rejects invalid explicit targets without falling back to the source model or node", async () => {
+    const h = await bananaEngineHarness();
+    const src = await seedBananaResult(h.engine, h.db, GPT_SOURCE);
+    await expect(h.engine.upscale(src.id, { ...CROSS_TARGET, model: "nano-banana-2" })).rejects.toMatchObject({ code: "REQ_BAD_FORMAT" });
+    await expect(h.engine.layerResult(src.id, 3, { ...CROSS_TARGET, nodeId: "gone" })).rejects.toMatchObject({ code: "GEN_UPSTREAM_FAILED" });
+    useConfigStore.setState({ profiles: [{ ...PROFILE_A, apiKey: "   " }, PROFILE_B] });
+    await expect(h.engine.repaint(src.id, maskA, "改色", undefined, CROSS_TARGET)).rejects.toMatchObject({ code: "AUTH_MISSING_KEY" });
+    expect(h.http.calls).toHaveLength(0);
   });
 });

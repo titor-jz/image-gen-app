@@ -28,6 +28,7 @@ type FakeCtx = {
   lineWidth: number;
   lineCap: CanvasLineCap;
   lineJoin: CanvasLineJoin;
+  globalAlpha: number;
   clearRect(x: number, y: number, w: number, h: number): void;
   fillRect(x: number, y: number, w: number, h: number): void;
   strokeRect(x: number, y: number, w: number, h: number): void;
@@ -35,6 +36,7 @@ type FakeCtx = {
   moveTo(x: number, y: number): void;
   lineTo(x: number, y: number): void;
   stroke(): void;
+  drawImage(image: CanvasImageSource, ...args: number[]): void;
 };
 
 function createFakeCtx(): FakeCtx {
@@ -49,6 +51,7 @@ function createFakeCtx(): FakeCtx {
     lineWidth: 1,
     lineCap: "butt",
     lineJoin: "miter",
+    globalAlpha: 1,
     clearRect: record("clearRect"),
     fillRect: record("fillRect"),
     strokeRect: record("strokeRect"),
@@ -56,6 +59,7 @@ function createFakeCtx(): FakeCtx {
     moveTo: record("moveTo"),
     lineTo: record("lineTo"),
     stroke: record("stroke"),
+    drawImage: record("drawImage"),
   };
 }
 
@@ -231,6 +235,19 @@ describe("drawMaskPreview", () => {
     expect(ctx.lineJoin).toBe("round");
     expect(ctx.fillStyle).toBe("rgba(255,59,48,0.38)");
     expect(ctx.strokeStyle).toBe("rgba(255,59,48,0.9)");
+  });
+
+  it("draws a smart raster region scaled to the preview and restores global alpha for later shapes", () => {
+    const bitmap = { width: 3, height: 2 } as ImageBitmap;
+    const draft: MaskDraft = { width: 200, height: 100, redo: [], shapes: [
+      { kind: "raster", width: 3, height: 2, bitmap, point: { x: 0.5, y: 0.5 } },
+      { kind: "rect", x0: 0.2, y0: 0.1, x1: 0.4, y1: 0.3 },
+    ] };
+    drawMaskPreview(ctx as unknown as Parameters<typeof drawMaskPreview>[0], draft, 200, 100);
+    const drawn = ctx.ops.find((op) => op.name === "drawImage");
+    expect(drawn?.args).toEqual([bitmap, 0, 0, 200, 100]);
+    expect(ctx.globalAlpha).toBe(1);
+    expect(ctx.ops.find((op) => op.name === "fillRect")?.args).toEqual([40, 10, 40, 20]);
   });
 
   it("draws a dot for a single-point stroke and clamps preview coordinates", () => {

@@ -370,6 +370,88 @@ test("banana 4K upscale sends fixed prompt and records a banana history entry", 
   expect(records.some((record) => record.params?.quality === "4k")).toBe(true);
 });
 
+
+test("gpt-image result opens banana edits and 4K uses the explicitly selected banana node", async ({ page }) => {
+  const png = pngBytes(64, 64);
+  upstream.setRoute("/v1/images/generations/async", { status: 404, body: "not found" });
+  upstream.setRoute("/v1/images/generations", {
+    status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ data: [{ b64_json: png.toString("base64") }] }),
+  });
+  upstream.setRoute("/v1beta/models/gemini-nano-banana-3:generateContent", bananaResponse([{ mimeType: "image/png", data: png.toString("base64") }]));
+  await seedApp(page, {
+    profiles: [
+      { id: "gpt-node", name: "GPT 节点", baseUrl: `${upstream.baseUrl}/v1`, apiKey: "sk-gpt", proxyUrl: "" },
+      { id: "banana-node", name: "香蕉节点", baseUrl: `${upstream.baseUrl}/v1`, apiKey: "sk-banana", proxyUrl: "" },
+    ],
+    activeId: "gpt-node",
+    settings: { defaultModel: "gpt-image-2" },
+  });
+  await generateAndWait(page, "GPT 原图", 1);
+  const card = page.locator("[data-result-id]").first();
+  await expect(card).toContainText("gpt-image-2");
+  await card.getByRole("button", { name: "图片操作" }).click();
+  const dialog = page.getByRole("dialog");
+  for (const name of [/局部重绘…/, /指定色值换色…/, /对这张图分层…/, /^4K 重绘/]) {
+    await expect(dialog.getByRole("button", { name })).toBeVisible();
+  }
+  const picker = dialog.getByRole("combobox", { name: "用于编辑的香蕉模型" });
+  expect(await picker.locator("option").allTextContents()).toEqual([
+    "GPT 节点 · gemini-nano-banana-3", "香蕉节点 · gemini-nano-banana-3",
+  ]);
+  await picker.selectOption({ label: "香蕉节点 · gemini-nano-banana-3" });
+  await dialog.getByRole("button", { name: /^4K 重绘/ }).click();
+  await expect(dialog.getByRole("combobox", { name: "用于编辑的香蕉模型" }).locator("option:checked")).toHaveText("香蕉节点 · gemini-nano-banana-3");
+  await dialog.getByRole("button", { name: "确认 4K 重绘" }).click();
+  await expect(page.locator("[data-result-id]")).toHaveCount(2, { timeout: 20_000 });
+  await expect(page.locator("[data-result-id]").filter({ hasText: "香蕉节点 · gemini-nano-banana-3" })).toHaveCount(1);
+  const bananaRequests = upstream.requests.filter((request) => request.url.includes("gemini-nano-banana-3:generateContent"));
+  expect(bananaRequests).toHaveLength(1);
+  expect(bananaRequests[0].headers.authorization).toBe("Bearer sk-banana");
+  expect(bananaRequests[0].headers["x-goog-api-key"]).toBe("sk-banana");
+  expect(new TextDecoder().decode(bananaRequests[0].body)).toContain("将这张图重绘为 4K 超高清版本");
+});
+
+test("smart point selection stays lazy, then an auto mask can recolor the clicked banana result", async ({ page }) => {
+  test.setTimeout(120_000);
+  const png = pngBytes(512, 512);
+  upstream.setRoute("/v1beta/models/gemini-nano-banana-3:generateContent", bananaResponse([{ mimeType: "image/png", data: png.toString("base64") }]));
+  const smartAssetRequests: string[] = [];
+  page.on("request", (request) => {
+    const pathname = new URL(request.url()).pathname;
+    if (pathname.startsWith("/smart-select/") || pathname.startsWith("/models/")) smartAssetRequests.push(pathname);
+  });
+  await seedApp(page, {
+    profile: { baseUrl: `${upstream.baseUrl}/v1` },
+    settings: { defaultModel: "gemini-nano-banana-3", mode: "banana" },
+  });
+  await generateAndWait(page, "智能点选换色原图", 1);
+  await page.locator("[data-result-id]").first().getByRole("button", { name: "图片操作" }).click();
+  await page.getByRole("button", { name: /指定色值换色…/ }).click();
+  const dialog = page.getByRole("dialog", { name: "指定色值换色" });
+  await expect(dialog).toBeVisible();
+  expect(smartAssetRequests).toEqual([]);
+  await dialog.getByRole("button", { name: "智能点选" }).click();
+  await expect(dialog.getByText(/正在下载本地选区模型|点击图中的物体/)).toBeVisible();
+  await expect(dialog.getByText(/点击图中的物体/)).toBeVisible({ timeout: 60_000 });
+  expect(smartAssetRequests.some((pathname) => pathname === "/smart-select/worker.js")).toBe(true);
+  expect(smartAssetRequests.some((pathname) => pathname.endsWith("/vision_encoder_quantized.onnx"))).toBe(true);
+  const canvas = dialog.getByLabel("蒙版绘制区");
+  await canvas.click({ position: { x: 256, y: 256 } });
+  await expect(dialog.getByText("1 个智能选区")).toBeVisible({ timeout: 60_000 });
+  await expect(dialog.locator("[data-smart-point]")).toHaveCount(1);
+  await dialog.getByLabel("十六进制色值").fill("#00FF00");
+  await dialog.getByRole("button", { name: "开始换色" }).click();
+  await expect(page.locator("[data-result-id]")).toHaveCount(2, { timeout: 30_000 });
+  const requests = upstream.requests.filter((request) => request.url.includes("gemini-nano-banana-3:generateContent"));
+  expect(requests).toHaveLength(2);
+  const body = JSON.parse(new TextDecoder().decode(requests[1].body)) as {
+    contents: Array<{ parts: Array<{ text?: string; imageMetadata?: { referenceType?: string } }> }>;
+  };
+  const parts = body.contents.flatMap((content) => content.parts);
+  expect(parts.some((part) => part.imageMetadata?.referenceType === "MASK")).toBe(true);
+  expect(parts.map((part) => part.text ?? "").join("\n")).toContain("#00FF00");
+});
+
 test("查看日志 menu row is gated by the result node accessToken", async ({ page }) => {
   const png = pngBytes(64, 64);
   upstream.setRoute("/v1/images/generations/async", { status: 404, body: "not found" });
