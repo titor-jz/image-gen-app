@@ -26,8 +26,8 @@
   - 2 / 3 / 4 / 5 层选择（`aria-label="分层数量"`，初始读取 `bananaLayerCount`，默认 5）；
   - 显示实际调用节点与模型：`香蕉模型（{节点名} · {模型 id}）`；
   - 不显示固定积分；`取消` 关闭弹窗，`确认分层` 后立即关闭弹窗。
-- 分层清晰度：`ReferenceRepaintPicker` 用 `paintQualityFor` 按参考图实际尺寸推荐档位（长边 ≥3000→4K、≥1900→2K、其余→1K），`LayerConfirm` 显示「分层清晰度」下拉（4K/2K/1K，默认推荐档），可手动降档，仅影响本次上传参考图分层，不改顶部「质量」。显示当前参考图实际尺寸与推荐档；参考图清晰度不是「原图直传」时提示可能已被压缩，建议改选后重传；长边 >4096 时注明最高按 4K 输出、无法一比一保留全部像素。请求画幅仍 `auto`。
-- 预计耗时：共享 `LayerConfirm` 按层数和清晰度显示参考估算。目前唯一实测为 3 层 1K、auto 画幅的分层请求约 104.7 秒（从点击到全部 4 张约 125.8 秒），因此该组合显示约 2 分钟；其他组合显示约 2–5 分钟，并标注当前 N 层 M 档未实测、层数越多或档位越高可能更久、以上游实际为准。结果图分层把 `result.quality` 传入确认；质量缺失时仍给出通用参考。
+- 分层清晰度：`ReferenceRepaintPicker` 用 `paintQualityFor` 按参考图实际尺寸推荐档位（长边 ≥3000→4K、≥1900→2K、其余→1K），`LayerConfirm` 显示「分层清晰度」下拉（4K/2K/1K，默认推荐档），只能选择推荐档或更低档：高于推荐档的选项禁用，`layerQuality` 还会夹到推荐档；仅影响本次上传参考图分层，不改顶部「质量」。显示当前参考图实际尺寸与推荐档，并说明最高可选推荐档；参考图清晰度不是「原图直传」时提示可能已被压缩，建议改选后重传；长边 >4096 时注明最高按 4K 输出、无法一比一保留全部像素。请求画幅仍 `auto`。
+- 预计耗时：共享 `LayerConfirm` 按层数和清晰度显示参考估算。唯一实测为 3 层 1K、auto 画幅的分层请求约 104.7 秒（从点击到全部 4 张约 125.8 秒），因此该组合显示约 2 分钟。其他组合以 35 秒/层为基准，按层数线性增长，并乘 2K=1.6、4K=2.5 的相对负载系数；用 0.8–1.25 倍范围并向上取整到分钟。例如 1K 4 层显示约 2–3 分钟、4K 5 层显示约 6–10 分钟。文案明确标注其他组合未实测、按层数和档位粗略估算、可能更久、以上游实际为准。结果图分层把 `result.quality` 传入确认；质量缺失时按 1K（与 `runLayer` 回退一致）。
 - 香蕉模式参考图清晰度默认原图直传：进入香蕉模式时若用户未手动选过且当前为 `auto`，则改为 `original`；切回 GPT 模式时若未手动选过且当前为 `original`，则回 `auto`。显式选择通过 `refQualityManual` 持久化，刷新或重新进入不再被默认覆盖；历史恢复的显式设置也保留。参考图条下方显示提示「小提示：香蕉模式默认「原图直传」，保留原图像素，便于按原图质量分层；文件过大或上传较慢时，可改用「高清压缩」或「自动压缩」（会缩小参考图）。」
 - 确认按钮 fire-and-forget 调用 `engine.layerReference`。失败时 toast 标题 `分层失败，参考图已保留`，描述取错误信息；不改变参考图条内容、不关闭/回滚已经产生的结果。
 
@@ -47,7 +47,7 @@ Engine.layerReference(input: ReferenceLayerInput): Promise<void>;
 
 - 用当前 `activeId` 的节点与传入的当前模型；发送前拒绝缺节点、无 Key 或 non-full 模型，不调用 fetch。
 - 复用 `ReferenceRepaintInput["reference"]` 的字段集合构造一次性源对象（不写入结果列表）：标题取上传文件名，无扩展时回退 `参考图分层`，带原始 width/height；`nodeId/nodeName/nodeBaseUrl` 对应实际节点。
-- `layerResult` 与 `layerReference` 共用 `runLayer(source, count, target?)`：同一 `buildLayerDecomposePrompt(count)`、`mode:"banana"`、香蕉源模型校验、`n:1`、`outputFormat:"static"`、`primaryRefLabel:1`、单张源图 reference（原始字节 + sha256）、`banana:{transparent:true,svgLayer:false}`、`layerGroup:true`。上传参考图的 quality 取确认弹窗的 `quality`（默认按参考图尺寸推荐、可手动降档），size 为上传源对象的 `auto`；结果图分层仍沿用源结果 quality。
+- `layerResult` 与 `layerReference` 共用 `runLayer(source, count, target?)`：同一 `buildLayerDecomposePrompt(count)`、`mode:"banana"`、香蕉源模型校验、`n:1`、`outputFormat:"static"`、`primaryRefLabel:1`、单张源图 reference（原始字节 + sha256）、`banana:{transparent:true,svgLayer:false}`、`layerGroup:true`。上传参考图的 quality 取确认弹窗的 `quality`（默认按参考图尺寸推荐，最高不超过推荐档，可手动降档），size 为上传源对象的 `auto`；结果图分层仍沿用源结果 quality。
 - 返回值进入既有 `generate` / `finishSuccess` 结果链，多图使用同一 groupKey 与 `分层 · N 张`；上传参考图对象不被修改。实际数量不足时继续用现有告警提示，不冒充成功层数。
 - `ResultActionMenu` 的层确认与上传参考图的确认共用 `components/overlays/LayerConfirm.tsx`，避免同一套层数控制和费用提示漂移。
 
@@ -63,3 +63,4 @@ Engine.layerReference(input: ReferenceLayerInput): Promise<void>;
 - 单元/UI：`reference-strip` 入口可见性/回调；`reference-repaint-picker` 选图、2–5 层、目标标签、费用文案、取消返回与确认；`composer-banana-options` 真实接线、确认后立即关闭、保留参考图、错误 toast、basic tier 隐藏入口；`engine` 检查透明静图多图请求、sha256/源字节、结果分组与未改动参考图，以及 non-full/缺 Key 在 fetch 前拒绝。
 - 浏览器 mock E2E：上传参考图 → `参考图分层` → 选 `3` 层 → 确认 → 关闭 → `分层 · 3 张` 展开 3 张 → 请求只含该上传图且 `background=TRANSPARENT` → 参考图条仍显示 `1 / 8 张参考`。
 - 回归：原有结果卡分层、生成时分层、参考图局部重绘、视觉标记相关测试；`npm run check`、`npm run build`、全量 Playwright。
+- 2026-12-25 补充：1K 参考图禁止选 2K/4K、2K 参考图禁止选 4K；E2E 验证 1024×1024 图只能选 1K 且请求 `imageSize=1K`；估算覆盖 4K 5 层=6–10 分钟、1K 4 层=2–3 分钟及 3 层 1K 实测 2 分钟。

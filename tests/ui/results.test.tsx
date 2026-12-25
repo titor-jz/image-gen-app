@@ -277,7 +277,7 @@ describe('ResultCard', () => {
     expect(screen.getByText('会把这张图交给所选香蕉模型（香蕉节点 B · gemini-nano-banana-3）拆成同画幅的独立图层，原图会保留。会再次调用模型并产生额外费用，以你的渠道实际计费为准。')).toBeTruthy();
     expect(screen.getByText('确认后会调用所选香蕉模型（香蕉节点 B · gemini-nano-banana-3），额外计费')).toBeTruthy();
     await user.selectOptions(screen.getByLabelText('分层数量'), '4');
-    expect(screen.getByText(/预计耗时：约 2–5 分钟（仅实测 3 层 1K 约 105 秒；当前 4 层 2K 未实测/)).toBeTruthy();
+    expect(screen.getByText(/预计耗时：约 3–5 分钟（4 层 2K；仅 3 层 1K 实测约 105 秒/)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: '确认分层' }));
     await waitFor(() => expect(onLayer).toHaveBeenCalledWith('gpt-src', 4, targets[1]));
   });

@@ -342,18 +342,21 @@ test("uploaded reference can be layered with the chosen count and stays in the r
   await layerButton.click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("确认对参考图分层？")).toBeVisible();
-  await expect(dialog.getByText("参考图实际尺寸 2480×3508，推荐 4K 档。")).toBeVisible();
+  await expect(dialog.getByText(/参考图实际尺寸 2480×3508，推荐 4K 档。分层清晰度最高可选推荐档，不能选更高档，可手动降档。/)).toBeVisible();
   await expect(dialog.getByLabel("分层清晰度")).toHaveValue("4k");
-  await expect(dialog.getByText(/预计耗时：约 2–5 分钟（仅实测 3 层 1K 约 105 秒；当前 5 层 4K 未实测/)).toBeVisible();
+  await expect(dialog.getByText(/预计耗时：约 6–10 分钟（5 层 4K；仅 3 层 1K 实测约 105 秒，其他组合未实测/)).toBeVisible();
   await dialog.getByLabel("分层清晰度").selectOption("2k");
-  await expect(dialog.getByText(/当前 5 层 2K 未实测/)).toBeVisible();
+  await expect(dialog.getByText(/预计耗时：约 4–6 分钟（5 层 2K；/)).toBeVisible();
   await expect(dialog.getByText(/会把这张参考图交给香蕉模型（测试节点 · gemini-nano-banana-3）拆成同画幅的独立图层，原图仍留在参考图条。会再次调用模型并产生额外费用，以你的渠道实际计费为准。 参考图实际尺寸 2480×3508，推荐 4K 档。/)).toBeVisible();
   await expect(dialog.getByText("确认后会调用香蕉模型（测试节点 · gemini-nano-banana-3），额外计费")).toBeVisible();
   await expect(dialog.getByLabel("分层数量")).toHaveValue("5");
   await dialog.getByLabel("分层数量").selectOption("3");
-  await expect(dialog.getByText(/当前 3 层 2K 未实测/)).toBeVisible();
+  await expect(dialog.getByText(/预计耗时：约 3–4 分钟（3 层 2K；/)).toBeVisible();
   await dialog.getByLabel("分层清晰度").selectOption("1k");
-  await expect(dialog.getByText("预计耗时：约 2 分钟（3 层 1K 实测约 105 秒；其他组合未实测，可能更久，以上游实际为准）。")).toBeVisible();
+  await expect(dialog.getByText("预计耗时：约 2 分钟（3 层 1K 实测约 105 秒，以上游实际为准）。")).toBeVisible();
+  await dialog.getByLabel("分层数量").selectOption("4");
+  await expect(dialog.getByText(/预计耗时：约 2–3 分钟（4 层 1K；/)).toBeVisible();
+  await dialog.getByLabel("分层数量").selectOption("3");
   await dialog.getByLabel("分层清晰度").selectOption("2k");
   await dialog.getByRole("button", { name: "确认分层" }).click();
   await expect(dialog).toHaveCount(0);
@@ -375,6 +378,32 @@ test("uploaded reference can be layered with the chosen count and stays in the r
   expect(inline[0].inlineData?.data).toBe(uploadPng.toString("base64"));
   expect(body.generationConfig?.imageConfig?.background).toBe("TRANSPARENT");
   expect(body.generationConfig?.imageConfig?.imageSize).toBe("2K");
+});
+
+test("uploaded reference layer quality is capped at its recommended tier", async ({ page }) => {
+  const png = pngBytes(64, 64);
+  upstream.setRoute("/v1beta/models/gemini-nano-banana-3:generateContent", bananaResponse([
+    { mimeType: "image/png", data: png.toString("base64") },
+    { mimeType: "image/png", data: png.toString("base64") },
+    { mimeType: "image/png", data: png.toString("base64") },
+  ]));
+  await seedApp(page, { profile: { baseUrl: `${upstream.baseUrl}/v1` }, settings: { defaultModel: "gemini-nano-banana-3", mode: "banana" } });
+  await page.locator('input[type="file"]').setInputFiles({ name: "1K小图.png", mimeType: "image/png", buffer: pngBytes(1024, 1024) });
+  await expect(page.getByText("1 / 8 张参考")).toBeVisible();
+  await page.getByRole("button", { name: "参考图分层" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText(/参考图实际尺寸 1024×1024，推荐 1K 档。分层清晰度最高可选推荐档，不能选更高档，可手动降档。/)).toBeVisible();
+  await expect(dialog.getByLabel("分层清晰度")).toHaveValue("1k");
+  await expect(dialog.getByRole("option", { name: "4K", exact: true })).toBeDisabled();
+  await expect(dialog.getByRole("option", { name: "2K", exact: true })).toBeDisabled();
+  await expect(dialog.getByRole("option", { name: "1K", exact: true })).toBeEnabled();
+  await dialog.getByLabel("分层数量").selectOption("3");
+  await dialog.getByRole("button", { name: "确认分层" }).click();
+  await expect(page.getByText("分层 · 3 张")).toBeVisible({ timeout: 30_000 });
+  const requests = upstream.requests.filter((request) => request.url.includes("gemini-nano-banana-3:generateContent"));
+  expect(requests).toHaveLength(1);
+  const body = JSON.parse(new TextDecoder().decode(requests[0].body)) as { generationConfig?: { imageConfig?: { imageSize?: string } } };
+  expect(body.generationConfig?.imageConfig?.imageSize).toBe("1K");
 });
 
 test("banana generation-time layers default to 5", async ({ page }) => {
