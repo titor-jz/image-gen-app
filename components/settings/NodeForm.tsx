@@ -90,7 +90,7 @@ export function NodeForm({ draft, profile, isNew, ghost, dirty, onChange, onSubm
   const testTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const deleteTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const seqRef = React.useRef(0);
-  const kindLabel = draft.kind === "gpt" ? " GPT 节点" : draft.kind === "banana" ? "香蕉节点" : "节点";
+  const kindLabel = draft.kind === "gpt" ? " GPT 节点" : draft.kind === "banana" ? "香蕉节点" : "节点"; const showKindField = !draft.kind || Boolean(profile && !profile.kind);
   const deleteLabel = draft.kind === "gpt" ? "删除 GPT 节点" : draft.kind === "banana" ? "删除香蕉节点" : "删除节点";
   const confirmDeleteLabel = draft.kind === "gpt" ? "确认删除 GPT 节点？" : draft.kind === "banana" ? "确认删除香蕉节点？" : "确认删除？";
 
@@ -174,12 +174,12 @@ export function NodeForm({ draft, profile, isNew, ghost, dirty, onChange, onSubm
       onSubmit={(event) => { event.preventDefault(); if (draft.kind && (isNew || dirty)) onSubmit(); }}
     >
       <h3 className="text-sm font-semibold">{isNew ? `新建${kindLabel}（未保存）` : `编辑${kindLabel}`}</h3>
-      <div className="flex flex-col gap-1.5">
+      {showKindField && <div className="flex flex-col gap-1.5">
         <label htmlFor={ids.kind} className="text-xs font-medium leading-none text-foreground">节点类型</label>
         <select id={ids.kind} value={draft.kind} onChange={(e) => updateField("kind", e.target.value as NodeKind | "")} className="h-[34px] w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring">
           <option value="">未分类（请选择）</option><option value="gpt">GPT 节点</option><option value="banana">香蕉节点</option>
         </select>
-      </div>
+      </div>}
       {ghost ? (
         <p role="alert" className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-700">该节点已被删除（可能在其他窗口操作），保存将创建为新节点</p>
       ) : null}

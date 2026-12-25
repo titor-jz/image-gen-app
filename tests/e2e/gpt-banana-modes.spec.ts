@@ -111,6 +111,7 @@ test("settings splits GPT and banana nodes into two horizontal tabs while legacy
   await expect(dialog.getByRole("button", { name: /^香蕉节点/ })).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "添加香蕉节点" })).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: /^旧节点/ })).toBeVisible();
+  await expect(dialog.getByLabel("节点类型")).toHaveCount(0);
   await dialog.getByRole("tab", { name: "香蕉生图节点" }).click();
   await expect(dialog.getByRole("tab", { name: "香蕉生图节点" })).toHaveAttribute("aria-selected", "true");
   await expect(dialog.getByRole("button", { name: /^香蕉节点/ })).toBeVisible();
@@ -118,5 +119,6 @@ test("settings splits GPT and banana nodes into two horizontal tabs while legacy
   await expect(dialog.getByRole("button", { name: /^GPT 节点/ })).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "添加 GPT 节点" })).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: /^旧节点/ })).toBeVisible();
+  await expect(dialog.getByLabel("节点类型")).toHaveCount(0);
   await expect(dialog.getByLabel("名称")).toHaveValue("香蕉节点");
 });

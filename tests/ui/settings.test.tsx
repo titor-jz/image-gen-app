@@ -125,6 +125,7 @@ describe("[UI-03][UI-04] dialog shell and tabs", () => {
     expect(within(panel).getByRole("button", { name: "添加香蕉节点" })).toBeTruthy();
     expect(within(panel).queryByRole("button", { name: "添加 GPT 节点" })).toBeNull();
     expect((within(panel).getByLabelText("名称") as HTMLInputElement).value).toBe("香蕉主节点");
+    expect(within(panel).queryByLabelText("节点类型")).toBeNull();
     await user.click(screen.getByRole("tab", { name: "GPT生图节点" }));
     panel = screen.getByRole("tabpanel");
     expect(within(panel).queryByRole("button", { name: /香蕉主节点/ })).toBeNull();
@@ -167,6 +168,7 @@ describe("node form labels and drafts", () => {
     const user = userEvent.setup();
     await seed();
     render(<SettingsDialog open onOpenChange={() => {}} />);
+    expect(screen.queryByLabelText("节点类型")).toBeNull();
     expect(screen.getByLabelText("名称").getAttribute("placeholder")).toBe("如：快快API / 官方 / 备用线路");
     expect(screen.getByLabelText("Base URL").getAttribute("placeholder")).toBe("https://api.openai.com/v1");
     expect(screen.getByLabelText("API Key").getAttribute("placeholder")).toBe("sk-...");
@@ -434,6 +436,7 @@ describe("[UI-33] saving and deleting node profiles", () => {
     expect(screen.queryByRole("button", { name: "添加 GPT 节点" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "添加香蕉节点" }));
     expect(screen.getByText("新建香蕉节点（未保存）")).toBeTruthy();
+    expect(screen.queryByLabelText("节点类型")).toBeNull();
     await user.type(screen.getByLabelText("名称"), "香蕉一号");
     await user.type(screen.getByLabelText("Base URL"), "https://banana.example/v1");
     await user.type(screen.getByLabelText("API Key"), "sk-banana");
@@ -447,26 +450,27 @@ describe("[UI-33] saving and deleting node profiles", () => {
     expect(screen.getByRole("button", { name: "删除香蕉节点" })).toBeTruthy();
   });
 
-  it("requires a type for a legacy untyped node and syncs mode when an active node changes type", async () => {
+  it("requires and shows the type selector only for a legacy untyped node", async () => {
     const user = userEvent.setup();
     const { storage, profiles } = await seed({ profiles: [profile("legacy", { kind: undefined })] });
     render(<SettingsDialog open onOpenChange={() => {}} />);
     expect(screen.getByText(/未分类节点/)).toBeTruthy();
+    const kindSelect = screen.getByLabelText("节点类型") as HTMLSelectElement;
+    expect(kindSelect.value).toBe("");
     const name = screen.getByLabelText("名称");
     await user.type(name, "补类型");
     expect((screen.getByRole("button", { name: "保存" }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText("节点类型"), { target: { value: "gpt" } });
+    fireEvent.change(kindSelect, { target: { value: "banana" } });
+    expect(screen.getByLabelText("节点类型")).toBeTruthy();
     expect((screen.getByRole("button", { name: "保存" }) as HTMLButtonElement).disabled).toBe(false);
     await user.click(screen.getByRole("button", { name: "保存" }));
     const saved = useConfigStore.getState().profiles[0];
-    expect(saved.kind).toBe("gpt");
-    expect(storage.readProfiles()[0].kind).toBe("gpt");
+    expect(saved.kind).toBe("banana");
+    expect(storage.readProfiles()[0].kind).toBe("banana");
     expect(profiles[0].kind).toBeUndefined();
-    expect(useSettingsStore.getState().mode).toBe("standard");
-    fireEvent.change(screen.getByLabelText("节点类型"), { target: { value: "banana" } });
-    await user.click(screen.getByRole("button", { name: "保存" }));
-    expect(useConfigStore.getState().profiles[0].kind).toBe("banana");
     expect(useSettingsStore.getState().mode).toBe("banana");
+    expect(screen.getByRole("tab", { name: "香蕉生图节点" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByLabelText("节点类型")).toBeNull();
   });
 
   it("keeps the draft after external deletion, shows the ghost notice and saves it as a new node", async () => {
