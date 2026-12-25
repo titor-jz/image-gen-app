@@ -164,6 +164,21 @@ describe("ComposerPanel uploaded-reference layering", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("[EDIT-21] keeps both reference edits visible and disabled with an upload hint when no reference exists", () => {
+    useConfigStore.setState({
+      profiles: [profile("a", "节点 A")], activeId: "a", catalogLoading: false,
+      catalog: [{ modelId: "nano-banana-3", name: "Nano Banana 3", nodes: [{ nodeId: "a", nodeName: "节点 A" }] }],
+    });
+    useSettingsStore.setState({ mode: "banana", model: "nano-banana-3", references: [], primaryRefId: null, prompt: "" });
+    render(<ComposerPanel runtime={makeRuntime()} />);
+    const repaint = screen.getByRole("button", { name: "局部重绘参考图" }) as HTMLButtonElement;
+    const layer = screen.getByRole("button", { name: "参考图分层" }) as HTMLButtonElement;
+    expect(repaint.disabled).toBe(true);
+    expect(layer.disabled).toBe(true);
+    expect(repaint.getAttribute("aria-describedby")).toBe("reference-edit-limit");
+    expect(screen.getByText("重绘 / 分层一次只支持 1 张参考图，请先上传 1 张参考图。")).toBeTruthy();
+  });
+
   it("[EDIT-20] disables both reference edits with a hint while more than one reference exists", async () => {
     useConfigStore.setState({
       profiles: [profile("a", "节点 A")], activeId: "a", catalogLoading: false,

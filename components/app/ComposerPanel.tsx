@@ -423,7 +423,8 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
   const summaryMeta = `${mode === "banana" && bananaSvgLayer ? "1K" : quality.toUpperCase()} · ${sizeLabel}`;
   const canEditReference = mode === "banana" && bananaTier === "full" && Boolean(activeProfile?.apiKey.trim());
   const singleReference = references.length === 1 ? references[0] : null;
-  const referenceLimit = references.length > 1;
+  const referenceLimit = references.length !== 1;
+  const referenceLimitMessage = references.length === 0 ? "重绘 / 分层一次只支持 1 张参考图，请先上传 1 张参考图。" : `重绘 / 分层一次只支持 1 张参考图（当前 ${references.length} 张），请先删除多余参考图。`;
   return (
     <div className="animate-fade-up">
       <div
@@ -460,9 +461,9 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
               <div className="mt-0.5 inst-mono text-[12px] text-muted-foreground">{summaryMeta}</div>
             </div>
             <div>
-              {canEditReference && references.length > 0 ? (
+              {canEditReference ? (
                 <div className="mb-2 flex flex-col gap-1.5">
-                  {referenceLimit ? <p id="reference-edit-limit" className="rounded-md border border-border bg-background px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground">重绘 / 分层一次只支持 1 张参考图（当前 {references.length} 张），请先删除多余参考图。</p> : null}
+                  {referenceLimit ? <p id="reference-edit-limit" className="rounded-md border border-border bg-background px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground">{referenceLimitMessage}</p> : null}
                   <button type="button" aria-label="局部重绘参考图" aria-describedby={referenceLimit ? "reference-edit-limit" : undefined} disabled={!singleReference} onClick={() => { if (singleReference) useTaskStore.getState().openReferenceRepaint(singleReference.id); }} className={REF_OUTLINE}><span aria-hidden="true">🍌 </span>局部重绘…</button>
                   <button type="button" aria-label="参考图分层" aria-describedby={referenceLimit ? "reference-edit-limit" : undefined} disabled={!singleReference} onClick={() => setReferencePicker("layer")} className={REF_FILLED}><span aria-hidden="true">🍌 </span>分层…</button>
                 </div>

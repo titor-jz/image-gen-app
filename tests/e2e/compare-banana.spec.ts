@@ -310,20 +310,26 @@ test("uploaded reference can be layered with the chosen count and stays in the r
     profile: { baseUrl: `${upstream.baseUrl}/v1` },
     settings: { defaultModel: "gemini-nano-banana-3", mode: "banana" },
   });
+  const generateButton = page.getByRole("button", { name: "生成", exact: true });
+  const column = page.locator('[data-slot="generate-column"]');
+  const repaintButton = column.getByRole("button", { name: "局部重绘参考图" });
+  const layerButton = column.getByRole("button", { name: "参考图分层" });
+  await expect(repaintButton).toBeVisible();
+  await expect(layerButton).toBeVisible();
+  await expect(repaintButton).toBeDisabled();
+  await expect(layerButton).toBeDisabled();
+  await expect(column.getByText("重绘 / 分层一次只支持 1 张参考图，请先上传 1 张参考图。")).toBeVisible();
   await page.locator('input[type="file"]').setInputFiles([
     { name: "原图.png", mimeType: "image/png", buffer: png },
     { name: "多余.png", mimeType: "image/png", buffer: pngBytes(64, 64, [10, 10, 10]) },
   ]);
   await expect(page.getByText("2 / 8 张参考")).toBeVisible();
-  const generateButton = page.getByRole("button", { name: "生成", exact: true });
-  const column = page.locator('[data-slot="generate-column"]');
-  const repaintButton = column.getByRole("button", { name: "局部重绘参考图" });
-  const layerButton = column.getByRole("button", { name: "参考图分层" });
   await expect(repaintButton).toBeDisabled();
   await expect(layerButton).toBeDisabled();
   await expect(column.getByText("重绘 / 分层一次只支持 1 张参考图（当前 2 张），请先删除多余参考图。")).toBeVisible();
   await page.getByRole("button", { name: "删除 多余.png" }).click();
   await expect(page.getByText("1 / 8 张参考")).toBeVisible();
+  await expect(column.getByText("重绘 / 分层一次只支持 1 张参考图（当前 2 张），请先删除多余参考图。")).toHaveCount(0);
   await expect(repaintButton).toBeEnabled();
   await expect(layerButton).toBeEnabled();
   const layerBox = await layerButton.boundingBox();
