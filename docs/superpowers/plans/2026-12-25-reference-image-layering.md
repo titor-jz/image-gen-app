@@ -20,3 +20,10 @@
 - `npm run build` 成功；全量 Playwright 36/36 通过（含上传参考图分层 E2E、按钮位于生成列且 y 坐标在「生成」上方）。
 - 最终提交 `6514751`（前序功能提交 `0cc44fa`），均推送 GitHub。
 - VPS：Build `33GP-RLUjy-bCsTVt0oxG`；回滚 `uITma-mOGHhWBs6goFvNF`（`0cc44fa`）。Worker：Version `9494700a-fce2-4ed0-a9a3-9d26c767d6df`、Build `9XneO4ebUt5C_Iz86OX2F`（100%）；回滚 `010f6161-f778-4851-a9b6-186063aa0bed`（`0cc44fa`）。所有自动验证均使用 mock 上游。
+
+## 单张参考图限制验证结果（2026-12-25 19:15 CST）
+
+- 用户选择 A：普通生图仍可多张参考图；>1 张时两个入口按钮 disabled 置灰并显示提示，恰好 1 张时局部重绘直接打开蒙版编辑器、分层直接进入确认。
+- `npm run check`：77 文件 / 1384 测试通过，覆盖率、lint、typecheck、LOC total 20562 / 20572。
+- `npm run build` 成功；全量 Playwright 36/36 通过（E2E 覆盖 2 张→置灰/提示→删到 1 张恢复橙色并直达分层确认）。
+- 提交 `714b568` 已推送。VPS Build `n9QOaUmcmJx0NaUbZD8O8`，回滚 `33GP-RLUjy-bCsTVt0oxG`（`6514751`）；Worker Version `c727ce57-9154-4625-af56-6ea847296a5f`、Build `N38GAMm2yXFs7O0sT3sHk`（100%），回滚 `9494700a-fce2-4ed0-a9a3-9d26c767d6df`（`6514751`）。
