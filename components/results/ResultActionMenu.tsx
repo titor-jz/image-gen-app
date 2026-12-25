@@ -21,7 +21,7 @@ export type ResultActionMenuProps = {
   onRecolor?: (target?: BananaEditTarget) => void;
   onLayer?: (count: 2 | 3 | 4 | 5, target?: BananaEditTarget) => void | Promise<void>;
   onRemove?: () => void | Promise<void>;
-  bananaTargets?: BananaEditTarget[];
+  bananaTargets?: BananaEditTarget[]; quality?: string;
   /** 层组卡片：隐藏单图编辑入口，主操作改为整组下载或保存。 */
   groupAction?: ResultGroupAction;
   className?: string;
@@ -78,7 +78,7 @@ function ActionRow({ icon: Icon, label, hint, onClick, danger = false }: {
 }
 
 export function ResultActionMenu({
-  appMode, gate, onDownload, onSaveToGallery, onShowLog, onUpscale, onRepaint, onRecolor, onLayer, onRemove, groupAction, className, bananaTargets,
+  appMode, gate, onDownload, onSaveToGallery, onShowLog, onUpscale, onRepaint, onRecolor, onLayer, onRemove, groupAction, className, bananaTargets, quality,
 }: ResultActionMenuProps) {
   const defaultLayerCount = useSettingsStore((s) => s.bananaLayerCount);
   const [open, setOpen] = useState(false);
@@ -144,7 +144,7 @@ export function ResultActionMenu({
             </div>
           </div>
         ) : confirm === "layer" ? (
-          <LayerConfirm description={`会把这张图交给${layerModel}拆成同画幅的独立图层，原图会保留。会再次调用模型并产生额外费用，以你的渠道实际计费为准。`} note={`确认后会调用${layerModel}，额外计费`} count={layerCount} onCountChange={setLayerCount} disabled={busy} onCancel={() => setConfirm(null)} onConfirm={() => void run(() => selectedTarget ? onLayer!(layerCount, selectedTarget) : onLayer!(layerCount))}>
+          <LayerConfirm description={`会把这张图交给${layerModel}拆成同画幅的独立图层，原图会保留。会再次调用模型并产生额外费用，以你的渠道实际计费为准。`} note={`确认后会调用${layerModel}，额外计费`} count={layerCount} onCountChange={setLayerCount} quality={quality} disabled={busy} onCancel={() => setConfirm(null)} onConfirm={() => void run(() => selectedTarget ? onLayer!(layerCount, selectedTarget) : onLayer!(layerCount))}>
             <TargetPicker targets={targets} value={selectedKey} onChange={setTargetKey} disabled={busy} />
           </LayerConfirm>
         ) : confirm === "remove" ? (

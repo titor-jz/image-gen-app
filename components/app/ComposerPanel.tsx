@@ -439,7 +439,7 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
             <PromptEditor value={prompt} onChange={setPrompt} onSubmit={handleGenerate} references={editorReferences}
               onOptimize={() => void handleOptimize()} optimizeLoading={optimizeLoading} onPasteImage={handlePasteImage} />
             <ReferenceStrip references={references} primaryId={primaryRefId} refQuality={refQuality}
-              onRefQualityChange={setRefQuality} onAddFiles={handleAddFiles} onRemove={handleRemoveReference} onSetPrimary={setPrimaryRef} />
+              onRefQualityChange={setRefQuality} onAddFiles={handleAddFiles} onRemove={handleRemoveReference} onSetPrimary={setPrimaryRef} refQualityHint={mode === "banana" ? "小提示：香蕉模式默认「原图直传」，保留原图像素，便于按原图质量分层；文件过大或上传较慢时，可改用「高清压缩」或「自动压缩」（会缩小参考图）。" : undefined} />
           </div>
           {/* ── 2 · 参数 ── */}
           <div className="min-w-0 border-t border-border/70 p-5 lg:border-t-0 lg:border-l">
@@ -479,10 +479,10 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
       <ReferenceRepaintPicker open={referencePicker !== null} references={references} singleReference={singleReference} onClose={() => setReferencePicker(null)}
         onPick={(id) => { setReferencePicker(null); useTaskStore.getState().openReferenceRepaint(id); }} onAddFiles={handleAddFiles}
         layerTargetLabel={activeProfile ? `${activeProfile.name} · ${effectiveModel}` : ""}
-        onLayer={referencePicker === "layer" ? (id, count) => {
+        onLayer={referencePicker === "layer" ? (id, count, quality) => {
           const reference = references.find((item) => item.id === id);
           if (!reference) return;
-          void runtime.engine!.layerReference({ reference, model: effectiveModel, count }).catch((error) => {
+          void runtime.engine!.layerReference({ reference, model: effectiveModel, count, quality }).catch((error) => {
             toast.error("分层失败，参考图已保留", { description: errorDescription(error) });
           });
         } : undefined} />

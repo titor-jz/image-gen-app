@@ -139,7 +139,7 @@ function ResultCardImpl({
         onRecolor={onRecolor ? (target) => (target ? onRecolor(result.id, target) : onRecolor(result.id)) : undefined}
         onLayer={onLayer && result.mime !== 'image/svg+xml' ? (count, target) => (target ? onLayer(result.id, count, target) : onLayer(result.id, count)) : undefined}
         onRemove={onRemove ? () => onRemove(result.id) : undefined}
-        bananaTargets={bananaTargets}
+        bananaTargets={bananaTargets} quality={typeof result.quality === "string" ? result.quality : undefined}
         groupAction={groupAction}
       />
     </div>

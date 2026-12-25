@@ -81,7 +81,7 @@ export type SettingsState = {
   size: AspectRatio;
   quality: Quality;
   n: 1 | 2 | 3 | 4;
-  refQuality: ReferenceQuality;
+  refQuality: ReferenceQuality; refQualityManual: boolean;
   outputFormat: OutputFormat;
   compareMode: boolean;
   modelB: string;
@@ -224,7 +224,8 @@ function applyPersisted(settings: AppSettings): void {
   if (current.size !== settings.defaultSize) patch.size = settings.defaultSize;
   if (current.quality !== settings.defaultQuality) patch.quality = settings.defaultQuality;
   if (current.n !== settings.defaultN) patch.n = settings.defaultN;
-  if (current.refQuality !== settings.refQuality) patch.refQuality = settings.refQuality;
+  const refQuality = settings.mode === "banana" && !settings.refQualityManual && settings.refQuality === "auto" ? "original" : settings.refQuality; if (current.refQuality !== refQuality) patch.refQuality = refQuality;
+  if (current.refQualityManual !== Boolean(settings.refQualityManual)) patch.refQualityManual = Boolean(settings.refQualityManual);
   if (current.outputFormat !== settings.defaultOutputFormat) patch.outputFormat = settings.defaultOutputFormat;
   if (current.mode !== settings.mode) patch.mode = settings.mode;
   if (settings.mode === "banana" && current.compareMode) patch.compareMode = false;
@@ -391,6 +392,7 @@ export const useSettingsStore = create<SettingsState>()(subscribeWithSelector((s
   quality: "1k",
   n: 1,
   refQuality: "auto",
+  refQualityManual: false,
   outputFormat: "static",
   compareMode: false,
   modelB: "gpt-image-2",
@@ -422,7 +424,7 @@ export const useSettingsStore = create<SettingsState>()(subscribeWithSelector((s
   },
   setRefQuality: (value) => {
     if (!isRefQuality(value) || get().refQuality === value) return;
-    if (persistSetting({ refQuality: value })) set({ refQuality: value });
+    if (persistSetting({ refQuality: value, refQualityManual: true })) set({ refQuality: value, refQualityManual: true });
   },
   setOutputFormat: (value) => {
     if (!isOutputFormat(value) || get().outputFormat === value) return;
@@ -438,8 +440,9 @@ export const useSettingsStore = create<SettingsState>()(subscribeWithSelector((s
       if (mode === "banana" && current.compareMode) set({ compareMode: false });
       return;
     }
-    if (!persistSetting({ mode }, throwOnError)) return;
-    set(mode === "banana" ? { mode, compareMode: false } : { mode });
+    const nextRefQuality = !current.refQualityManual && ((mode === "banana" && current.refQuality === "auto") || (mode === "standard" && current.refQuality === "original")) ? (mode === "banana" ? "original" : "auto") : current.refQuality; const qualityChanged = nextRefQuality !== current.refQuality;
+    if (!persistSetting({ mode, ...(qualityChanged ? { refQuality: nextRefQuality } : {}) }, throwOnError)) return;
+    set({ ...(mode === "banana" ? { compareMode: false } : {}), mode, ...(qualityChanged ? { refQuality: nextRefQuality } : {}) });
     const cfg = useConfigStore.getState();
     if (!cfg.profiles.some((profile) => profile.id === cfg.activeId && profileMatchesMode(profile, mode))) cfg.setActiveId(cfg.profiles.find((profile) => profileMatchesMode(profile, mode))?.id ?? "");
   },
@@ -510,7 +513,7 @@ export const useSettingsStore = create<SettingsState>()(subscribeWithSelector((s
     if (isAspectRatio(params.size)) next.size = params.size;
     if (isQuality(params.quality)) next.quality = params.quality;
     if (typeof params.n === "number" && Number.isInteger(params.n) && params.n >= 1 && params.n <= 4) next.n = params.n as 1 | 2 | 3 | 4;
-    if (isRefQuality(params.refQuality)) next.refQuality = params.refQuality;
+    if (isRefQuality(params.refQuality)) { next.refQuality = params.refQuality; next.refQualityManual = true; }
     if (isOutputFormat(params.outputFormat)) next.outputFormat = params.outputFormat;
     for (const reference of current.references) revokePreview(reference.previewUrl);
     set(next);
@@ -524,7 +527,7 @@ export const useSettingsStore = create<SettingsState>()(subscribeWithSelector((s
         defaultSize: state.size,
         defaultQuality: state.quality,
         defaultN: state.n,
-        refQuality: state.refQuality,
+        refQuality: state.refQuality, refQualityManual: state.refQualityManual,
         defaultOutputFormat: state.outputFormat,
         mode: state.mode,
       });
@@ -721,6 +724,7 @@ export function resetStoresForTests(): void {
     quality: "1k",
     n: 1,
     refQuality: "auto",
+    refQualityManual: false,
     outputFormat: "static",
     compareMode: false,
     modelB: "gpt-image-2",

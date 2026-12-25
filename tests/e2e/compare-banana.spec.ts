@@ -301,6 +301,7 @@ test("recolor dialog zooms only its fixed canvas viewport and exposes a color pi
 
 test("uploaded reference can be layered with the chosen count and stays in the reference strip", async ({ page }) => {
   const png = pngBytes(64, 64);
+  const uploadPng = pngBytes(2480, 3508);
   upstream.setRoute("/v1beta/models/gemini-nano-banana-3:generateContent", bananaResponse([
     { mimeType: "image/png", data: png.toString("base64") },
     { mimeType: "image/png", data: png.toString("base64") },
@@ -310,6 +311,8 @@ test("uploaded reference can be layered with the chosen count and stays in the r
     profile: { baseUrl: `${upstream.baseUrl}/v1` },
     settings: { defaultModel: "gemini-nano-banana-3", mode: "banana" },
   });
+  await expect(page.getByRole("combobox", { name: "参考图清晰度" })).toContainText("原图直传");
+  await expect(page.getByText(/小提示：香蕉模式默认「原图直传」/)).toBeVisible();
   const generateButton = page.getByRole("button", { name: "生成", exact: true });
   const column = page.locator('[data-slot="generate-column"]');
   const repaintButton = column.getByRole("button", { name: "局部重绘参考图" });
@@ -320,7 +323,7 @@ test("uploaded reference can be layered with the chosen count and stays in the r
   await expect(layerButton).toBeDisabled();
   await expect(column.getByText("重绘 / 分层一次只支持 1 张参考图，请先上传 1 张参考图。")).toBeVisible();
   await page.locator('input[type="file"]').setInputFiles([
-    { name: "原图.png", mimeType: "image/png", buffer: png },
+    { name: "原图.png", mimeType: "image/png", buffer: uploadPng },
     { name: "多余.png", mimeType: "image/png", buffer: pngBytes(64, 64, [10, 10, 10]) },
   ]);
   await expect(page.getByText("2 / 8 张参考")).toBeVisible();
@@ -339,10 +342,19 @@ test("uploaded reference can be layered with the chosen count and stays in the r
   await layerButton.click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("确认对参考图分层？")).toBeVisible();
-  await expect(dialog.getByText("会把这张参考图交给香蕉模型（测试节点 · gemini-nano-banana-3）拆成同画幅的独立图层，原图仍留在参考图条。会再次调用模型并产生额外费用，以你的渠道实际计费为准。")).toBeVisible();
+  await expect(dialog.getByText("参考图实际尺寸 2480×3508，推荐 4K 档。")).toBeVisible();
+  await expect(dialog.getByLabel("分层清晰度")).toHaveValue("4k");
+  await expect(dialog.getByText(/预计耗时：约 2–5 分钟（仅实测 3 层 1K 约 105 秒；当前 5 层 4K 未实测/)).toBeVisible();
+  await dialog.getByLabel("分层清晰度").selectOption("2k");
+  await expect(dialog.getByText(/当前 5 层 2K 未实测/)).toBeVisible();
+  await expect(dialog.getByText(/会把这张参考图交给香蕉模型（测试节点 · gemini-nano-banana-3）拆成同画幅的独立图层，原图仍留在参考图条。会再次调用模型并产生额外费用，以你的渠道实际计费为准。 参考图实际尺寸 2480×3508，推荐 4K 档。/)).toBeVisible();
   await expect(dialog.getByText("确认后会调用香蕉模型（测试节点 · gemini-nano-banana-3），额外计费")).toBeVisible();
   await expect(dialog.getByLabel("分层数量")).toHaveValue("5");
   await dialog.getByLabel("分层数量").selectOption("3");
+  await expect(dialog.getByText(/当前 3 层 2K 未实测/)).toBeVisible();
+  await dialog.getByLabel("分层清晰度").selectOption("1k");
+  await expect(dialog.getByText("预计耗时：约 2 分钟（3 层 1K 实测约 105 秒；其他组合未实测，可能更久，以上游实际为准）。")).toBeVisible();
+  await dialog.getByLabel("分层清晰度").selectOption("2k");
   await dialog.getByRole("button", { name: "确认分层" }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByText("分层 · 3 张")).toBeVisible({ timeout: 30_000 });
@@ -354,14 +366,15 @@ test("uploaded reference can be layered with the chosen count and stays in the r
   expect(requests).toHaveLength(1);
   const body = JSON.parse(new TextDecoder().decode(requests[0].body)) as {
     contents?: Array<{ parts?: Array<{ inlineData?: { data?: string } }> }>;
-    generationConfig?: { imageConfig?: { background?: string } };
+    generationConfig?: { imageConfig?: { background?: string; imageSize?: string } };
   };
   expect(JSON.stringify(body)).toContain("exactly 3 full-frame layers");
   expect(JSON.stringify(body)).toContain("Output 3 images");
   const inline = (body.contents ?? []).flatMap((content) => content.parts ?? []).filter((part) => part.inlineData);
   expect(inline).toHaveLength(1);
-  expect(inline[0].inlineData?.data).toBe(png.toString("base64"));
+  expect(inline[0].inlineData?.data).toBe(uploadPng.toString("base64"));
   expect(body.generationConfig?.imageConfig?.background).toBe("TRANSPARENT");
+  expect(body.generationConfig?.imageConfig?.imageSize).toBe("2K");
 });
 
 test("banana generation-time layers default to 5", async ({ page }) => {

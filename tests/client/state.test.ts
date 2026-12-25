@@ -348,12 +348,34 @@ describe("settings actions", () => {
     unsub();
   });
 
-  it("setMode banana closes compareMode and persists mode without changing other fields", async () => {
+  it("setMode banana closes compareMode and defaults refQuality to original", async () => {
     const { storage } = await hydrated();
     useSettingsStore.getState().setCompareMode(true);
     useSettingsStore.getState().setMode("banana");
-    expect(useSettingsStore.getState()).toMatchObject({ mode: "banana", compareMode: false, prompt: "", model: "gpt-image-2", size: "auto", outputFormat: "static" });
-    expect(storage.readSettings().mode).toBe("banana");
+    expect(useSettingsStore.getState()).toMatchObject({ mode: "banana", compareMode: false, prompt: "", model: "gpt-image-2", size: "auto", outputFormat: "static", refQuality: "original" });
+    expect(storage.readSettings()).toMatchObject({ mode: "banana", refQuality: "original" });
+    useSettingsStore.getState().setMode("standard");
+    expect(useSettingsStore.getState().refQuality).toBe("auto");
+  });
+
+  it("keeps an explicit banana refQuality choice across hydration", async () => {
+    const { storage } = await hydrated();
+    useSettingsStore.getState().setMode("banana");
+    expect(useSettingsStore.getState().refQuality).toBe("original");
+    useSettingsStore.getState().setRefQuality("auto");
+    expect(useSettingsStore.getState()).toMatchObject({ refQuality: "auto", refQualityManual: true });
+    expect(storage.readSettings()).toMatchObject({ mode: "banana", refQuality: "auto", refQualityManual: true });
+    resetStoresForTests();
+    await hydrateStores(storage);
+    expect(useSettingsStore.getState()).toMatchObject({ mode: "banana", refQuality: "auto", refQualityManual: true });
+  });
+
+  it("migrates legacy banana auto refQuality to original during hydration", async () => {
+    const backend = memoryStorage();
+    const storage = createStorage(backend);
+    storage.writeSettings({ ...makeSettings({ mode: "banana", refQuality: "auto" }), refQualityManual: undefined });
+    await hydrateStores(storage);
+    expect(useSettingsStore.getState()).toMatchObject({ mode: "banana", refQuality: "original", refQualityManual: false });
   });
 
   it("setN accepts only 1 through 4", async () => {

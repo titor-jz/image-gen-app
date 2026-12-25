@@ -796,13 +796,13 @@ describe("uploaded-reference layering", () => {
     const h = await bananaEngineHarness();
     useSettingsStore.setState({ references: [reference], primaryRefId: null });
     h.http.on("POST", "/api/generate", () => multiImageFrame(3, "rq-ref-layer"));
-    await h.engine.layerReference({ reference, model: "nano-banana-3", count: 3 });
+    await h.engine.layerReference({ reference, model: "nano-banana-3", count: 3, quality: "4k" });
     expect(h.http.count("POST", "/api/generate")).toBe(1);
     const post = h.http.calls.find((call) => call.method === "POST")!;
     expect(post.headers.get("x-api-key")).toBe("sk-b-secret");
     const form = formOf(post);
     const meta = metaOf(form);
-    expect(meta).toMatchObject({ model: "nano-banana-3", prompt: buildLayerDecomposePrompt(3), quality: "1k", size: "auto", banana: { transparent: true, svgLayer: false } });
+    expect(meta).toMatchObject({ model: "nano-banana-3", prompt: buildLayerDecomposePrompt(3), quality: "4k", size: "auto", banana: { transparent: true, svgLayer: false } });
     const images = form.getAll("image") as File[];
     expect(images).toHaveLength(1);
     expect(new Uint8Array(await images[0].arrayBuffer())).toEqual(new Uint8Array(await reference.blob.arrayBuffer()));
@@ -817,10 +817,10 @@ describe("uploaded-reference layering", () => {
 
   it("[EDIT-19] layerReference refuses a non-full model or missing key before claiming or fetching", async () => {
     const h = await bananaEngineHarness();
-    await expect(h.engine.layerReference({ reference, model: "nano-banana-2", count: 3 })).rejects.toMatchObject({ code: "REQ_BAD_FORMAT" });
+    await expect(h.engine.layerReference({ reference, model: "nano-banana-2", count: 3, quality: "2k" })).rejects.toMatchObject({ code: "REQ_BAD_FORMAT" });
     const profiles = useConfigStore.getState().profiles.map((profile) => profile.id === "node-b" ? { ...profile, apiKey: "   " } : profile);
     useConfigStore.setState({ profiles });
-    await expect(h.engine.layerReference({ reference, model: "nano-banana-3", count: 3 })).rejects.toMatchObject({ code: "AUTH_MISSING_KEY" });
+    await expect(h.engine.layerReference({ reference, model: "nano-banana-3", count: 3, quality: "2k" })).rejects.toMatchObject({ code: "AUTH_MISSING_KEY" });
     expect(h.http.calls).toHaveLength(0);
     expect(h.engine.getState().tasks).toHaveLength(0);
     expect(await h.db.listActiveInFlight(90_000, h.now())).toHaveLength(0);

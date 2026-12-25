@@ -3,7 +3,7 @@ import type { AspectRatio, GenerateMode, NodeKind, OutputFormat, Quality } from 
 
 export type ApiProfile = { id: string; name: string; baseUrl: string; apiKey: string; proxyUrl: string; accessToken?: string; customModels?: string[]; optimizeModel?: string; kind?: NodeKind };
 export type OptimizeConfig = { baseUrl: string; apiKey: string; model: string; proxyUrl: string };
-export type AppSettings = { apiKey?: string; defaultModel: string; defaultSize: AspectRatio; defaultQuality: Quality; proxyUrl?: string; defaultN: 1 | 2 | 3 | 4; refQuality: "auto" | "hd" | "original"; defaultOutputFormat: OutputFormat; mode: GenerateMode };
+export type AppSettings = { apiKey?: string; defaultModel: string; defaultSize: AspectRatio; defaultQuality: Quality; proxyUrl?: string; defaultN: 1 | 2 | 3 | 4; refQuality: "auto" | "hd" | "original"; refQualityManual?: boolean; defaultOutputFormat: OutputFormat; mode: GenerateMode };
 export type NodeCapability = { async: boolean; testedAt: number };
 export type NodeSizeCapability = { tier: "1k" | "2k" | "4k"; status: "supported" | "degraded" | "unsupported"; inferred?: boolean; testedAt: number };
 export type Theme = "light" | "dark";
@@ -34,7 +34,7 @@ const settingsSchema = z.object({
   defaultSize: z.enum(["auto", "1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9", "3:1"]).default("auto"),
   defaultQuality: z.enum(["1k", "2k", "4k"]).default("1k"), proxyUrl: z.string().optional(),
   defaultN: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]).default(1),
-  refQuality: z.enum(["auto", "hd", "original"]).default("auto"), defaultOutputFormat: z.enum(["static", "gif", "svg"]).default("static"),
+  refQuality: z.enum(["auto", "hd", "original"]).default("auto"), refQualityManual: z.boolean().default(false), defaultOutputFormat: z.enum(["static", "gif", "svg"]).default("static"),
   mode: z.enum(["standard", "banana"]).default("standard"),
 });
 const nodeCapabilitySchema = z.object({ async: z.boolean(), testedAt: z.number() });

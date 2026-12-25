@@ -14,8 +14,7 @@ export type ReferenceStripProps = {
   onAddFiles: (files: File[]) => void | Promise<void>;
   onRemove: (id: string) => void;
   onSetPrimary: (id: string | null) => void;
-  disabled?: boolean;
-  error?: string | null;
+  disabled?: boolean; error?: string | null; refQualityHint?: string;
 };
 
 const QUALITY_OPTIONS: SelectOption<RefQuality>[] = [
@@ -37,8 +36,7 @@ export function ReferenceStrip({
   onAddFiles,
   onRemove,
   onSetPrimary,
-  disabled = false,
-  error,
+  disabled = false, error, refQualityHint,
 }: ReferenceStripProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -180,7 +178,7 @@ export function ReferenceStrip({
           {references.length > 0 ? `${references.length} / ${MAX_REFERENCES} 张参考` : "拖入或 ⌘V 粘贴"}
         </span>
       </div>
-      {error ? <p role="alert" className="mt-1 text-xs text-destructive">{error}</p> : null}
+      {error ? <p role="alert" className="mt-1 text-xs text-destructive">{error}</p> : null}{refQualityHint ? <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">{refQualityHint}</p> : null}
     </div>
   );
 }

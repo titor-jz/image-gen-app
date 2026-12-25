@@ -37,7 +37,13 @@ function makeFile(name = "new.png", type = "image/png"): File {
 }
 
 
-describe("ReferenceStrip primary and delete controls", () => {
+  it("[EDIT-22] renders the banana reference-quality tip below the strip when provided", () => {
+    const hint = "小提示：香蕉模式默认「原图直传」，保留原图像素，便于按原图质量分层；文件过大或上传较慢时，可改用「高清压缩」或「自动压缩」（会缩小参考图）。";
+    render(<ReferenceStrip {...stripProps({ refQualityHint: hint })} />);
+    expect(screen.getByText(hint)).toBeTruthy();
+  });
+
+  describe("ReferenceStrip primary and delete controls", () => {
   it("[UI-03] exposes primary and delete controls as keyboard buttons", async () => {
     const props = stripProps({ references: [refItem("a.png", 1), refItem("b.png", 2)], primaryId: null });
     render(<ReferenceStrip {...props} />);

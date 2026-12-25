@@ -243,7 +243,7 @@ describe('ResultCard', () => {
       { nodeId: 'node-a', nodeName: '香蕉节点 A', model: 'nano-banana-3', modelName: 'Nano Banana 3' },
       { nodeId: 'node-b', nodeName: '香蕉节点 B', model: 'gemini-nano-banana-3', modelName: 'Nano Banana 3 Pro' },
     ];
-    const result = makeResult({ id: 'gpt-src', model: 'gpt-image-2.6' });
+    const result = makeResult({ id: 'gpt-src', model: 'gpt-image-2.6', quality: '2k' });
     render(<ResultCard result={result} position={0} appMode={false} onPreview={vi.fn()} onDownload={vi.fn()}
       onRepaint={onRepaint} onRecolor={onRecolor} onUpscale={onUpscale} onLayer={onLayer} bananaTargets={targets} />);
     await user.click(screen.getByRole('button', { name: '图片操作' }));
@@ -277,6 +277,7 @@ describe('ResultCard', () => {
     expect(screen.getByText('会把这张图交给所选香蕉模型（香蕉节点 B · gemini-nano-banana-3）拆成同画幅的独立图层，原图会保留。会再次调用模型并产生额外费用，以你的渠道实际计费为准。')).toBeTruthy();
     expect(screen.getByText('确认后会调用所选香蕉模型（香蕉节点 B · gemini-nano-banana-3），额外计费')).toBeTruthy();
     await user.selectOptions(screen.getByLabelText('分层数量'), '4');
+    expect(screen.getByText(/预计耗时：约 2–5 分钟（仅实测 3 层 1K 约 105 秒；当前 4 层 2K 未实测/)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: '确认分层' }));
     await waitFor(() => expect(onLayer).toHaveBeenCalledWith('gpt-src', 4, targets[1]));
   });

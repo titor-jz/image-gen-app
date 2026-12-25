@@ -106,7 +106,7 @@ export type ReferenceRepaintInput = {
   note?: string;
 };
 
-export type ReferenceLayerInput = { reference: ReferenceRepaintInput["reference"]; model: string; count: 2 | 3 | 4 | 5 };
+export type ReferenceLayerInput = { reference: ReferenceRepaintInput["reference"]; model: string; count: 2 | 3 | 4 | 5; quality: Quality };
 
 export type Engine = EngineCore & {
   upscale(resultId: string, target?: BananaEditTarget): Promise<void>;
@@ -1759,7 +1759,7 @@ function buildEngine(deps: EngineDeps): Engine {
     if (!profile) throw new ApiError("GEN_UPSTREAM_FAILED", "找不到当前节点");
     if (!profile.apiKey.trim()) throw new ApiError("AUTH_MISSING_KEY");
     if (bananaModelTier(input.model) !== "full") throw new ApiError("REQ_BAD_FORMAT", "只有 Nano Banana 3 支持分层");
-    return runLayer(referenceSource(input.reference, input.model, profile, input.reference.fileName || "参考图分层"), input.count);
+    return runLayer({ ...referenceSource(input.reference, input.model, profile, input.reference.fileName || "参考图分层"), quality: input.quality }, input.count);
   }
 
   async function repaintReference(input: ReferenceRepaintInput): Promise<void> {

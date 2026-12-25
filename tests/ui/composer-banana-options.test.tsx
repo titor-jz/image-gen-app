@@ -91,11 +91,11 @@ describe("ComposerPanel uploaded-reference layering", () => {
       catalog: [{ modelId: "nano-banana-3", name: "Nano Banana 3", nodes: [{ nodeId: "a", nodeName: "节点 A" }] }],
     });
     const reference: ReferenceItem = {
-      id: "ref-layer", label: 1, blob: new Blob(["x"], { type: "image/png" }), mime: "image/png", width: 600, height: 400,
+      id: "ref-layer", label: 1, blob: new Blob(["x"], { type: "image/png" }), mime: "image/png", width: 2480, height: 3508,
       sha256: "a".repeat(64), previewUrl: "blob:ref-layer", fileName: "参考图.png",
     };
     useSettingsStore.setState({
-      mode: "banana", model: "nano-banana-3", compareMode: false, nodeBId: "",
+      mode: "banana", model: "nano-banana-3", compareMode: false, nodeBId: "", refQuality: "original",
       references: [reference], primaryRefId: null, bananaLayerCount: 5, prompt: "",
     });
     const runtime = makeRuntime();
@@ -115,11 +115,15 @@ describe("ComposerPanel uploaded-reference layering", () => {
     expect(repaintButton.querySelector('[aria-hidden="true"]')?.textContent).toBe("🍌 ");
     await user.click(layerButton);
     const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByText("会把这张参考图交给香蕉模型（节点 A · nano-banana-3）拆成同画幅的独立图层，原图仍留在参考图条。会再次调用模型并产生额外费用，以你的渠道实际计费为准。")).toBeTruthy();
+    expect(within(dialog).getByText(/会把这张参考图交给香蕉模型（节点 A · nano-banana-3）拆成同画幅的独立图层，原图仍留在参考图条。会再次调用模型并产生额外费用，以你的渠道实际计费为准。 参考图实际尺寸 2480×3508，推荐 4K 档。/)).toBeTruthy();
+    expect(within(dialog).getByText(/参考图实际尺寸 2480×3508，推荐 4K 档。/)).toBeTruthy();
+    const qualitySelect = within(dialog).getByLabelText("分层清晰度") as HTMLSelectElement;
+    expect(qualitySelect.value).toBe("4k");
+    await user.selectOptions(qualitySelect, "2k");
     await user.selectOptions(within(dialog).getByLabelText("分层数量"), "3");
     await user.click(within(dialog).getByRole("button", { name: "确认分层" }));
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(layerReference).toHaveBeenCalledWith({ reference, model: "nano-banana-3", count: 3 });
+    expect(layerReference).toHaveBeenCalledWith({ reference, model: "nano-banana-3", count: 3, quality: "2k" });
     expect(layerReference).toHaveBeenCalledTimes(1);
     expect(screen.getByText("1 / 8 张参考")).toBeTruthy();
   });
@@ -177,6 +181,7 @@ describe("ComposerPanel uploaded-reference layering", () => {
     expect(layer.disabled).toBe(true);
     expect(repaint.getAttribute("aria-describedby")).toBe("reference-edit-limit");
     expect(screen.getByText("重绘 / 分层一次只支持 1 张参考图，请先上传 1 张参考图。")).toBeTruthy();
+    expect(screen.getByText(/香蕉模式默认「原图直传」/)).toBeTruthy();
   });
 
   it("[EDIT-20] disables both reference edits with a hint while more than one reference exists", async () => {

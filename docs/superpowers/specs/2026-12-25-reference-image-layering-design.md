@@ -14,7 +14,7 @@
 - 不改结果卡上的「对这张图分层…」和「生成时分层」语义，不改已生成结果的分组逻辑。
 - 不改计费、不改模型路由、不新增价格/积分；不把固定积分写进确认文案。
 - 不上传原图到新接口、不写服务端存储；分层返回的图层只进入现有客户端结果流与历史记录。
-- 自动测试与浏览器验证全部使用 mock 上游；真实付费上游未验证。
+- 本轮新增的质量选择、默认原图直传和预计耗时未重新调用真实付费上游；自动测试与浏览器验证全部使用 mock 上游。预计耗时的唯一真实依据是 2026-12-24 的 3 层 1K 实测。
 
 ## 3. 交互
 
@@ -26,6 +26,9 @@
   - 2 / 3 / 4 / 5 层选择（`aria-label="分层数量"`，初始读取 `bananaLayerCount`，默认 5）；
   - 显示实际调用节点与模型：`香蕉模型（{节点名} · {模型 id}）`；
   - 不显示固定积分；`取消` 关闭弹窗，`确认分层` 后立即关闭弹窗。
+- 分层清晰度：`ReferenceRepaintPicker` 用 `paintQualityFor` 按参考图实际尺寸推荐档位（长边 ≥3000→4K、≥1900→2K、其余→1K），`LayerConfirm` 显示「分层清晰度」下拉（4K/2K/1K，默认推荐档），可手动降档，仅影响本次上传参考图分层，不改顶部「质量」。显示当前参考图实际尺寸与推荐档；参考图清晰度不是「原图直传」时提示可能已被压缩，建议改选后重传；长边 >4096 时注明最高按 4K 输出、无法一比一保留全部像素。请求画幅仍 `auto`。
+- 预计耗时：共享 `LayerConfirm` 按层数和清晰度显示参考估算。目前唯一实测为 3 层 1K、auto 画幅的分层请求约 104.7 秒（从点击到全部 4 张约 125.8 秒），因此该组合显示约 2 分钟；其他组合显示约 2–5 分钟，并标注当前 N 层 M 档未实测、层数越多或档位越高可能更久、以上游实际为准。结果图分层把 `result.quality` 传入确认；质量缺失时仍给出通用参考。
+- 香蕉模式参考图清晰度默认原图直传：进入香蕉模式时若用户未手动选过且当前为 `auto`，则改为 `original`；切回 GPT 模式时若未手动选过且当前为 `original`，则回 `auto`。显式选择通过 `refQualityManual` 持久化，刷新或重新进入不再被默认覆盖；历史恢复的显式设置也保留。参考图条下方显示提示「小提示：香蕉模式默认「原图直传」，保留原图像素，便于按原图质量分层；文件过大或上传较慢时，可改用「高清压缩」或「自动压缩」（会缩小参考图）。」
 - 确认按钮 fire-and-forget 调用 `engine.layerReference`。失败时 toast 标题 `分层失败，参考图已保留`，描述取错误信息；不改变参考图条内容、不关闭/回滚已经产生的结果。
 
 ## 4. 引擎接口
@@ -37,13 +40,14 @@ export type ReferenceLayerInput = {
   reference: Pick<ReferenceItem, "id" | "blob" | "mime" | "width" | "height" | "fileName">;
   model: string;
   count: 2 | 3 | 4 | 5;
+  quality: Quality;
 };
 Engine.layerReference(input: ReferenceLayerInput): Promise<void>;
 ```
 
 - 用当前 `activeId` 的节点与传入的当前模型；发送前拒绝缺节点、无 Key 或 non-full 模型，不调用 fetch。
 - 复用 `ReferenceRepaintInput["reference"]` 的字段集合构造一次性源对象（不写入结果列表）：标题取上传文件名，无扩展时回退 `参考图分层`，带原始 width/height；`nodeId/nodeName/nodeBaseUrl` 对应实际节点。
-- `layerResult` 与 `layerReference` 共用 `runLayer(source, count, target?)`：同一 `buildLayerDecomposePrompt(count)`、`mode:"banana"`、香蕉源模型校验、`n:1`、`outputFormat:"static"`、`primaryRefLabel:1`、单张源图 reference（原始字节 + sha256）、`banana:{transparent:true,svgLayer:false}`、`layerGroup:true`。上传参考图的 quality 回退 `1k`，size 为上传源对象的 `auto`。
+- `layerResult` 与 `layerReference` 共用 `runLayer(source, count, target?)`：同一 `buildLayerDecomposePrompt(count)`、`mode:"banana"`、香蕉源模型校验、`n:1`、`outputFormat:"static"`、`primaryRefLabel:1`、单张源图 reference（原始字节 + sha256）、`banana:{transparent:true,svgLayer:false}`、`layerGroup:true`。上传参考图的 quality 取确认弹窗的 `quality`（默认按参考图尺寸推荐、可手动降档），size 为上传源对象的 `auto`；结果图分层仍沿用源结果 quality。
 - 返回值进入既有 `generate` / `finishSuccess` 结果链，多图使用同一 groupKey 与 `分层 · N 张`；上传参考图对象不被修改。实际数量不足时继续用现有告警提示，不冒充成功层数。
 - `ResultActionMenu` 的层确认与上传参考图的确认共用 `components/overlays/LayerConfirm.tsx`，避免同一套层数控制和费用提示漂移。
 
