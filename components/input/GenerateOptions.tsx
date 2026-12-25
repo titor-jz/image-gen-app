@@ -59,8 +59,7 @@ function GenerateOptionsImpl({
   const selectable = React.useMemo(() => selectableModelsFor(models, mode, outputFormat), [models, mode, outputFormat]);
   const formats = React.useMemo(() => selectableOutputFormats(models, mode), [models, mode]);
   const selectableB = React.useMemo(() => selectableModelsB(models, modelsB, isCrossNode, outputFormat), [models, modelsB, isCrossNode, outputFormat]);
-  const modeProfiles = profiles.filter((profile) => profileMatchesMode(profile, mode));
-  const countDisabled = compareMode;
+  const modeProfiles = profiles.filter((profile) => profileMatchesMode(profile, mode)); const countDisabled = compareMode;
   const loadingEmpty = modelsLoading && models.length === 0;
   const modelPlaceholder = loadingEmpty
     ? "模型加载中…"
@@ -94,8 +93,9 @@ function GenerateOptionsImpl({
   const bNodeValue = nodeBId || activeId;
 
   React.useEffect(() => {
+    if (nodeBId && !profiles.some((profile) => profile.id === nodeBId && profileMatchesMode(profile, mode))) onNodeBIdChange("");
     if (compareMode && mode !== "banana" && modelB !== bModelValue) onModelBChange(bModelValue);
-  }, [compareMode, mode, bModelValue, modelB, onModelBChange]);
+  }, [compareMode, mode, bModelValue, modelB, onModelBChange, nodeBId, profiles, onNodeBIdChange]);
 
   return (
     <div className="flex flex-col gap-3.5">

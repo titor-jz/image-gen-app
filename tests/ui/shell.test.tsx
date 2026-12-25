@@ -592,6 +592,47 @@ describe("[ENG-06] ComposerPanel generate", () => {
     expect(toastMock.error).toHaveBeenCalledWith("当前节点没有可用模型", { description: "请检查节点配置或刷新模型列表后重试" });
   });
 
+  it("[ENG-06] refuses a stale model from another node while the catalog is loading", () => {
+    useConfigStore.setState({
+      profiles: [profile("a", { name: "GPT 节点 A" }), profile("b", { name: "GPT 节点 B" })],
+      activeId: "b",
+      catalog: [{ modelId: "gpt-image-2", name: "GPT Image 2", nodes: [{ nodeId: "a", nodeName: "GPT 节点 A" }] }],
+      catalogLoading: true,
+    });
+    useSettingsStore.setState({ prompt: "加载中的跨节点守卫", model: "gpt-image-2", mode: "standard", outputFormat: "static", compareMode: false });
+    const { runtime, engine } = makeRuntime();
+    render(<ComposerPanel runtime={runtime} />);
+    fireEvent.click(screen.getByRole("button", { name: "生成" }));
+    expect(engine.generate).not.toHaveBeenCalled();
+    expect(toastMock.error).toHaveBeenCalledWith("当前节点没有可用模型", { description: "请检查节点配置或刷新模型列表后重试" });
+  });
+
+  it("[ENG-06] refuses an unsupported format while the catalog is loading", () => {
+    useConfigStore.setState({
+      profiles: [profile("a", { name: "GPT 节点" })], activeId: "a",
+      catalog: [{ modelId: "gpt-image-2", name: "GPT Image 2", nodes: [{ nodeId: "a", nodeName: "GPT 节点" }] }], catalogLoading: true,
+    });
+    useSettingsStore.setState({ prompt: "加载中的格式守卫", model: "gpt-image-2", mode: "standard", outputFormat: "gif", compareMode: false });
+    const { runtime, engine } = makeRuntime();
+    render(<ComposerPanel runtime={runtime} />);
+    fireEvent.click(screen.getByRole("button", { name: "生成" }));
+    expect(engine.generate).not.toHaveBeenCalled();
+    expect(toastMock.error).toHaveBeenCalledWith("当前节点没有可用模型", { description: "请检查节点配置或刷新模型列表后重试" });
+  });
+
+  it("[ENG-06] refuses a banana model left selected while the GPT-mode catalog is loading", () => {
+    useConfigStore.setState({
+      profiles: [profile("a", { name: "香蕉节点" })], activeId: "a",
+      catalog: [{ modelId: "gemini-nano-banana-3", name: "Nano Banana 3", nodes: [{ nodeId: "a", nodeName: "香蕉节点" }] }], catalogLoading: true,
+    });
+    useSettingsStore.setState({ prompt: "加载中的家族守卫", model: "gemini-nano-banana-3", mode: "standard", outputFormat: "static", compareMode: false });
+    const { runtime, engine } = makeRuntime();
+    render(<ComposerPanel runtime={runtime} />);
+    fireEvent.click(screen.getByRole("button", { name: "生成" }));
+    expect(engine.generate).not.toHaveBeenCalled();
+    expect(toastMock.error).toHaveBeenCalledWith("当前节点没有可用模型", { description: "请检查节点配置或刷新模型列表后重试" });
+  });
+
   it("accepts reference image drops on the prompt editor and the reference strip without double-adding", async () => {
     const addReferences = vi.fn(async () => ({ errors: [] as string[] }));
     useSettingsStore.setState({

@@ -221,7 +221,7 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
   const handleGenerate = useCallback(() => {
     const s = useSettingsStore.getState();
     const c = useConfigStore.getState();
-    const effective = reconcileSelectedModel(catalogForActiveMode(c.catalog, c.profiles, c.activeId, s.mode), s.model, c.catalogLoading, s.mode, s.outputFormat);
+    const effective = reconcileSelectedModel(catalogForActiveMode(c.catalog, c.profiles, c.activeId, s.mode), s.model, false, s.mode, s.outputFormat);
     const node = resolveActiveProfileForMode(c.profiles, c.activeId, s.mode);
     if (!node) {
       if (c.profiles.length === 0) toast.error("还没有配置生图节点", { description: "请先在「设置」里添加节点和 API Key" });

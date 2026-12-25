@@ -316,6 +316,26 @@ describe("GenerateOptions compare and summary", () => {
     expect(within(screen.getByRole("listbox", { name: "B 线路" })).getAllByRole("option").map((item) => item.textContent)).toEqual(["同当前节点", "GPT B 线路"]);
   });
 
+  it("clears an incompatible comparison B node and keeps a compatible one", async () => {
+    const typed = [
+      { ...PROFILES[0], id: "active", name: "GPT 节点 A", kind: "gpt" as const },
+      { ...PROFILES[1], id: "gpt-b", name: "GPT B 线路", kind: "gpt" as const },
+      { ...PROFILES[1], id: "banana-b", name: "香蕉 B 线路", kind: "banana" as const },
+    ];
+    const base = baseProps({ mode: "standard", models: MODELS, compareMode: true, modelsB: MODELS, isCrossNode: true, nodeBProfile: typed[1], profiles: typed, activeId: "active", modelB: "gpt-image-2" });
+    function Harness() {
+      const [nodeBId, setNodeBId] = useState("banana-b");
+      return <GenerateOptions {...base} nodeBId={nodeBId} onNodeBIdChange={setNodeBId} />;
+    }
+    render(<Harness />);
+    const bRoute = screen.getByRole("combobox", { name: "B 线路" });
+    await waitFor(() => expect(bRoute.textContent).toContain("同当前节点"));
+    expect(bRoute.textContent).not.toContain("请选择");
+    fireEvent.click(bRoute);
+    fireEvent.click(screen.getByRole("option", { name: "GPT B 线路" }));
+    expect(bRoute.textContent).toContain("GPT B 线路");
+  });
+
   it("shows the summary column and the generate button state", () => {
     const props = baseProps({ n: 3, size: "auto", quality: "1k" });
     const view = render(<GenerateOptions {...props} />);

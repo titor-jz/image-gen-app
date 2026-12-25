@@ -252,6 +252,21 @@ describe("config actions", () => {
     expect(useSettingsStore.getState().mode).toBe("standard");
   });
 
+  it("[NODE-KIND] rolls back a typed node switch when persisting the synced mode fails", async () => {
+    const { storage, onError } = await hydrated();
+    const gpt = makeProfile("g", { kind: "gpt" }), banana = makeProfile("b", { kind: "banana" });
+    storage.writeProfiles([gpt, banana]); storage.writeActiveId("g"); storage.writeSettings(makeSettings({ mode: "standard" }));
+    await hydrateStores(storage);
+    const err = new Error("mode write fail");
+    vi.spyOn(storage, "writeSettings").mockImplementation(() => { throw err; });
+    expect(() => useConfigStore.getState().setActiveId("b")).toThrow(err);
+    expect(useConfigStore.getState().activeId).toBe("g");
+    expect(useSettingsStore.getState().mode).toBe("standard");
+    expect(storage.readActiveId()).toBe("g");
+    expect(storage.readSettings().mode).toBe("standard");
+    expect(onError).toHaveBeenCalledWith(err);
+  });
+
   it("saveOptimizeConfig writes a copy and throws on failure", async () => {
     const { storage } = await hydrated();
     const config = { baseUrl: "https://o.example", apiKey: "k", model: "m", proxyUrl: "" };

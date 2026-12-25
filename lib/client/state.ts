@@ -102,7 +102,7 @@ export type SettingsState = {
   setCompareMode: (value: boolean) => void;
   setModelB: (value: string) => void;
   setNodeBId: (value: string) => void;
-  setMode: (mode: GenerateMode) => void;
+  setMode: (mode: GenerateMode, throwOnError?: boolean) => void;
   setBananaTransparent: (value: boolean) => void;
   setBananaSvgLayer: (value: boolean) => void;
   setBananaLayers: (value: boolean) => void;
@@ -257,16 +257,10 @@ function rollbackConfig(storage: ClientStorage, before: { profiles: ApiProfile[]
   try { syncFromStorage(); } catch { /* best effort */ }
 }
 
-function persistSetting(patch: Partial<AppSettings>): boolean {
-  const storage = storageRef;
-  if (!storage) return false;
-  try {
-    storage.writeSettings({ ...storage.readSettings(), ...patch });
-    return true;
-  } catch (error) {
-    reportError(error);
-    return false;
-  }
+function persistSetting(patch: Partial<AppSettings>, throwOnError = false): boolean {
+  const storage = storageRef; if (!storage) return false;
+  try { storage.writeSettings({ ...storage.readSettings(), ...patch }); return true; }
+  catch (error) { if (throwOnError) throw error; reportError(error); return false; }
 }
 
 function revokePreview(previewUrl: string): void {
@@ -287,9 +281,7 @@ function newReferenceId(): string {
   return "ref-" + uuid;
 }
 
-function syncModeForProfile(profile: ApiProfile | null | undefined): void {
-  if (profile?.kind) useSettingsStore.getState().setMode(modeForNodeKind(profile.kind));
-}
+function syncModeForProfile(profile: ApiProfile | null | undefined, throwOnError = false): void { if (profile?.kind) useSettingsStore.getState().setMode(modeForNodeKind(profile.kind), throwOnError); }
 
 export const useConfigStore = create<ConfigState>()(subscribeWithSelector((set, get) => ({
   hydrated: false,
@@ -357,8 +349,15 @@ export const useConfigStore = create<ConfigState>()(subscribeWithSelector((set, 
       storage.writeActiveId(id);
       syncFromStorage();
       set({ activeId: id });
-      syncModeForProfile(current.profiles.find((profile) => profile.id === id));
     } catch (error) {
+      reportError(error);
+      throw error;
+    }
+    try {
+      syncModeForProfile(current.profiles.find((profile) => profile.id === id), true);
+    } catch (error) {
+      try { storage.writeActiveId(current.activeId); syncFromStorage(); } catch (rollbackError) { reportError(rollbackError); }
+      set({ activeId: current.activeId });
       reportError(error);
       throw error;
     }
@@ -431,14 +430,14 @@ export const useSettingsStore = create<SettingsState>()(subscribeWithSelector((s
   setCompareMode: (value) => set({ compareMode: value }),
   setModelB: (value) => set({ modelB: value }),
   setNodeBId: (value) => set({ nodeBId: value }),
-  setMode: (mode) => {
+  setMode: (mode, throwOnError = false) => {
     const current = get();
     if (!isMode(mode)) return;
     if (current.mode === mode) {
       if (mode === "banana" && current.compareMode) set({ compareMode: false });
       return;
     }
-    if (!persistSetting({ mode })) return;
+    if (!persistSetting({ mode }, throwOnError)) return;
     set(mode === "banana" ? { mode, compareMode: false } : { mode });
     const cfg = useConfigStore.getState();
     const active = cfg.profiles.find((profile) => profile.id === cfg.activeId);
