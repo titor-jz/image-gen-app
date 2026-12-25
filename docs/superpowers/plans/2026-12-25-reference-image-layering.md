@@ -27,3 +27,11 @@
 - `npm run check`：77 文件 / 1384 测试通过，覆盖率、lint、typecheck、LOC total 20562 / 20572。
 - `npm run build` 成功；全量 Playwright 36/36 通过（E2E 覆盖 2 张→置灰/提示→删到 1 张恢复橙色并直达分层确认）。
 - 提交 `714b568` 已推送。VPS Build `n9QOaUmcmJx0NaUbZD8O8`，回滚 `33GP-RLUjy-bCsTVt0oxG`（`6514751`）；Worker Version `c727ce57-9154-4625-af56-6ea847296a5f`、Build `N38GAMm2yXFs7O0sT3sHk`（100%），回滚 `9494700a-fce2-4ed0-a9a3-9d26c767d6df`（`6514751`）。
+
+
+## 空参考图也显示置灰按钮验证结果（2026-12-25 20:17 CST）
+
+- 用户补充：未上传参考图时仍显示「局部重绘…」「分层…」，与多参考图时一样置灰并提示。实现为 `canEditReference` 时始终显示按钮；0 张提示「重绘 / 分层一次只支持 1 张参考图，请先上传 1 张参考图。」，2 张及以上沿用删除多余参考图提示，恰好 1 张恢复。
+- `npm run check`：77 文件 / 1385 测试通过，覆盖率、lint、typecheck、LOC total 20563 / 20572。
+- `npm run build` 成功；全量 Playwright 36/36 通过（E2E 覆盖 0 张禁用提示 → 2 张禁用提示 → 删到 1 张恢复并直达分层确认）。
+- 提交 `02377cd` 已推送。VPS Build `Hiiial5p6apcar4mZlK3K`，回滚 `n9QOaUmcmJx0NaUbZD8O8`（`714b568`）；Worker Version `09eef227-35ef-4a2e-997f-0687c3d7487f`、Build `vDOPQy2Baj1GmFHrrsF3t`（100%），回滚 `c727ce57-9154-4625-af56-6ea847296a5f`（`714b568`）。
