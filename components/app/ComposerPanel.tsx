@@ -23,7 +23,7 @@ import {
   type OptimizeToast,
 } from "@/lib/client/optimize";
 import { REMOVAL_TOASTS, rewritePromptAfterRemoval } from "@/lib/client/reference-input";
-import { catalogForNode, reconcileSelectedModel, resolveNodeB } from "@/lib/client/routing";
+import { catalogForActiveMode, catalogForNode, profileMatchesMode, reconcileSelectedModel, resolveActiveProfileForMode, resolveNodeB } from "@/lib/client/routing";
 import type { BrowserRuntime } from "@/lib/client/runtime";
 import { useConfigStore, useSettingsStore, useTaskStore } from "@/lib/client/state";
 import { capabilityKey, type ApiProfile } from "@/lib/client/storage";
@@ -92,8 +92,8 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
 
   const tasks = useTaskStore((s) => s.tasks);
 
-  const activeProfile = useMemo(() => profiles.find((p) => p.id === activeId) ?? null, [profiles, activeId]);
-  const activeCatalog = useMemo(() => catalogForNode(catalog, activeId), [catalog, activeId]);
+  const activeProfile = useMemo(() => resolveActiveProfileForMode(profiles, activeId, mode), [profiles, activeId, mode]);
+  const activeCatalog = useMemo(() => catalogForActiveMode(catalog, profiles, activeId, mode), [catalog, profiles, activeId, mode]);
   const effectiveModel = reconcileSelectedModel(activeCatalog, model, catalogLoading, mode, outputFormat);
 
   const models = useMemo<ModelItem[]>(
@@ -106,7 +106,8 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
     [activeCatalog],
   );
 
-  const nodeBProfile = resolveNodeB(profiles, nodeBId, activeId);
+  const requestedB = resolveNodeB(profiles, nodeBId, activeId);
+  const nodeBProfile = requestedB && profileMatchesMode(requestedB, mode) ? requestedB : activeProfile;
   const isCrossNode = Boolean(nodeBProfile && nodeBProfile.id !== activeProfile?.id);
   const modelsB = useMemo<ModelItem[]>(() => {
     if (!isCrossNode || !nodeBProfile) return models;
@@ -220,10 +221,11 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
   const handleGenerate = useCallback(() => {
     const s = useSettingsStore.getState();
     const c = useConfigStore.getState();
-    const effective = reconcileSelectedModel(catalogForNode(c.catalog, c.activeId), s.model, c.catalogLoading, s.mode, s.outputFormat);
-    const node = c.profiles.find((p) => p.id === c.activeId) ?? null;
+    const effective = reconcileSelectedModel(catalogForActiveMode(c.catalog, c.profiles, c.activeId, s.mode), s.model, c.catalogLoading, s.mode, s.outputFormat);
+    const node = resolveActiveProfileForMode(c.profiles, c.activeId, s.mode);
     if (!node) {
-      toast.error("还没有配置生图节点", { description: "请先在「设置」里添加节点和 API Key" });
+      if (c.profiles.length === 0) toast.error("还没有配置生图节点", { description: "请先在「设置」里添加节点和 API Key" });
+      else toast.error("当前模式没有可用节点", { description: "请选择对应类型的节点，或到设置里添加" });
       return;
     }
     if (!effective) {
@@ -236,7 +238,8 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
       });
       return;
     }
-    const nodeBRaw = resolveNodeB(c.profiles, s.nodeBId, c.activeId);
+    const requestedB = resolveNodeB(c.profiles, s.nodeBId, c.activeId);
+    const nodeBRaw = requestedB && profileMatchesMode(requestedB, s.mode) ? requestedB : node;
     const compare = s.mode === "standard" && s.compareMode;
     const modelB = compare ? s.modelB.trim() : "";
     if (compare && (!modelB || !isGptImageModel(modelB) || !supportsOutputFormat(modelB, s.outputFormat))) { toast.error("对比模型不可用", { description: "请为对比线路 B 选择支持当前格式的 GPT 模型" }); return; }
@@ -313,7 +316,7 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
     }
     const controller = optimizeControllerRef.current;
     if (!controller) return;
-    const effective = reconcileSelectedModel(catalogForNode(cfg.catalog, cfg.activeId), s.model, cfg.catalogLoading, s.mode, s.outputFormat);
+    const effective = reconcileSelectedModel(catalogForActiveMode(cfg.catalog, cfg.profiles, cfg.activeId, s.mode), s.model, cfg.catalogLoading, s.mode, s.outputFormat);
     setOptimizeLoading(true);
     try {
       await controller.optimize({

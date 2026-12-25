@@ -1,7 +1,7 @@
 import { z } from "zod";
-import type { AspectRatio, GenerateMode, OutputFormat, Quality } from "@/lib/core/rules";
+import type { AspectRatio, GenerateMode, NodeKind, OutputFormat, Quality } from "@/lib/core/rules";
 
-export type ApiProfile = { id: string; name: string; baseUrl: string; apiKey: string; proxyUrl: string; accessToken?: string; customModels?: string[]; optimizeModel?: string };
+export type ApiProfile = { id: string; name: string; baseUrl: string; apiKey: string; proxyUrl: string; accessToken?: string; customModels?: string[]; optimizeModel?: string; kind?: NodeKind };
 export type OptimizeConfig = { baseUrl: string; apiKey: string; model: string; proxyUrl: string };
 export type AppSettings = { apiKey?: string; defaultModel: string; defaultSize: AspectRatio; defaultQuality: Quality; proxyUrl?: string; defaultN: 1 | 2 | 3 | 4; refQuality: "auto" | "hd" | "original"; defaultOutputFormat: OutputFormat; mode: GenerateMode };
 export type NodeCapability = { async: boolean; testedAt: number };
@@ -23,6 +23,7 @@ const ALL_KEYS: ReadonlySet<string> = new Set<string>(Object.values(STORAGE_KEYS
 const apiProfileSchema = z.object({
   id: z.string(), name: z.string().default(""), baseUrl: z.string().default(""), apiKey: z.string().default(""), proxyUrl: z.string().default(""),
   accessToken: z.string().optional(), customModels: z.array(z.string()).optional(), optimizeModel: z.string().optional(),
+  kind: z.enum(["gpt", "banana"]).optional(),
 });
 const profilesSchema = z.array(apiProfileSchema);
 const optimizeConfigSchema = z.object({

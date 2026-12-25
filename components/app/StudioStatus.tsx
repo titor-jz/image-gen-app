@@ -2,7 +2,7 @@
 
 import { classifyErrorCode, suggestPromptFixes } from "@/lib/core/errors";
 import { MAX_PROMPT_CHARS, OUTPUT_FORMATS, SIZES, modeLabel } from "@/lib/core/rules";
-import { catalogForNode, reconcileSelectedModel } from "@/lib/client/routing";
+import { catalogForActiveMode, reconcileSelectedModel, resolveActiveProfileForMode } from "@/lib/client/routing";
 import { useConfigStore, useSettingsStore, useTaskStore } from "@/lib/client/state";
 
 export function StudioStatus() {
@@ -24,9 +24,9 @@ export function StudioStatus() {
   const error = useTaskStore((s) => s.error);
   const errorCode = useTaskStore((s) => s.errorCode);
 
-  const effectiveModel = reconcileSelectedModel(catalogForNode(catalog, activeId), selectedModel, catalogLoading, mode, outputFormat);
-  const activeProfile = profiles.find((p) => p.id === activeId) ?? null;
-  const nodeName = activeProfile ? (activeProfile.name.trim() || "未命名节点") : "未配置";
+  const effectiveModel = reconcileSelectedModel(catalogForActiveMode(catalog, profiles, activeId, mode), selectedModel, catalogLoading, mode, outputFormat);
+  const activeProfile = resolveActiveProfileForMode(profiles, activeId, mode);
+  const nodeName = activeProfile ? (activeProfile.name.trim() || "未命名节点") : profiles.length > 0 ? "未选择" : "未配置";
 
   const sizeLabel = SIZES.find((s) => s.value === size)?.label ?? size;
   const qualityLabel = mode === "banana" && bananaSvgLayer ? "1K" : quality.toUpperCase();

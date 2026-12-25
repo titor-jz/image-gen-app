@@ -9,7 +9,7 @@ import type { BrowserRuntime } from "@/lib/client/runtime";
 import { bananaEditTargetLabel } from "@/lib/core/banana-edit-target";
 import { hasRelayLogAccess } from "@/lib/core/result-edit";
 import { useConfigStore, useSettingsStore, useTaskStore, type ClientResult } from "@/lib/client/state";
-import { catalogForNode, reconcileSelectedModel } from "@/lib/client/routing";
+import { catalogForActiveMode, reconcileSelectedModel } from "@/lib/client/routing";
 import { useIsCapacitor, useMigrationState } from "./EngineProvider";
 import { saveResultToGallery } from "./ResultPanel";
 
@@ -88,8 +88,8 @@ export function StudioOverlays({
     [results, recolorResultId],
   );
   const effectiveModel = useMemo(
-    () => reconcileSelectedModel(catalogForNode(catalog, activeId), settingsModel, catalogLoading, settingsMode, settingsOutputFormat),
-    [catalog, activeId, settingsModel, catalogLoading, settingsMode, settingsOutputFormat],
+    () => reconcileSelectedModel(catalogForActiveMode(catalog, profiles, activeId, settingsMode), settingsModel, catalogLoading, settingsMode, settingsOutputFormat),
+    [catalog, profiles, activeId, settingsModel, catalogLoading, settingsMode, settingsOutputFormat],
   );
   const viewerResult = useMemo(
     () => (viewerId ? results.find((r) => r.id === viewerId) ?? null : null),

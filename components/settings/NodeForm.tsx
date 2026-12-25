@@ -7,24 +7,11 @@ import { Input } from "@/components/ui/input";
 import { buildApiHeaders } from "@/lib/client/headers";
 import type { ApiProfile } from "@/lib/client/storage";
 import { getErrorMessage, parseErrorResponse } from "@/lib/core/errors";
+import type { NodeKind } from "@/lib/core/rules";
 
-export type NodeDraft = {
-  name: string;
-  baseUrl: string;
-  apiKey: string;
-  proxyUrl: string;
-  accessToken: string;
-  customModels: string;
-};
+export type NodeDraft = { kind: NodeKind | ""; name: string; baseUrl: string; apiKey: string; proxyUrl: string; accessToken: string; customModels: string };
 
-export const EMPTY_NODE_DRAFT: Readonly<NodeDraft> = Object.freeze({
-  name: "",
-  baseUrl: "",
-  apiKey: "",
-  proxyUrl: "",
-  accessToken: "",
-  customModels: "",
-});
+export const EMPTY_NODE_DRAFT: Readonly<NodeDraft> = Object.freeze({ kind: "", name: "", baseUrl: "", apiKey: "", proxyUrl: "", accessToken: "", customModels: "" });
 
 const TEST_TIMEOUT_MS = 20_000;
 const TEST_TIMEOUT_MESSAGE = "测试连接超时，请稍后重试";
@@ -36,6 +23,7 @@ export function parseCustomModels(value: string): string[] | undefined {
 
 export function nodeDraftFromProfile(profile: ApiProfile): NodeDraft {
   return {
+    kind: profile.kind ?? "",
     name: profile.name ?? "",
     baseUrl: profile.baseUrl ?? "",
     apiKey: profile.apiKey ?? "",
@@ -48,7 +36,8 @@ export function nodeDraftFromProfile(profile: ApiProfile): NodeDraft {
 export function nodeDraftDirty(draft: NodeDraft, profile: ApiProfile): boolean {
   const savedModels = JSON.stringify(profile.customModels ?? []);
   const draftModels = JSON.stringify(parseCustomModels(draft.customModels) ?? []);
-  return draft.name.trim() !== (profile.name ?? "").trim()
+  return draft.kind !== (profile.kind ?? "")
+    || draft.name.trim() !== (profile.name ?? "").trim()
     || draft.baseUrl.trim() !== (profile.baseUrl ?? "").trim()
     || draft.apiKey.trim() !== (profile.apiKey ?? "").trim()
     || draft.proxyUrl.trim() !== (profile.proxyUrl ?? "").trim()
@@ -66,6 +55,7 @@ export function profileFromNodeDraft(draft: NodeDraft, id: string, existing?: Ap
     apiKey: draft.apiKey.trim(),
     proxyUrl: draft.proxyUrl.trim(),
   };
+  if (draft.kind) next.kind = draft.kind;
   if (accessToken) next.accessToken = accessToken;
   if (customModels) next.customModels = customModels;
   if (existing?.optimizeModel !== undefined) next.optimizeModel = existing.optimizeModel;
@@ -86,6 +76,7 @@ export type NodeFormProps = {
 export function NodeForm({ draft, profile, isNew, ghost, dirty, onChange, onSubmit, onDelete }: NodeFormProps) {
   const formId = React.useId();
   const ids = {
+    kind: `${formId}-kind`,
     name: `${formId}-name`,
     baseUrl: `${formId}-base-url`,
     apiKey: `${formId}-api-key`,
@@ -99,6 +90,9 @@ export function NodeForm({ draft, profile, isNew, ghost, dirty, onChange, onSubm
   const testTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const deleteTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const seqRef = React.useRef(0);
+  const kindLabel = draft.kind === "gpt" ? " GPT 节点" : draft.kind === "banana" ? "香蕉节点" : "节点";
+  const deleteLabel = draft.kind === "gpt" ? "删除 GPT 节点" : draft.kind === "banana" ? "删除香蕉节点" : "删除节点";
+  const confirmDeleteLabel = draft.kind === "gpt" ? "确认删除 GPT 节点？" : draft.kind === "banana" ? "确认删除香蕉节点？" : "确认删除？";
 
   React.useEffect(() => () => {
     seqRef.current += 1;
@@ -177,9 +171,15 @@ export function NodeForm({ draft, profile, isNew, ghost, dirty, onChange, onSubm
   return (
     <form
       className="flex min-w-0 flex-col gap-3"
-      onSubmit={(event) => { event.preventDefault(); if (isNew || dirty) onSubmit(); }}
+      onSubmit={(event) => { event.preventDefault(); if (draft.kind && (isNew || dirty)) onSubmit(); }}
     >
-      <h3 className="text-sm font-semibold">{isNew ? "新建节点（未保存）" : "编辑节点"}</h3>
+      <h3 className="text-sm font-semibold">{isNew ? `新建${kindLabel}（未保存）` : `编辑${kindLabel}`}</h3>
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor={ids.kind} className="text-xs font-medium leading-none text-foreground">节点类型</label>
+        <select id={ids.kind} value={draft.kind} onChange={(e) => updateField("kind", e.target.value as NodeKind | "")} className="h-[34px] w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring">
+          <option value="">未分类（请选择）</option><option value="gpt">GPT 节点</option><option value="banana">香蕉节点</option>
+        </select>
+      </div>
       {ghost ? (
         <p role="alert" className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-700">该节点已被删除（可能在其他窗口操作），保存将创建为新节点</p>
       ) : null}
@@ -223,9 +223,9 @@ export function NodeForm({ draft, profile, isNew, ghost, dirty, onChange, onSubm
         <Button type="button" variant="outline" size="sm" disabled={testResult.kind === "testing"} onClick={() => { void handleTestConnection(); }}>
           {testResult.kind === "testing" ? "验证中..." : "测试连接"}
         </Button>
-        <Button type="submit" size="sm" disabled={!isNew && !dirty}>保存</Button>
-        <Button type="button" aria-label="删除节点" variant="destructive" size="sm" disabled={isNew || !profile} onClick={handleDeleteClick}>
-          {confirmingDelete ? "确认删除？" : "删除节点"}
+        <Button type="submit" size="sm" disabled={!draft.kind || (!isNew && !dirty)}>保存</Button>
+        <Button type="button" aria-label={deleteLabel} variant="destructive" size="sm" disabled={isNew || !profile} onClick={handleDeleteClick}>
+          {confirmingDelete ? confirmDeleteLabel : deleteLabel}
         </Button>
       </div>
     </form>

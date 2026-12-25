@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ApiProfile } from "@/lib/client/storage";
 import type { ModelCatalogEntry } from "@/lib/client/catalog";
-import { catalogForNode, reconcileSelectedModel, resolveNodeB } from "@/lib/client/routing";
+import { catalogForActiveMode, catalogForNode, profileMatchesMode, reconcileSelectedModel, resolveActiveProfileForMode, resolveNodeB } from "@/lib/client/routing";
 
 function profile(id: string, patch: Partial<ApiProfile> = {}): ApiProfile {
   return { id, name: `节点 ${id}`, baseUrl: "https://relay.example/v1", apiKey: "sk-test", proxyUrl: "", ...patch };
@@ -22,6 +22,26 @@ describe("catalogForNode", () => {
     expect(catalogForNode(fallback, "a")).toEqual(fallback);
     expect(catalogForNode(fallback, "")).toEqual([]);
     expect(catalogForNode([...fallback, ...catalog], "a").map((item) => item.modelId)).toEqual(["gpt-image-2", "shared"]);
+  });
+});
+
+describe("typed node/mode matching", () => {
+  it("rejects typed nodes in the other mode while legacy untyped nodes remain compatible", () => {
+    const gpt = profile("g", { kind: "gpt" }), banana = profile("b", { kind: "banana" }), legacy = profile("legacy");
+    expect(profileMatchesMode(gpt, "standard")).toBe(true);
+    expect(profileMatchesMode(gpt, "banana")).toBe(false);
+    expect(profileMatchesMode(banana, "banana")).toBe(true);
+    expect(profileMatchesMode(banana, "standard")).toBe(false);
+    expect(profileMatchesMode(legacy, "standard")).toBe(true);
+    expect(profileMatchesMode(legacy, "banana")).toBe(true);
+    const profiles = [gpt, banana, legacy];
+    expect(resolveActiveProfileForMode(profiles, "g", "standard")?.id).toBe("g");
+    expect(resolveActiveProfileForMode(profiles, "b", "standard")).toBeNull();
+    expect(resolveActiveProfileForMode(profiles, "legacy", "banana")?.id).toBe("legacy");
+    const catalog = [entry("gpt-image-2", ["g", "legacy"]), entry("nano-banana-3", ["b", "legacy"])];
+    expect(catalogForActiveMode(catalog, profiles, "b", "standard")).toEqual([]);
+    expect(catalogForActiveMode(catalog, profiles, "g", "standard").map((item) => item.modelId)).toEqual(["gpt-image-2"]);
+    expect(catalogForActiveMode(catalog, profiles, "legacy", "banana").map((item) => item.modelId)).toEqual(["gpt-image-2", "nano-banana-3"]);
   });
 });
 

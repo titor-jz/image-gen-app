@@ -7,6 +7,7 @@ import { EMPTY_NODE_DRAFT, NodeForm, nodeDraftDirty, nodeDraftFromProfile, profi
 import { OptimizeForm } from "@/components/settings/OptimizeForm";
 import { useConfigStore } from "@/lib/client/state";
 import type { ApiProfile, OptimizeConfig } from "@/lib/client/storage";
+import { nodeKindLabel, type NodeKind } from "@/lib/core/rules";
 import { cn } from "@/lib/utils";
 
 export type SettingsDialogProps = {
@@ -80,14 +81,14 @@ function SettingsContent({ onOpenChange }: { onOpenChange: (open: boolean) => vo
     setSaveError(null);
   }
 
-  function startNewNode() {
+  function startNewNode(kind: NodeKind) {
     setSelection({ kind: "new" });
-    setDraft({ ...EMPTY_NODE_DRAFT });
+    setDraft({ ...EMPTY_NODE_DRAFT, kind });
     setSaveError(null);
   }
 
   function handleSaveNode() {
-    if (!isNew && !dirty) return;
+    if (!draft.kind || (!isNew && !dirty)) return;
     setSaveError(null);
     const id = selection?.kind === "existing" && !ghost ? selection.id : newProfileId();
     const profile = profileFromNodeDraft(draft, id, editingProfile);
@@ -165,7 +166,7 @@ function SettingsContent({ onOpenChange }: { onOpenChange: (open: boolean) => vo
           <div className="flex min-w-0 flex-col gap-4 sm:flex-row">
             <div className="flex min-w-0 shrink-0 flex-col gap-1 sm:w-40">
               {profiles.length === 0 ? (
-                <p className="text-xs text-muted-foreground">尚未配置节点，点「新建节点」添加。</p>
+                <p className="text-xs text-muted-foreground">尚未配置节点，点「添加 GPT 节点」或「添加香蕉节点」添加。</p>
               ) : (
                 profiles.map((profile) => {
                   const isEditing = selection?.kind === "existing" && selection.id === profile.id;
@@ -179,12 +180,13 @@ function SettingsContent({ onOpenChange }: { onOpenChange: (open: boolean) => vo
                       className={cn("flex w-full min-w-0 items-center justify-between gap-2 rounded-md border px-2 py-1.5 text-left text-sm", isEditing ? "border-foreground bg-muted font-medium" : "border-transparent")}
                     >
                       <span className="min-w-0 flex-1 truncate">{label}</span>
-                      <span className="shrink-0 text-[10px] text-muted-foreground">{profile.id === activeId ? "使用中" : "已启用"}</span>
+                      <span className="shrink-0 text-[10px] text-muted-foreground">{nodeKindLabel(profile.kind)} · {profile.id === activeId ? "使用中" : "已启用"}</span>
                     </button>
                   );
                 })
               )}
-              <button type="button" onClick={startNewNode} className="mt-1 rounded-md border border-dashed border-border px-2 py-1.5 text-left text-sm">新建节点</button>
+              <button type="button" onClick={() => startNewNode("gpt")} className="mt-1 rounded-md border border-dashed border-border px-2 py-1.5 text-left text-sm">添加 GPT 节点</button>
+              <button type="button" onClick={() => startNewNode("banana")} className="rounded-md border border-dashed border-border px-2 py-1.5 text-left text-sm">添加香蕉节点</button>
             </div>
             <div className="min-w-0 flex-1">
               {selection === null ? null : (

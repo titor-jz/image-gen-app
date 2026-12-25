@@ -56,6 +56,18 @@ describe("client storage", () => {
     expect(mem.getItem("image-gen-api-profiles")).toBeNull();
   });
 
+  it("[NODE-KIND] persists typed profiles and accepts legacy untyped data", () => {
+    const mem = memoryStorage();
+    const s = createStorage(mem);
+    const typed = [profile("g", { kind: "gpt" }), profile("b", { kind: "banana" })];
+    s.writeProfiles(typed);
+    expect(s.readProfiles()).toEqual(typed);
+    mem.setItem(STORAGE_KEYS.profiles, JSON.stringify([profile("legacy")]));
+    expect(s.readProfiles()).toEqual([profile("legacy")]);
+    mem.setItem(STORAGE_KEYS.profiles, JSON.stringify([{ ...profile("bad"), kind: "other" }]));
+    expect(s.readProfiles()).toEqual([]);
+  });
+
   it("[DATA-10] capability keys include profile, baseUrl and key fingerprint without storing the key", async () => {
     const a = await capabilityKey("p1", "https://a/v1", "sk-secret");
     const b = await capabilityKey("p1", "https://a/v1", "sk-other");

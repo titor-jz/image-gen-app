@@ -682,6 +682,23 @@ describe("[ENG-06] ComposerPanel generate", () => {
     expect(toastMock.error).toHaveBeenCalledWith("对比模型不可用", { description: "请为对比线路 B 选择支持当前格式的 GPT 模型" });
   });
 
+  it("[ENG-06] blocks generation when a banana node is selected in GPT mode", async () => {
+    useConfigStore.setState({
+      profiles: [profile("b", { name: "香蕉节点", kind: "banana" })],
+      activeId: "b",
+      catalog: [{ modelId: "gemini-nano-banana-3", name: "Nano Banana 3", nodes: [{ nodeId: "b", nodeName: "香蕉节点" }] }],
+      catalogLoading: false,
+    });
+    useSettingsStore.setState({ prompt: "错配模式", model: "gemini-nano-banana-3", mode: "standard", outputFormat: "static", compareMode: false, nodeBId: "" });
+    const { runtime, engine } = makeRuntime();
+    render(<><ComposerPanel runtime={runtime} /><StudioStatus /></>);
+    expect(screen.getByRole("combobox", { name: "模型" }).textContent).not.toContain("Nano Banana 3");
+    expect(screen.getByLabelText("当前参数").textContent).toContain("节点 未选择");
+    fireEvent.click(screen.getByRole("button", { name: "生成" }));
+    expect(engine.generate).not.toHaveBeenCalled();
+    expect(toastMock.error).toHaveBeenCalledWith("当前模式没有可用节点", { description: "请选择对应类型的节点，或到设置里添加" });
+  });
+
   it("toasts the optimize endpoint hint instead of invoking an endpoint", async () => {
     useSettingsStore.setState({ prompt: "改得更好", model: "gpt-image-2", mode: "standard" });
     useConfigStore.setState({

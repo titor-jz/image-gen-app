@@ -14,6 +14,7 @@ import {
 import type { BananaEditTarget } from "@/lib/core/banana-edit-target";
 import type { ErrorCode } from "@/lib/core/errors";
 import type { AspectRatio, GenerateMode, OutputFormat, Quality } from "@/lib/core/rules";
+import { modeForNodeKind, nodeKindForMode } from "@/lib/core/rules";
 import type { GenerateResult } from "@/lib/types";
 
 export type ReferenceItem = {
@@ -286,6 +287,10 @@ function newReferenceId(): string {
   return "ref-" + uuid;
 }
 
+function syncModeForProfile(profile: ApiProfile | null | undefined): void {
+  if (profile?.kind) useSettingsStore.getState().setMode(modeForNodeKind(profile.kind));
+}
+
 export const useConfigStore = create<ConfigState>()(subscribeWithSelector((set, get) => ({
   hydrated: false,
   profiles: [],
@@ -315,6 +320,7 @@ export const useConfigStore = create<ConfigState>()(subscribeWithSelector((set, 
       storage.writeProfiles(next);
       if (!before.activeId && next.length > 0) storage.writeActiveId(profile.id);
       syncFromStorage();
+      if (get().activeId === profile.id) syncModeForProfile(profile);
     } catch (error) {
       reportError(error);
       rollbackConfig(storage, before);
@@ -334,6 +340,7 @@ export const useConfigStore = create<ConfigState>()(subscribeWithSelector((set, 
       storage.writeProfiles(remaining);
       if (nextActive !== before.activeId) storage.writeActiveId(nextActive);
       syncFromStorage();
+      syncModeForProfile(get().profiles.find((profile) => profile.id === get().activeId));
     } catch (error) {
       reportError(error);
       rollbackConfig(storage, before);
@@ -350,6 +357,7 @@ export const useConfigStore = create<ConfigState>()(subscribeWithSelector((set, 
       storage.writeActiveId(id);
       syncFromStorage();
       set({ activeId: id });
+      syncModeForProfile(current.profiles.find((profile) => profile.id === id));
     } catch (error) {
       reportError(error);
       throw error;
@@ -432,6 +440,9 @@ export const useSettingsStore = create<SettingsState>()(subscribeWithSelector((s
     }
     if (!persistSetting({ mode })) return;
     set(mode === "banana" ? { mode, compareMode: false } : { mode });
+    const cfg = useConfigStore.getState();
+    const active = cfg.profiles.find((profile) => profile.id === cfg.activeId);
+    if (active?.kind && active.kind !== nodeKindForMode(mode)) cfg.setActiveId("");
   },
   setBananaTransparent: (value) => set({ bananaTransparent: value }),
   setBananaSvgLayer: (value) => set({ bananaSvgLayer: value }),

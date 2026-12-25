@@ -223,6 +223,35 @@ describe("config actions", () => {
     expect(useConfigStore.getState().activeId).toBe("p1");
   });
 
+  it("[NODE-KIND] syncs mode with typed node selection, save/delete and setMode without auto-routing", async () => {
+    const { storage } = await hydrated();
+    const gpt = makeProfile("g", { kind: "gpt" }), banana = makeProfile("b", { kind: "banana" }), legacy = makeProfile("legacy");
+    storage.writeProfiles([gpt, banana, legacy]); storage.writeActiveId("g"); storage.writeSettings(makeSettings({ mode: "standard" }));
+    await hydrateStores(storage);
+    expect(useConfigStore.getState().activeId).toBe("g");
+    expect(useSettingsStore.getState().mode).toBe("standard");
+    useConfigStore.getState().setActiveId("b");
+    expect(useSettingsStore.getState().mode).toBe("banana");
+    useConfigStore.getState().setActiveId("legacy");
+    expect(useSettingsStore.getState().mode).toBe("banana");
+    useConfigStore.getState().setActiveId("g");
+    expect(useSettingsStore.getState().mode).toBe("standard");
+    useSettingsStore.getState().setMode("banana");
+    expect(useConfigStore.getState().activeId).toBe("");
+    expect(useSettingsStore.getState().mode).toBe("banana");
+    useConfigStore.getState().setActiveId("b");
+    expect(useConfigStore.getState().activeId).toBe("b");
+    expect(useSettingsStore.getState().mode).toBe("banana");
+    useConfigStore.getState().saveProfile({ ...banana, kind: "gpt" });
+    expect(useSettingsStore.getState().mode).toBe("standard");
+    expect(useConfigStore.getState().profiles.find((item) => item.id === "b")?.kind).toBe("gpt");
+    useConfigStore.getState().saveProfile({ ...banana, kind: "banana" });
+    expect(useSettingsStore.getState().mode).toBe("banana");
+    useConfigStore.getState().deleteProfile("b");
+    expect(useConfigStore.getState().activeId).toBe("g");
+    expect(useSettingsStore.getState().mode).toBe("standard");
+  });
+
   it("saveOptimizeConfig writes a copy and throws on failure", async () => {
     const { storage } = await hydrated();
     const config = { baseUrl: "https://o.example", apiKey: "k", model: "m", proxyUrl: "" };

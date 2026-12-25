@@ -129,6 +129,7 @@ export const MODE_OPTIONS: ReadonlyArray<{ value: GenerateMode; label: string }>
   { value: "standard", label: "GPT" }, { value: "banana", label: "香蕉" },
 ]);
 export const modeLabel = (mode: GenerateMode): string => mode === "banana" ? "香蕉模式" : "GPT 模式";
+export const nodeKindLabel = (kind: NodeKind | undefined): string => kind === "gpt" ? "GPT 节点" : kind === "banana" ? "香蕉节点" : "未分类节点";
 export const modeForNodeKind = (kind: NodeKind): GenerateMode => kind === "gpt" ? "standard" : "banana";
 export const nodeKindForMode = (mode: GenerateMode): NodeKind => mode === "banana" ? "banana" : "gpt";
 

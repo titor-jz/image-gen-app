@@ -6,14 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingsDialog } from "@/components/overlays/SettingsDialog";
 import { getErrorMessage } from "@/lib/core/errors";
 import { EMPTY_OPTIMIZE_CONFIG, StorageWriteError, createStorage, type ApiProfile, type OptimizeConfig } from "@/lib/client/storage";
-import { hydrateStores, resetStoresForTests, useConfigStore } from "@/lib/client/state";
+import { hydrateStores, resetStoresForTests, useConfigStore, useSettingsStore } from "@/lib/client/state";
 import { memoryStorage } from "../helpers/memory-storage";
 
 const toastMock = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toastMock }));
 
 function profile(id: string, overrides: Partial<ApiProfile> = {}): ApiProfile {
-  return { id, name: "节点 " + id, baseUrl: "https://" + id + ".example/v1", apiKey: "key-" + id, proxyUrl: "", ...overrides };
+  return { id, name: "节点 " + id, baseUrl: "https://" + id + ".example/v1", apiKey: "key-" + id, proxyUrl: "", kind: "gpt", ...overrides };
 }
 
 function jsonResponse(payload: unknown, init: { ok?: boolean; status?: number } = {}) {
@@ -163,8 +163,8 @@ describe("node form labels and drafts", () => {
     const user = userEvent.setup();
     await seed({ profiles: [] });
     render(<SettingsDialog open onOpenChange={() => {}} />);
-    expect(screen.getByText("尚未配置节点，点「新建节点」添加。")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "新建节点" }));
+    expect(screen.getByText("尚未配置节点，点「添加 GPT 节点」或「添加香蕉节点」添加。")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "添加 GPT 节点" }));
     expect(screen.getByRole("button", { name: "复制 API Key" }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByRole("button", { name: "复制 系统访问令牌（可选）" }).hasAttribute("disabled")).toBe(true);
   });
@@ -295,7 +295,7 @@ describe("[UI-33] saving and deleting node profiles", () => {
     const { storage } = await seed({ profiles: [profile("p1"), profile("p2")], activeId: "p1" });
     const onOpenChange = vi.fn();
     render(<SettingsDialog open onOpenChange={onOpenChange} />);
-    await user.click(screen.getByRole("button", { name: "新建节点" }));
+    await user.click(screen.getByRole("button", { name: "添加 GPT 节点" }));
     await user.type(screen.getByLabelText("名称"), "新激活节点");
     await user.type(screen.getByLabelText("Base URL"), "https://new.example/v1");
     await user.type(screen.getByLabelText("API Key"), "sk-new");
@@ -314,8 +314,8 @@ describe("[UI-33] saving and deleting node profiles", () => {
     await seed({ profiles: [] });
     const onOpenChange = vi.fn();
     render(<SettingsDialog open onOpenChange={onOpenChange} />);
-    expect(screen.getByText("尚未配置节点，点「新建节点」添加。")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "新建节点" }));
+    expect(screen.getByText("尚未配置节点，点「添加 GPT 节点」或「添加香蕉节点」添加。")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "添加 GPT 节点" }));
     await user.type(screen.getByLabelText("名称"), "新节点");
     await user.type(screen.getByLabelText("Base URL"), "https://api.example.com/v1");
     await user.type(screen.getByLabelText("自定义模型（可选）"), "a, b，c\nd");
@@ -339,7 +339,7 @@ describe("[UI-33] saving and deleting node profiles", () => {
     vi.spyOn(storage, "writeProfiles").mockImplementationOnce(() => { throw new StorageWriteError("image-gen-api-profiles"); });
     const onOpenChange = vi.fn();
     render(<SettingsDialog open onOpenChange={onOpenChange} />);
-    await user.click(screen.getByRole("button", { name: "新建节点" }));
+    await user.click(screen.getByRole("button", { name: "添加 GPT 节点" }));
     await user.type(screen.getByLabelText("Base URL"), "https://api.example.com/v1");
     await user.type(screen.getByLabelText("API Key"), "sk-test{Enter}");
     expect(await screen.findByText(/保存设置失败/)).toBeTruthy();
@@ -356,19 +356,63 @@ describe("[UI-33] saving and deleting node profiles", () => {
     vi.useFakeTimers();
     await seed({ profiles: [profile("p1"), profile("p2")], activeId: "p1" });
     render(<SettingsDialog open onOpenChange={() => {}} />);
-    const del = screen.getByRole("button", { name: "删除节点" });
-    expect(del.textContent).toContain("删除节点");
+    const del = screen.getByRole("button", { name: "删除 GPT 节点" });
+    expect(del.textContent).toContain("删除 GPT 节点");
     fireEvent.click(del);
-    expect(del.textContent).toContain("确认删除？");
-    expect(screen.getByRole("button", { name: "删除节点" })).toBe(del);
+    expect(del.textContent).toContain("确认删除 GPT 节点？");
+    expect(screen.getByRole("button", { name: "删除 GPT 节点" })).toBe(del);
     expect(useConfigStore.getState().profiles).toHaveLength(2);
     await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
-    expect(del.textContent).toContain("删除节点");
-    expect(del.textContent).not.toContain("确认删除？");
+    expect(del.textContent).toContain("删除 GPT 节点");
+    expect(del.textContent).not.toContain("确认删除 GPT 节点？");
     fireEvent.click(del);
     fireEvent.click(del);
     expect(useConfigStore.getState().profiles.map((p) => p.id)).toEqual(["p2"]);
     expect(useConfigStore.getState().activeId).toBe("p2");
+  });
+
+  it("adds typed nodes from two explicit entry points and syncs the mode of the new banana node", async () => {
+    const user = userEvent.setup();
+    const { storage } = await seed({ profiles: [] });
+    const onOpenChange = vi.fn();
+    render(<SettingsDialog open onOpenChange={onOpenChange} />);
+    expect(screen.queryByRole("button", { name: "新建节点" })).toBeNull();
+    expect(screen.getByText("尚未配置节点，点「添加 GPT 节点」或「添加香蕉节点」添加。")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "添加香蕉节点" }));
+    expect(screen.getByText("新建香蕉节点（未保存）")).toBeTruthy();
+    await user.type(screen.getByLabelText("名称"), "香蕉一号");
+    await user.type(screen.getByLabelText("Base URL"), "https://banana.example/v1");
+    await user.type(screen.getByLabelText("API Key"), "sk-banana");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    const created = useConfigStore.getState().profiles.find((item) => item.name === "香蕉一号");
+    expect(created?.kind).toBe("banana");
+    expect(storage.readProfiles().find((item) => item.id === created?.id)?.kind).toBe("banana");
+    expect(useConfigStore.getState().activeId).toBe(created?.id);
+    expect(useSettingsStore.getState().mode).toBe("banana");
+    expect(screen.getByRole("button", { name: "删除香蕉节点" })).toBeTruthy();
+  });
+
+  it("requires a type for a legacy untyped node and syncs mode when an active node changes type", async () => {
+    const user = userEvent.setup();
+    const { storage, profiles } = await seed({ profiles: [profile("legacy", { kind: undefined })] });
+    render(<SettingsDialog open onOpenChange={() => {}} />);
+    expect(screen.getByText(/未分类节点/)).toBeTruthy();
+    const name = screen.getByLabelText("名称");
+    await user.type(name, "补类型");
+    expect((screen.getByRole("button", { name: "保存" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("节点类型"), { target: { value: "gpt" } });
+    expect((screen.getByRole("button", { name: "保存" }) as HTMLButtonElement).disabled).toBe(false);
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    const saved = useConfigStore.getState().profiles[0];
+    expect(saved.kind).toBe("gpt");
+    expect(storage.readProfiles()[0].kind).toBe("gpt");
+    expect(profiles[0].kind).toBeUndefined();
+    expect(useSettingsStore.getState().mode).toBe("standard");
+    fireEvent.change(screen.getByLabelText("节点类型"), { target: { value: "banana" } });
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(useConfigStore.getState().profiles[0].kind).toBe("banana");
+    expect(useSettingsStore.getState().mode).toBe("banana");
   });
 
   it("keeps the draft after external deletion, shows the ghost notice and saves it as a new node", async () => {
@@ -382,7 +426,7 @@ describe("[UI-33] saving and deleting node profiles", () => {
     act(() => { useConfigStore.setState({ profiles: [profile("p2")], activeId: "p2" }); });
     expect((screen.getByLabelText("名称") as HTMLInputElement).value).toBe("草稿节点");
     expect(screen.getByText("该节点已被删除（可能在其他窗口操作），保存将创建为新节点")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "删除节点" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "删除 GPT 节点" }).hasAttribute("disabled")).toBe(true);
     await user.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     const state = useConfigStore.getState();

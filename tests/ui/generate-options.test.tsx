@@ -304,6 +304,18 @@ describe("GenerateOptions compare and summary", () => {
     expect(within(screen.getByRole("listbox", { name: "B 模型" })).getAllByRole("option").map((item) => item.textContent)).toEqual(["GPT-Image 2.6 Flare"]);
   });
 
+  it("only offers mode-compatible nodes for comparison B", () => {
+    const typed = [
+      { ...PROFILES[0], kind: "gpt" as const },
+      { ...PROFILES[1], id: "gpt-b", name: "GPT B 线路", kind: "gpt" as const },
+      { ...PROFILES[1], id: "banana-b", name: "香蕉 B 线路", kind: "banana" as const },
+    ];
+    const props = baseProps({ mode: "standard", models: MODELS, compareMode: true, modelsB: MODELS, isCrossNode: true, nodeBProfile: typed[1], profiles: typed, activeId: "active", nodeBId: "", modelB: "gpt-image-2" });
+    render(<GenerateOptions {...props} />);
+    fireEvent.click(screen.getByRole("combobox", { name: "B 线路" }));
+    expect(within(screen.getByRole("listbox", { name: "B 线路" })).getAllByRole("option").map((item) => item.textContent)).toEqual(["同当前节点", "GPT B 线路"]);
+  });
+
   it("shows the summary column and the generate button state", () => {
     const props = baseProps({ n: 3, size: "auto", quality: "1k" });
     const view = render(<GenerateOptions {...props} />);

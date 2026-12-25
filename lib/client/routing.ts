@@ -1,6 +1,6 @@
 import type { ApiProfile } from "@/lib/client/storage";
 import type { ModelCatalogEntry } from "@/lib/client/catalog";
-import { bananaModelTier, isBananaImageModel, isGptImageModel, supportsOutputFormat, type GenerateMode, type OutputFormat } from "@/lib/core/rules";
+import { bananaModelTier, isBananaImageModel, isGptImageModel, nodeKindForMode, supportsOutputFormat, type GenerateMode, type OutputFormat } from "@/lib/core/rules";
 
 /**
  * Models reported by this node only; never fall back to another node's catalog.
@@ -13,6 +13,18 @@ export function catalogForNode(catalog: ModelCatalogEntry[], nodeId: string | nu
   const scoped = catalog.filter((entry) => entry.nodes.some((node) => node.nodeId === id));
   if (scoped.length > 0) return scoped;
   return catalog.length > 0 && catalog.every((entry) => entry.nodes.length === 0) ? catalog : [];
+}
+
+/** A typed node is usable only in its own mode; untyped legacy nodes stay compatible with both. */
+export function profileMatchesMode(profile: ApiProfile, mode: GenerateMode): boolean {
+  return !profile.kind || profile.kind === nodeKindForMode(mode);
+}
+export function resolveActiveProfileForMode(profiles: ApiProfile[], activeId: string | null, mode: GenerateMode): ApiProfile | null {
+  const profile = profiles.find((item) => item.id === activeId) ?? null;
+  return profile && profileMatchesMode(profile, mode) ? profile : null;
+}
+export function catalogForActiveMode(catalog: ModelCatalogEntry[], profiles: ApiProfile[], activeId: string | null, mode: GenerateMode): ModelCatalogEntry[] {
+  return resolveActiveProfileForMode(profiles, activeId, mode) ? catalogForNode(catalog, activeId) : [];
 }
 
 /** Resolve the optional node-B override used by compare mode. */

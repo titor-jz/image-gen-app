@@ -6,6 +6,7 @@ import { SelectChip } from "@/components/controls/SelectChip";
 import type { ModelInfo } from "@/lib/client/catalog";
 import type { SizeTier } from "@/lib/client/capabilities";
 import { pickFallbackModel, requestSizeLabel, selectableModelsB, selectableModelsFor, selectableOutputFormats } from "@/lib/client/input-options";
+import { profileMatchesMode } from "@/lib/client/routing";
 import type { ApiProfile, NodeSizeCapability } from "@/lib/client/storage";
 import {
   COUNTS,
@@ -20,24 +21,15 @@ import {
 } from "@/lib/core/rules";
 
 export type GenerateOptionsProps = {
-  mode: GenerateMode; onModeChange: (m: GenerateMode) => void;
-  n: 1 | 2 | 3 | 4; onNChange: (n: 1 | 2 | 3 | 4) => void;
-  size: AspectRatio; onSizeChange: (s: AspectRatio) => void;
-  quality: Quality; onQualityChange: (q: Quality) => void;
-  outputFormat: OutputFormat; onOutputFormatChange: (f: OutputFormat) => void;
-  model: string; onModelChange: (id: string) => void;
+  mode: GenerateMode; onModeChange: (m: GenerateMode) => void; n: 1 | 2 | 3 | 4; onNChange: (n: 1 | 2 | 3 | 4) => void;
+  size: AspectRatio; onSizeChange: (s: AspectRatio) => void; quality: Quality; onQualityChange: (q: Quality) => void;
+  outputFormat: OutputFormat; onOutputFormatChange: (f: OutputFormat) => void; model: string; onModelChange: (id: string) => void;
   models: ModelInfo[]; modelsLoading: boolean; modelsError?: string | null; onReloadModels: () => void;
-  modelsB?: ModelInfo[] | null; isCrossNode?: boolean;
-  compareMode: boolean; onCompareModeChange: (on: boolean) => void;
-  modelB: string; onModelBChange: (id: string) => void;
-  nodeBId: string; onNodeBIdChange: (id: string) => void;
-  profiles: ApiProfile[]; activeId: string; nodeBProfile?: ApiProfile | null;
-  sizeCapability: Partial<Record<SizeTier, NodeSizeCapability>>;
-  capSummary: string;
-  probeState: "idle" | "confirm" | "running";
-  onProbeSize: () => void;
-  bananaOptions?: React.ReactNode;
-  promptEmpty: boolean; onGenerate: () => void;
+  modelsB?: ModelInfo[] | null; isCrossNode?: boolean; compareMode: boolean; onCompareModeChange: (on: boolean) => void;
+  modelB: string; onModelBChange: (id: string) => void; nodeBId: string; onNodeBIdChange: (id: string) => void;
+  profiles: ApiProfile[]; activeId: string; nodeBProfile?: ApiProfile | null; sizeCapability: Partial<Record<SizeTier, NodeSizeCapability>>;
+  capSummary: string; probeState: "idle" | "confirm" | "running"; onProbeSize: () => void;
+  bananaOptions?: React.ReactNode; promptEmpty: boolean; onGenerate: () => void;
   bananaSvgLayer?: boolean;
   /** 三栏控制台把「汇总 + 生成」放到右栏时，由外部渲染，中栏不重复。 */
   hideAction?: boolean;
@@ -67,6 +59,7 @@ function GenerateOptionsImpl({
   const selectable = React.useMemo(() => selectableModelsFor(models, mode, outputFormat), [models, mode, outputFormat]);
   const formats = React.useMemo(() => selectableOutputFormats(models, mode), [models, mode]);
   const selectableB = React.useMemo(() => selectableModelsB(models, modelsB, isCrossNode, outputFormat), [models, modelsB, isCrossNode, outputFormat]);
+  const modeProfiles = profiles.filter((profile) => profileMatchesMode(profile, mode));
   const countDisabled = compareMode;
   const loadingEmpty = modelsLoading && models.length === 0;
   const modelPlaceholder = loadingEmpty
@@ -334,7 +327,7 @@ function GenerateOptionsImpl({
               />
             </div>
           </div>
-          {profiles.length > 1 && (
+          {modeProfiles.length > 1 && modeProfiles.some((profile) => profile.id === activeId) && (
             <div className="flex items-center gap-3">
               <div className="min-w-0 flex-1">
                 <SelectChip
@@ -343,7 +336,7 @@ function GenerateOptionsImpl({
                   onChange={(id) => onNodeBIdChange(id === activeId ? "" : id)}
                   options={[
                     { value: activeId, label: "同当前节点" },
-                    ...profiles
+                    ...modeProfiles
                       .filter((profile) => profile.id !== activeId)
                       .map((profile) => ({ value: profile.id, label: profile.name || "未命名节点" })),
                   ]}
