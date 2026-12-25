@@ -1,6 +1,7 @@
 import { AutoProcessor, RawImage, SamModel, env } from "./transformers.min.js";
 
 const MODEL = "Xenova/slimsam-77-uniform";
+const CDN_MODELS = "https://cdn.jsdelivr.net/gh/titor-jz/image-gen-app@a42db24/public/models/";
 const MAX_MASK_EDGE = 640;
 let processor = null;
 let model = null;
@@ -17,18 +18,41 @@ function progress(info) {
   self.postMessage({ type: "progress", progress: rounded, ...(info.file ? { file: info.file } : {}) });
 }
 
+function configureModels(remote) {
+  env.allowRemoteModels = remote;
+  env.allowLocalModels = !remote;
+  if (remote) {
+    env.remoteHost = CDN_MODELS;
+    env.remotePathTemplate = "{model}/";
+  } else {
+    env.localModelPath = "/models/";
+  }
+}
+
+async function createSessions() {
+  processor = await AutoProcessor.from_pretrained(MODEL, { progress_callback: progress });
+  model = await SamModel.from_pretrained(MODEL, { dtype: "q8", device: "wasm", progress_callback: progress });
+}
+
 async function load() {
   try {
-    env.allowRemoteModels = false;
-    env.allowLocalModels = true;
-    env.localModelPath = "/models/";
     env.useBrowserCache = true;
     const wasm = env.backends.onnx.wasm;
     if (!wasm) throw new Error("无法初始化浏览器推理运行时");
     wasm.wasmPaths = { wasm: "/smart-select/ort-wasm-simd-threaded.wasm", mjs: "/smart-select/ort-wasm-simd-threaded.mjs" };
     wasm.numThreads = 1;
-    processor = await AutoProcessor.from_pretrained(MODEL, { progress_callback: progress });
-    model = await SamModel.from_pretrained(MODEL, { dtype: "q8", device: "wasm", progress_callback: progress });
+    const local = self.location.hostname === "localhost" || self.location.hostname === "127.0.0.1";
+    configureModels(!local);
+    try {
+      await createSessions();
+    } catch (remoteError) {
+      if (local) throw remoteError;
+      processor = null;
+      model = null;
+      lastProgress = -1;
+      configureModels(false);
+      await createSessions();
+    }
     self.postMessage({ type: "ready" });
     return true;
   } catch (error) {
