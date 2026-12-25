@@ -161,12 +161,17 @@ describe('ResultCard', () => {
     for (const button of screen.getAllByRole('button')) expect(button.getAttribute('type')).toBe('button');
     await user.click(screen.getByRole('button', { name: '图片操作' }));
     expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(screen.getByRole('note').textContent).toBe('以下图片编辑会调用所选香蕉模型并产生额外费用，以你的渠道实际计费为准；下载和移除图片不收费。');
+    expect(screen.getByText('涂抹要改的区域 · 调用香蕉模型，额外计费')).toBeTruthy();
+    expect(screen.getByText('重新生成 · 调用香蕉模型，额外计费')).toBeTruthy();
+    expect(screen.queryByText(/6 积分/)).toBeNull();
     for (const name of [/局部重绘…/, /^4K 重绘/, /查看日志/, /下载/, /移除图片/]) expect(screen.getByRole('button', { name })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: /局部重绘…/ }));
     expect(onRepaint).toHaveBeenCalledWith(result.id);
     await user.click(screen.getByRole('button', { name: '图片操作' }));
     await user.click(screen.getByRole('button', { name: /^4K 重绘/ }));
-    expect(screen.getByText(/会再次调用 Nano Banana 3，大约花费 6 积分/)).toBeTruthy();
+    expect(screen.getByText('会再次调用所选香蕉模型并产生额外费用，以你的渠道实际计费为准。4K 重绘会重新生成一张图，无法撤销。')).toBeTruthy();
+    expect(screen.queryByText(/Nano Banana 3|6 积分/)).toBeNull();
     expect(onUpscale).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: '取消' }));
     await user.click(screen.getByRole('button', { name: /^4K 重绘/ }));
@@ -196,6 +201,7 @@ describe('ResultCard', () => {
     const result = makeResult();
     const { rerender } = render(<ResultCard result={result} position={0} appMode onPreview={vi.fn()} onDownload={onDownload} onSaveToGallery={onSaveToGallery} />);
     await user.click(screen.getByRole('button', { name: '图片操作' }));
+    expect(screen.queryByRole('note')).toBeNull();
     await user.click(screen.getByRole('button', { name: '保存到相册' }));
     expect(onSaveToGallery).toHaveBeenCalledWith(result);
     expect(onDownload).not.toHaveBeenCalled();
@@ -219,7 +225,8 @@ describe('ResultCard', () => {
     expect(screen.queryByRole('button', { name: /局部重绘/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /^4K 重绘/ })).toBeNull();
     rerender(<ResultCard {...props} result={makeResult({ model: 'gpt-image-2' })} editGate='needs-banana-target' />);
-    expect(screen.getByText('需要配置可用的 Nano Banana 3 节点与 Key')).toBeTruthy();
+    expect(screen.queryByRole('note')).toBeNull();
+    expect(screen.getByText('需要配置可用的香蕉模型节点与 Key')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^4K 重绘/ })).toBeNull();
     rerender(<ResultCard {...props} editGate='ready' result={makeResult({ model: 'gpt-image-2' })} />);
     expect(screen.getByRole('button', { name: /局部重绘…/ })).toBeTruthy();
@@ -239,6 +246,7 @@ describe('ResultCard', () => {
     render(<ResultCard result={result} position={0} appMode={false} onPreview={vi.fn()} onDownload={vi.fn()}
       onRepaint={onRepaint} onRecolor={onRecolor} onUpscale={onUpscale} onLayer={onLayer} bananaTargets={targets} />);
     await user.click(screen.getByRole('button', { name: '图片操作' }));
+    expect(screen.getByRole('note').textContent).toBe('以下图片编辑会调用所选香蕉模型并产生额外费用，以你的渠道实际计费为准；下载和移除图片不收费。');
     let picker = screen.getByLabelText('用于编辑的香蕉模型') as HTMLSelectElement;
     expect(within(picker).getAllByRole('option').map((option) => option.textContent)).toEqual([
       '香蕉节点 A · nano-banana-3', '香蕉节点 B · gemini-nano-banana-3',
@@ -257,12 +265,16 @@ describe('ResultCard', () => {
 
     await user.click(screen.getByRole('button', { name: '图片操作' }));
     await user.click(screen.getByRole('button', { name: /^4K 重绘/ }));
+    expect(screen.getByText('会再次调用香蕉模型（香蕉节点 B · gemini-nano-banana-3）并产生额外费用，以你的渠道实际计费为准。4K 重绘会重新生成一张图，无法撤销。')).toBeTruthy();
+    expect(screen.queryByText(/Nano Banana 3 Pro|6 积分/)).toBeNull();
     expect((screen.getByLabelText('用于编辑的香蕉模型') as HTMLSelectElement).value).toBe('node-b::gemini-nano-banana-3');
     await user.click(screen.getByRole('button', { name: '确认 4K 重绘' }));
     await waitFor(() => expect(onUpscale).toHaveBeenCalledWith('gpt-src', targets[1]));
 
     await user.click(screen.getByRole('button', { name: '图片操作' }));
     await user.click(screen.getByRole('button', { name: /对这张图分层…/ }));
+    expect(screen.getByText('会把这张图交给所选香蕉模型（香蕉节点 B · gemini-nano-banana-3）拆成同画幅的独立图层，原图会保留。会再次调用模型并产生额外费用，以你的渠道实际计费为准。')).toBeTruthy();
+    expect(screen.getByText('确认后会调用所选香蕉模型（香蕉节点 B · gemini-nano-banana-3），额外计费')).toBeTruthy();
     await user.selectOptions(screen.getByLabelText('分层数量'), '4');
     await user.click(screen.getByRole('button', { name: '确认分层' }));
     await waitFor(() => expect(onLayer).toHaveBeenCalledWith('gpt-src', 4, targets[1]));
@@ -279,7 +291,7 @@ describe('ResultCard', () => {
       useTaskStore.setState({ results: [makeResult({ id: 'no-target', model: 'gpt-image-2.6', nodeId: 'node-a' })], tasks: [], loadingCount: 0, error: undefined, errorCode: undefined });
       render(<ResultPanel runtime={{ engine: {} } as unknown as BrowserRuntime} />);
       await user.click(screen.getByRole('button', { name: '图片操作' }));
-      expect(screen.getByText('需要配置可用的 Nano Banana 3 节点与 Key')).toBeTruthy();
+      expect(screen.getByText('需要配置可用的香蕉模型节点与 Key')).toBeTruthy();
       expect(screen.queryByRole('button', { name: /^4K 重绘/ })).toBeNull();
     } finally {
       resetStoresForTests();
@@ -305,7 +317,7 @@ describe('ResultCard', () => {
       useTaskStore.setState({ results: [makeResult({ id: 'gpt-panel', model: 'gpt-image-2.6', nodeId: 'node-gpt' })], tasks: [], loadingCount: 0, error: undefined, errorCode: undefined });
       render(<ResultPanel runtime={{ engine: { upscale } } as unknown as BrowserRuntime} />);
       await user.click(screen.getByRole('button', { name: '图片操作' }));
-      expect(screen.queryByText('需要配置可用的 Nano Banana 3 节点与 Key')).toBeNull();
+      expect(screen.queryByText('需要配置可用的香蕉模型节点与 Key')).toBeNull();
       const picker = screen.getByLabelText('用于编辑的香蕉模型') as HTMLSelectElement;
       expect(picker.value).toBe('node-banana::nano-banana-3');
       await user.click(screen.getByRole('button', { name: /^4K 重绘/ }));
@@ -358,7 +370,8 @@ describe('ResultCard', () => {
       const select = screen.getByLabelText('分层数量') as HTMLSelectElement;
       expect(select.value).toBe('3');
       expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual(['2 层', '3 层', '4 层', '5 层']);
-      expect(screen.getByText('生成后会再调用一次 Nano Banana 3，额外计费')).toBeTruthy();
+      expect(screen.getByText('会把这张图交给所选香蕉模型拆成同画幅的独立图层，原图会保留。会再次调用模型并产生额外费用，以你的渠道实际计费为准。')).toBeTruthy();
+    expect(screen.getByText('确认后会调用所选香蕉模型，额外计费')).toBeTruthy();
       await user.selectOptions(select, '4');
       expect(onLayer).not.toHaveBeenCalled();
       const confirm = screen.getByRole('button', { name: '确认分层' });
@@ -373,7 +386,7 @@ describe('ResultCard', () => {
       expect(screen.queryByRole('button', { name: /对这张图分层…/ })).toBeNull();
       rerender(<ResultCard {...base} result={result} editGate='needs-banana-target' />);
       expect(screen.queryByRole('button', { name: /对这张图分层…/ })).toBeNull();
-      expect(screen.getByText('需要配置可用的 Nano Banana 3 节点与 Key')).toBeTruthy();
+      expect(screen.getByText('需要配置可用的香蕉模型节点与 Key')).toBeTruthy();
     } finally {
       useSettingsStore.setState({ bananaLayerCount: previous });
     }

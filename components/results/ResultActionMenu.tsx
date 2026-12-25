@@ -1,9 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import {
-  Crop, Download, Ellipsis, FolderDown, Layers, Maximize2, Palette, Receipt, X, type LucideIcon,
-} from "lucide-react";
+import { Crop, Download, Ellipsis, FolderDown, Layers, Maximize2, Palette, Receipt, X, type LucideIcon } from "lucide-react";
 import { Modal } from "@/components/overlays/Modal";
 import { useSettingsStore } from "@/lib/client/state";
 import { bananaEditTargetKey, bananaEditTargetLabel, type BananaEditTarget } from "@/lib/core/banana-edit-target";
@@ -91,6 +89,7 @@ export function ResultActionMenu({
   const targets = bananaTargets ?? [];
   const selectedTarget = targets.find((target) => bananaEditTargetKey(target) === targetKey) ?? targets[0];
   const selectedKey = selectedTarget ? bananaEditTargetKey(selectedTarget) : "";
+  const targetName = selectedTarget ? bananaEditTargetLabel(selectedTarget) : ""; const layerModel = `所选香蕉模型${selectedTarget ? `（${targetName}）` : ""}`; const upscaleModel = selectedTarget ? `香蕉模型（${targetName}）` : "所选香蕉模型";
 
   function changeOpen(next: boolean) {
     if (!next && busyRef.current) return;
@@ -135,7 +134,7 @@ export function ResultActionMenu({
         {confirm === "upscale" ? (
           <div className="space-y-4">
             <p className="text-sm leading-relaxed text-muted-foreground">
-              会再次调用 Nano Banana 3，大约花费 6 积分（以你的渠道实际计费为准）。4K 重绘会重新生成一张图，无法撤销。
+              {`会再次调用${upscaleModel}并产生额外费用，以你的渠道实际计费为准。4K 重绘会重新生成一张图，无法撤销。`}
             </p>
             <TargetPicker targets={targets} value={selectedKey} onChange={setTargetKey} disabled={busy} />
             <div className="flex justify-end gap-2">
@@ -146,7 +145,7 @@ export function ResultActionMenu({
         ) : confirm === "layer" ? (
           <div className="space-y-4">
             <p className="text-sm leading-relaxed text-muted-foreground">
-              会把这张图交给 Nano Banana 3 拆成同画幅的独立图层，原图会保留。会再次调用模型并产生额外费用，以你的渠道实际计费为准。
+              {`会把这张图交给${layerModel}拆成同画幅的独立图层，原图会保留。会再次调用模型并产生额外费用，以你的渠道实际计费为准。`}
             </p>
             <TargetPicker targets={targets} value={selectedKey} onChange={setTargetKey} disabled={busy} />
             <label className="flex items-center gap-2 text-sm">
@@ -167,7 +166,7 @@ export function ResultActionMenu({
                 <option value={5}>5 层</option>
               </select>
             </label>
-            <p className="text-xs leading-relaxed text-muted-foreground">生成后会再调用一次 Nano Banana 3，额外计费</p>
+            <p className="text-xs leading-relaxed text-muted-foreground">{`确认后会调用${layerModel}，额外计费`}</p>
             <div className="flex justify-end gap-2">
               <button type="button" autoFocus disabled={busy} className={QUIET} onClick={() => setConfirm(null)}>取消</button>
               <button type="button" disabled={busy} className={PRIMARY} onClick={() => void run(() => selectedTarget ? onLayer!(layerCount, selectedTarget) : onLayer!(layerCount))}>确认分层</button>
@@ -183,25 +182,26 @@ export function ResultActionMenu({
           </div>
         ) : (
           <div className="-mx-2 flex flex-col gap-0.5">
+            {!groupAction && gate === "ready" && (onRepaint || onRecolor || onLayer || onUpscale) ? <p role="note" className="px-3 pb-2 text-xs leading-relaxed text-muted-foreground">以下图片编辑会调用所选香蕉模型并产生额外费用，以你的渠道实际计费为准；下载和移除图片不收费。</p> : null}
             {!groupAction && gate === "ready" && targets.length > 0 && (onRepaint || onRecolor || onLayer || onUpscale) ? (
               <div className="px-3 pb-2">
                 <TargetPicker targets={targets} value={selectedKey} onChange={setTargetKey} disabled={busy} />
               </div>
             ) : null}
             {!groupAction && gate === "ready" && onRepaint ? (
-              <ActionRow icon={Crop} label="局部重绘…" hint="涂抹要改的区域" onClick={() => void run(() => selectedTarget ? onRepaint(selectedTarget) : onRepaint())} />
+              <ActionRow icon={Crop} label="局部重绘…" hint="涂抹要改的区域 · 调用香蕉模型，额外计费" onClick={() => void run(() => selectedTarget ? onRepaint(selectedTarget) : onRepaint())} />
             ) : null}
             {!groupAction && gate === "ready" && onRecolor ? (
-              <ActionRow icon={Palette} label="指定色值换色…" hint="涂抹对象 · 输入 HEX 色值" onClick={() => void run(() => selectedTarget ? onRecolor(selectedTarget) : onRecolor())} />
+              <ActionRow icon={Palette} label="指定色值换色…" hint="涂抹对象 · 输入 HEX 色值 · 额外计费" onClick={() => void run(() => selectedTarget ? onRecolor(selectedTarget) : onRecolor())} />
             ) : null}
             {!groupAction && gate === "ready" && onLayer ? (
               <ActionRow icon={Layers} label="对这张图分层…" hint="拆成 2–5 张同画幅图层 · 额外计费" onClick={() => { setLayerCount(defaultLayerCount); setConfirm("layer"); }} />
             ) : null}
             {!groupAction && gate === "ready" && onUpscale ? (
-              <ActionRow icon={Maximize2} label="4K 重绘" hint="重新生成 · 约 6 积分" onClick={() => setConfirm("upscale")} />
+              <ActionRow icon={Maximize2} label="4K 重绘" hint="重新生成 · 调用香蕉模型，额外计费" onClick={() => setConfirm("upscale")} />
             ) : null}
             {!groupAction && gate === "needs-banana-target" && (onRepaint || onUpscale || onRecolor || onLayer) ? (
-              <p className="px-3 py-2 text-xs leading-relaxed text-muted-foreground">需要配置可用的 Nano Banana 3 节点与 Key</p>
+              <p className="px-3 py-2 text-xs leading-relaxed text-muted-foreground">需要配置可用的香蕉模型节点与 Key</p>
             ) : null}
             {groupAction ? (
               <ActionRow icon={appMode ? FolderDown : Download} label={groupAction.label} onClick={() => void run(groupAction.run)} />

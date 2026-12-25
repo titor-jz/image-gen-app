@@ -95,7 +95,7 @@ export function RegionRepaintDialog({ result, reference, editTarget, onClose, on
       placement="center"
       contentClassName="flex max-h-[90vh] max-w-full flex-col gap-3 overflow-x-hidden overflow-y-auto"
     >
-      {editTarget ? <p className="text-xs text-muted-foreground">将使用模型：<span className="text-foreground">{editTarget}</span></p> : null}
+      {editTarget ? <p className="text-xs text-muted-foreground">将使用模型：<span className="text-foreground">{editTarget}</span>（香蕉模型）</p> : null}
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex items-center gap-1" role="group" aria-label="绘制工具">
@@ -140,6 +140,7 @@ export function RegionRepaintDialog({ result, reference, editTarget, onClose, on
         <p role="status" className="text-xs text-muted-foreground">可以在后台继续：关掉这个窗口不会中断重绘，完成后结果会出现在结果区。</p>
       ) : null}
 
+      <p className="text-xs leading-relaxed text-muted-foreground">本次调用会产生额外费用，以你的渠道实际计费为准</p>
       <div className="flex flex-wrap items-center justify-end gap-2">
         <button type="button" onClick={onClose} className={quietClass}>取消</button>
         <button type="button" onClick={() => void handleSubmit()} disabled={!canStart} aria-busy={busy} className={primaryClass}>

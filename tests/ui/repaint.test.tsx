@@ -117,6 +117,7 @@ function makeResult(overrides: Partial<ClientResult> = {}): ClientResult {
 
 type DialogOverrides = {
   result?: ClientResult;
+  editTarget?: string;
   onClose?: () => void;
   onSubmit?: (mask: Blob, instruction: string, note: string) => Promise<void>;
 };
@@ -137,7 +138,7 @@ function renderDialog(overrides: DialogOverrides = {}) {
   const onSubmit = overrides.onSubmit ?? vi.fn(async () => {});
   const result = overrides.result ?? makeResult();
   const utils = render(
-    <RegionRepaintDialog result={result} onClose={onClose} onSubmit={onSubmit} />,
+    <RegionRepaintDialog result={result} editTarget={overrides.editTarget} onClose={onClose} onSubmit={onSubmit} />,
   );
   return { ...utils, onClose, onSubmit, result };
 }
@@ -277,6 +278,12 @@ describe("[UI-11] modal shell", () => {
     expect(screen.getByRole("button", { name: "关闭" })).toBeTruthy();
     expect(startButton().disabled).toBe(true);
     expect(document.body.style.overflow).toBe("hidden");
+  });
+
+  it("shows the chosen banana model and that this call incurs extra fees", () => {
+    renderDialog({ editTarget: "测试节点 · nano-banana-3" });
+    expect(screen.getByRole("dialog").textContent).toContain("将使用模型：测试节点 · nano-banana-3（香蕉模型）");
+    expect(screen.getByText("本次调用会产生额外费用，以你的渠道实际计费为准")).toBeTruthy();
   });
 
   it("closes via Escape and the close button, and restores body scroll on unmount", async () => {

@@ -91,7 +91,7 @@ export function HexRecolorDialog({ result, editTarget, onClose, onSubmit }: HexR
   return (
     <Modal open onOpenChange={(open) => { if (!open) onClose(); }} title="指定色值换色" ariaLabel="指定色值换色"
       description="涂抹或框选要换色的对象，输入十六进制色值；保留原图，新图进入结果区。">
-      {editTarget ? <p className="text-xs text-muted-foreground">将使用模型：<span className="text-foreground">{editTarget}</span></p> : null}
+      {editTarget ? <p className="text-xs text-muted-foreground">将使用模型：<span className="text-foreground">{editTarget}</span>（香蕉模型）</p> : null}
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex items-center gap-1" role="group" aria-label="绘制工具">
           <button type="button" aria-pressed={shownMode === "brush"} onClick={() => setMode("brush")} className={chipClass}><Brush className="size-3.5" aria-hidden="true" />画笔</button>
@@ -143,7 +143,7 @@ export function HexRecolorDialog({ result, editTarget, onClose, onSubmit }: HexR
       </div>
       {busy ? <p role="status" className="text-xs text-muted-foreground">可以在后台继续：关掉这个窗口不会中断换色，完成后结果会出现在结果区。</p> : null}
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <span className="mr-auto text-xs text-muted-foreground">会再次调用模型并产生费用</span>
+        <span className="mr-auto text-xs text-muted-foreground">本次调用会产生额外费用，以你的渠道实际计费为准</span>
         <button type="button" onClick={onClose} className={quietClass}>取消</button>
         <button type="button" onClick={() => void handleSubmit()} disabled={!canSubmit} aria-busy={busy} className={primaryClass}>
           {busy ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
