@@ -11,4 +11,11 @@
 - [x] 引擎：新增 `ReferenceLayerInput` / `engine.layerReference`；抽出 `runLayer` 与 `referenceSource`，复用现有透明静图 banana 请求、sha256 和 `layerGroup`，不改结果卡分层调用。
 - [x] 测试：补 UI（入口、选图、确认、取消、关闭、错误、门控）、引擎（请求、分组、不改参考图、拒绝）和 E2E（上传 → 3 层 → 展开 → 请求校验 → 原图仍在）。
 - [x] 视觉：移除香蕉专属参数区淡暖色底并恢复 `space-y-1.5`；保留其余 `🍌` 装饰与状态栏标记；重出预览确认浅背景。
-- [ ] 完整验证（`npm run check`、`npm run build`、全量 Playwright）、提交推送，记录上线与回滚版本。
+- [x] 完整验证（`npm run check`、`npm run build`、全量 Playwright）、提交推送，记录上线与回滚版本。
+
+## 验证结果（2026-12-25 18:37 CST）
+
+- `npm run check`：77 文件 / 1381 测试通过，覆盖率、lint、typecheck、LOC total 20558 / 20572。
+- `npm run build` 成功；全量 Playwright 36/36 通过（含上传参考图分层 E2E、按钮位于生成列且 y 坐标在「生成」上方）。
+- 最终提交 `6514751`（前序功能提交 `0cc44fa`），均推送 GitHub。
+- VPS：Build `33GP-RLUjy-bCsTVt0oxG`；回滚 `uITma-mOGHhWBs6goFvNF`（`0cc44fa`）。Worker：Version `9494700a-fce2-4ed0-a9a3-9d26c767d6df`、Build `9XneO4ebUt5C_Iz86OX2F`（100%）；回滚 `010f6161-f778-4851-a9b6-186063aa0bed`（`0cc44fa`）。所有自动验证均使用 mock 上游。
