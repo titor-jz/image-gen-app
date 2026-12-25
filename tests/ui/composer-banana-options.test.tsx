@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { ComposerPanel } from "@/components/app/ComposerPanel";
 import type { GenerateRequest } from "@/lib/client/engine";
 import type { BrowserRuntime } from "@/lib/client/runtime";
-import { resetStoresForTests, useConfigStore, useSettingsStore, type ReferenceItem } from "@/lib/client/state";
+import { resetStoresForTests, useConfigStore, useSettingsStore, useTaskStore, type ReferenceItem } from "@/lib/client/state";
 import { createStorage, type ApiProfile } from "@/lib/client/storage";
 import { memoryStorage } from "../helpers/memory-storage";
 
@@ -114,7 +114,6 @@ describe("ComposerPanel uploaded-reference layering", () => {
     expect(layerButton.className).toContain("bg-[color:var(--inst-accent)]");
     expect(repaintButton.querySelector('[aria-hidden="true"]')?.textContent).toBe("🍌 ");
     await user.click(layerButton);
-    await user.click(screen.getByRole("button", { name: "对参考图 1 分层" }));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText("会把这张参考图交给香蕉模型（节点 A · nano-banana-3）拆成同画幅的独立图层，原图仍留在参考图条。会再次调用模型并产生额外费用，以你的渠道实际计费为准。")).toBeTruthy();
     await user.selectOptions(within(dialog).getByLabelText("分层数量"), "3");
@@ -142,11 +141,49 @@ describe("ComposerPanel uploaded-reference layering", () => {
     const user = userEvent.setup();
     render(<ComposerPanel runtime={runtime} />);
     await user.click(screen.getByRole("button", { name: "参考图分层" }));
-    await user.click(screen.getByRole("button", { name: "对参考图 1 分层" }));
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认分层" }));
     await waitFor(() => expect(errorToast).toHaveBeenCalledWith("分层失败，参考图已保留", { description: "boom" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByText("1 / 8 张参考")).toBeTruthy();
+  });
+
+  it("[EDIT-20] opens repaint directly for the only reference without a selection dialog", async () => {
+    useConfigStore.setState({
+      profiles: [profile("a", "节点 A")], activeId: "a", catalogLoading: false,
+      catalog: [{ modelId: "nano-banana-3", name: "Nano Banana 3", nodes: [{ nodeId: "a", nodeName: "节点 A" }] }],
+    });
+    const reference: ReferenceItem = {
+      id: "ref-direct", label: 1, blob: new Blob(["x"], { type: "image/png" }), mime: "image/png", width: 600, height: 400,
+      sha256: "a".repeat(64), previewUrl: "blob:ref-direct", fileName: "参考图.png",
+    };
+    useSettingsStore.setState({ mode: "banana", model: "nano-banana-3", references: [reference], primaryRefId: null, prompt: "" });
+    const user = userEvent.setup();
+    render(<ComposerPanel runtime={makeRuntime()} />);
+    await user.click(screen.getByRole("button", { name: "局部重绘参考图" }));
+    expect(useTaskStore.getState().repaintReferenceId).toBe("ref-direct");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("[EDIT-20] disables both reference edits with a hint while more than one reference exists", async () => {
+    useConfigStore.setState({
+      profiles: [profile("a", "节点 A")], activeId: "a", catalogLoading: false,
+      catalog: [{ modelId: "nano-banana-3", name: "Nano Banana 3", nodes: [{ nodeId: "a", nodeName: "节点 A" }] }],
+    });
+    const refs: ReferenceItem[] = [
+      { id: "ref-one", label: 1, blob: new Blob(["x"], { type: "image/png" }), mime: "image/png", width: 600, height: 400, sha256: "a".repeat(64), previewUrl: "blob:ref-one", fileName: "参考图.png" },
+      { id: "ref-two", label: 2, blob: new Blob(["y"], { type: "image/png" }), mime: "image/png", width: 600, height: 400, sha256: "b".repeat(64), previewUrl: "blob:ref-two", fileName: "另一张.png" },
+    ];
+    useSettingsStore.setState({ mode: "banana", model: "nano-banana-3", references: refs, primaryRefId: null, prompt: "" });
+    render(<ComposerPanel runtime={makeRuntime()} />);
+    const repaint = screen.getByRole("button", { name: "局部重绘参考图" }) as HTMLButtonElement;
+    const layer = screen.getByRole("button", { name: "参考图分层" }) as HTMLButtonElement;
+    expect(repaint.disabled).toBe(true);
+    expect(layer.disabled).toBe(true);
+    expect(repaint.getAttribute("aria-describedby")).toBe("reference-edit-limit");
+    expect(screen.getByText("重绘 / 分层一次只支持 1 张参考图（当前 2 张），请先删除多余参考图。")).toBeTruthy();
+    useSettingsStore.setState({ references: [refs[0]] });
+    await waitFor(() => expect((screen.getByRole("button", { name: "参考图分层" }) as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.queryByText("重绘 / 分层一次只支持 1 张参考图（当前 2 张），请先删除多余参考图。")).toBeNull();
   });
 
   it("[EDIT-19] hides the reference-layer entry for basic-tier banana models", () => {

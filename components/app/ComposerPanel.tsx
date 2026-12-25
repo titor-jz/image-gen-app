@@ -43,7 +43,7 @@ function toNodeRef(profile: ApiProfile) {
 function errorDescription(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
-const REF_ACTION = "flex h-9 w-full items-center justify-center gap-1 rounded-md border text-[13px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+const REF_ACTION = "flex h-9 w-full items-center justify-center gap-1 rounded-md border text-[13px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:cursor-not-allowed disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:opacity-60";
 const REF_OUTLINE = REF_ACTION + " border-[color:var(--inst-accent)] bg-background text-[color:var(--inst-accent)] hover:bg-[color:var(--inst-accent-weak)]";
 const REF_FILLED = REF_ACTION + " border-[color:var(--inst-accent)] bg-[color:var(--inst-accent)] text-[color:var(--inst-on-accent)] hover:opacity-90";
 
@@ -422,6 +422,8 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
 
   const summaryMeta = `${mode === "banana" && bananaSvgLayer ? "1K" : quality.toUpperCase()} · ${sizeLabel}`;
   const canEditReference = mode === "banana" && bananaTier === "full" && Boolean(activeProfile?.apiKey.trim());
+  const singleReference = references.length === 1 ? references[0] : null;
+  const referenceLimit = references.length > 1;
   return (
     <div className="animate-fade-up">
       <div
@@ -460,8 +462,9 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
             <div>
               {canEditReference && references.length > 0 ? (
                 <div className="mb-2 flex flex-col gap-1.5">
-                  <button type="button" aria-label="局部重绘参考图" onClick={() => setReferencePicker("repaint")} className={REF_OUTLINE}><span aria-hidden="true">🍌 </span>局部重绘…</button>
-                  <button type="button" aria-label="参考图分层" onClick={() => setReferencePicker("layer")} className={REF_FILLED}><span aria-hidden="true">🍌 </span>分层…</button>
+                  {referenceLimit ? <p id="reference-edit-limit" className="rounded-md border border-border bg-background px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground">重绘 / 分层一次只支持 1 张参考图（当前 {references.length} 张），请先删除多余参考图。</p> : null}
+                  <button type="button" aria-label="局部重绘参考图" aria-describedby={referenceLimit ? "reference-edit-limit" : undefined} disabled={!singleReference} onClick={() => { if (singleReference) useTaskStore.getState().openReferenceRepaint(singleReference.id); }} className={REF_OUTLINE}><span aria-hidden="true">🍌 </span>局部重绘…</button>
+                  <button type="button" aria-label="参考图分层" aria-describedby={referenceLimit ? "reference-edit-limit" : undefined} disabled={!singleReference} onClick={() => setReferencePicker("layer")} className={REF_FILLED}><span aria-hidden="true">🍌 </span>分层…</button>
                 </div>
               ) : null}
               <button type="button" onClick={handleGenerate} disabled={!prompt.trim()} className="btn-go">生成</button>
@@ -472,7 +475,7 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
         </div>
         {showGuide && <div className="animate-fade-in border-t border-border/70 px-5 py-4"><PromptGuide /></div>}
       </div>
-      <ReferenceRepaintPicker open={referencePicker !== null} references={references} onClose={() => setReferencePicker(null)}
+      <ReferenceRepaintPicker open={referencePicker !== null} references={references} singleReference={singleReference} onClose={() => setReferencePicker(null)}
         onPick={(id) => { setReferencePicker(null); useTaskStore.getState().openReferenceRepaint(id); }} onAddFiles={handleAddFiles}
         layerTargetLabel={activeProfile ? `${activeProfile.name} · ${effectiveModel}` : ""}
         onLayer={referencePicker === "layer" ? (id, count) => {

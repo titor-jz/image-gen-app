@@ -24,6 +24,18 @@ describe("ReferenceRepaintPicker", () => {
     expect(screen.getByText("还没有参考图，先上传一张。")).toBeTruthy();
   });
 
+  it("[EDIT-20] goes straight to confirmation when given the only reference", async () => {
+    const onLayer = vi.fn();
+    const onClose = vi.fn();
+    render(<ReferenceRepaintPicker open references={refs} onClose={onClose} onPick={vi.fn()} onAddFiles={vi.fn()} onLayer={onLayer} singleReference={refs[0]} layerTargetLabel="节点 A · nano-banana-3" />);
+    expect(screen.getByText("确认对参考图分层？")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "对参考图 1 分层" })).toBeNull();
+    expect(screen.getByLabelText("分层数量")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onLayer).not.toHaveBeenCalled();
+  });
+
   it("[EDIT-19] picks a reference for layering, cancels safely, then confirms the chosen count and target", async () => {
     const previous = useSettingsStore.getState().bananaLayerCount;
     useSettingsStore.setState({ bananaLayerCount: 4 });
