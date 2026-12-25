@@ -15,15 +15,19 @@ export type SettingsDialogProps = {
   onOpenChange: (open: boolean) => void;
 };
 
-type TabId = "node" | "optimize";
-const TAB_ORDER: TabId[] = ["node", "optimize"];
-const TAB_LABEL: Record<TabId, string> = { node: "生图节点", optimize: "提示词优化" };
+type NodeTab = "gpt" | "banana";
+type TabId = NodeTab | "optimize";
+const TAB_ORDER: TabId[] = ["gpt", "banana", "optimize"];
+const TAB_LABEL: Record<TabId, string> = { gpt: "GPT生图节点", banana: "香蕉生图节点", optimize: "提示词优化" };
+const NODE_TAB_COPY: Record<NodeTab, { addLabel: string; empty: string }> = {
+  gpt: { addLabel: "添加 GPT 节点", empty: "尚未配置 GPT生图节点，点「添加 GPT 节点」添加。" }, banana: { addLabel: "添加香蕉节点", empty: "尚未配置香蕉生图节点，点「添加香蕉节点」添加。" },
+};
 type NodeSelection = { kind: "existing"; id: string } | { kind: "new" } | null;
 
-function initialSelection(profiles: ApiProfile[], activeId: string): NodeSelection {
-  const chosen = profiles.find((profile) => profile.id === activeId) ?? profiles[0];
-  return chosen ? { kind: "existing", id: chosen.id } : null;
-}
+function profilesForNodeTab(profiles: ApiProfile[], tab: NodeTab): ApiProfile[] { return profiles.filter((profile) => profile.kind !== (tab === "gpt" ? "banana" : "gpt")); }
+function initialNodeTab(profiles: ApiProfile[], activeId: string): NodeTab { const chosen = profiles.find((profile) => profile.id === activeId) ?? profiles[0]; return chosen?.kind === "banana" ? "banana" : "gpt"; }
+
+function initialSelection(profiles: ApiProfile[], activeId: string, tab: NodeTab): NodeSelection { const visible = profilesForNodeTab(profiles, tab); const chosen = visible.find((profile) => profile.id === activeId) ?? visible[0]; return chosen ? { kind: "existing", id: chosen.id } : null; }
 
 function draftForSelection(selection: NodeSelection, profiles: ApiProfile[]): NodeDraft {
   if (selection?.kind !== "existing") return { ...EMPTY_NODE_DRAFT };
@@ -62,23 +66,30 @@ function SettingsContent({ onOpenChange }: { onOpenChange: (open: boolean) => vo
   const saveProfile = useConfigStore((state) => state.saveProfile);
   const deleteProfile = useConfigStore((state) => state.deleteProfile);
   const setActiveId = useConfigStore((state) => state.setActiveId);
-  const [tab, setTab] = React.useState<TabId>("node");
-  const [selection, setSelection] = React.useState<NodeSelection>(() => initialSelection(profiles, activeId));
-  const [draft, setDraft] = React.useState<NodeDraft>(() => draftForSelection(initialSelection(profiles, activeId), profiles));
+  const initialTab = initialNodeTab(profiles, activeId);
+  const [tab, setTab] = React.useState<TabId>(initialTab);
+  const [selection, setSelection] = React.useState<NodeSelection>(() => initialSelection(profiles, activeId, initialTab));
+  const [draft, setDraft] = React.useState<NodeDraft>(() => draftForSelection(initialSelection(profiles, activeId, initialTab), profiles));
   const [optimizeDraft, setOptimizeDraft] = React.useState<OptimizeConfig>(() => ({ ...optimizeConfig }));
   const [saveError, setSaveError] = React.useState<string | null>(null);
   const baseId = React.useId();
-  const tabRefs = React.useRef<Record<TabId, HTMLButtonElement | null>>({ node: null, optimize: null });
+  const tabRefs = React.useRef<Record<TabId, HTMLButtonElement | null>>({ gpt: null, banana: null, optimize: null });
 
   const editingProfile = selection?.kind === "existing" ? profiles.find((profile) => profile.id === selection.id) : undefined;
   const ghost = selection?.kind === "existing" && !editingProfile;
   const isNew = selection?.kind === "new" || ghost;
-  const dirty = editingProfile ? nodeDraftDirty(draft, editingProfile) : true;
+  const dirty = editingProfile ? nodeDraftDirty(draft, editingProfile) : true; const nodeProfiles = tab === "optimize" ? [] : profilesForNodeTab(profiles, tab);
 
   function selectNode(profile: ApiProfile) {
     setSelection({ kind: "existing", id: profile.id });
     setDraft(nodeDraftFromProfile(profile));
     setSaveError(null);
+  }
+
+  function chooseTab(next: TabId) {
+    if (next === tab) return; setTab(next); if (next === "optimize") return;
+    const visible = profilesForNodeTab(profiles, next); const chosen = visible.find((profile) => profile.id === activeId) ?? visible[0];
+    setSelection(chosen ? { kind: "existing", id: chosen.id } : null); setDraft(chosen ? nodeDraftFromProfile(chosen) : { ...EMPTY_NODE_DRAFT }); setSaveError(null);
   }
 
   function startNewNode(kind: NodeKind) {
@@ -93,7 +104,7 @@ function SettingsContent({ onOpenChange }: { onOpenChange: (open: boolean) => vo
     const id = selection?.kind === "existing" && !ghost ? selection.id : newProfileId();
     const profile = profileFromNodeDraft(draft, id, editingProfile);
     try {
-      saveProfile(profile);
+      saveProfile(profile); if (profile.kind) setTab(profile.kind);
       if (isNew) setActiveId(profile.id);
       setSelection({ kind: "existing", id: profile.id });
       setDraft(nodeDraftFromProfile(profile));
@@ -110,7 +121,8 @@ function SettingsContent({ onOpenChange }: { onOpenChange: (open: boolean) => vo
     try {
       deleteProfile(editingProfile.id);
       const nextState = useConfigStore.getState();
-      const nextProfile = nextState.profiles.find((profile) => profile.id === nextState.activeId) ?? nextState.profiles[0];
+      const visible = tab === "optimize" ? [] : profilesForNodeTab(nextState.profiles, tab);
+      const nextProfile = visible.find((profile) => profile.id === nextState.activeId) ?? visible[0];
       if (nextProfile) {
         setSelection({ kind: "existing", id: nextProfile.id });
         setDraft(nodeDraftFromProfile(nextProfile));
@@ -136,7 +148,7 @@ function SettingsContent({ onOpenChange }: { onOpenChange: (open: boolean) => vo
     }
     if (!next) return;
     event.preventDefault();
-    setTab(next);
+    chooseTab(next);
     tabRefs.current[next]?.focus();
   }
 
@@ -144,31 +156,22 @@ function SettingsContent({ onOpenChange }: { onOpenChange: (open: boolean) => vo
     <div className="flex min-w-0 flex-col gap-4">
       <div role="tablist" aria-label="设置分类" className="flex gap-1 border-b border-border">
         {TAB_ORDER.map((item) => (
-          <button
-            key={item}
-            ref={(element) => { tabRefs.current[item] = element; }}
-            id={`${baseId}-tab-${item}`}
-            type="button"
-            role="tab"
-            aria-selected={tab === item}
-            aria-controls={tab === item ? `${baseId}-panel-${item}` : undefined}
-            tabIndex={tab === item ? 0 : -1}
-            onClick={() => setTab(item)}
-            onKeyDown={(event) => handleTabKeyDown(event, item)}
-            className={cn("rounded-t-md px-3 py-1.5 text-sm", tab === item ? "border-b-2 border-foreground font-medium" : "text-muted-foreground")}
-          >
+          <button key={item} ref={(element) => { tabRefs.current[item] = element; }} id={`${baseId}-tab-${item}`} type="button" role="tab"
+            aria-selected={tab === item} aria-controls={tab === item ? `${baseId}-panel-${item}` : undefined} tabIndex={tab === item ? 0 : -1}
+            onClick={() => chooseTab(item)} onKeyDown={(event) => handleTabKeyDown(event, item)}
+            className={cn("rounded-t-md px-3 py-1.5 text-sm", tab === item ? "border-b-2 border-foreground font-medium" : "text-muted-foreground")}>
             {TAB_LABEL[item]}
           </button>
         ))}
       </div>
-      {tab === "node" ? (
-        <div id={`${baseId}-panel-node`} role="tabpanel" aria-labelledby={`${baseId}-tab-node`} className="min-w-0">
+      {tab !== "optimize" ? (
+        <div id={`${baseId}-panel-${tab}`} role="tabpanel" aria-labelledby={`${baseId}-tab-${tab}`} className="min-w-0">
           <div className="flex min-w-0 flex-col gap-4 sm:flex-row">
             <div className="flex min-w-0 shrink-0 flex-col gap-1 sm:w-40">
-              {profiles.length === 0 ? (
-                <p className="text-xs text-muted-foreground">尚未配置节点，点「添加 GPT 节点」或「添加香蕉节点」添加。</p>
+              {nodeProfiles.length === 0 ? (
+                <p className="text-xs text-muted-foreground">{NODE_TAB_COPY[tab].empty}</p>
               ) : (
-                profiles.map((profile) => {
+                nodeProfiles.map((profile) => {
                   const isEditing = selection?.kind === "existing" && selection.id === profile.id;
                   const label = profile.name.trim() || "未命名节点";
                   return (
@@ -185,8 +188,7 @@ function SettingsContent({ onOpenChange }: { onOpenChange: (open: boolean) => vo
                   );
                 })
               )}
-              <button type="button" onClick={() => startNewNode("gpt")} className="mt-1 rounded-md border border-dashed border-border px-2 py-1.5 text-left text-sm">添加 GPT 节点</button>
-              <button type="button" onClick={() => startNewNode("banana")} className="rounded-md border border-dashed border-border px-2 py-1.5 text-left text-sm">添加香蕉节点</button>
+              <button type="button" onClick={() => startNewNode(tab)} className="mt-1 rounded-md border border-dashed border-border px-2 py-1.5 text-left text-sm">{NODE_TAB_COPY[tab].addLabel}</button>
             </div>
             <div className="min-w-0 flex-1">
               {selection === null ? null : (

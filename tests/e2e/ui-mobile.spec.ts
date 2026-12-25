@@ -108,7 +108,11 @@ test("layout has no horizontal overflow and header buttons open scrollable setti
   await expect(dialog).toBeVisible();
   const overflowY = await dialog.evaluate((element) => getComputedStyle(element).overflowY);
   expect(["auto", "scroll"]).toContain(overflowY);
-  await expect(page.getByRole("tab", { name: "生图节点" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "GPT生图节点" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "香蕉生图节点" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "提示词优化" })).toBeVisible();
+  const tabWidths = await dialog.getByRole("tablist").evaluate((element) => ({ scrollWidth: element.scrollWidth, clientWidth: element.clientWidth }));
+  expect(tabWidths.scrollWidth).toBeLessThanOrEqual(tabWidths.clientWidth);
   await dialog.getByRole("button", { name: "关闭" }).click();
   await expect(dialog).toBeHidden();
 });

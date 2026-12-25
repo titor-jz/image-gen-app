@@ -53,41 +53,91 @@ afterEach(() => {
 });
 
 describe("[UI-03][UI-04] dialog shell and tabs", () => {
-  it("exposes dialog aria-label 设置, tablist/tab/tabpanel semantics and switches with arrow/Home/End keys", async () => {
+  it("exposes three horizontal tabs and switches GPT/banana/optimize with arrow/Home/End keys", async () => {
     await seed();
     render(<SettingsDialog open onOpenChange={() => {}} />);
     const dialog = screen.getByRole("dialog", { name: "设置" });
     expect(dialog.getAttribute("aria-modal")).toBe("true");
     const tablist = within(dialog).getByRole("tablist");
-    const nodeTab = within(tablist).getByRole("tab", { name: "生图节点" });
+    expect(tablist.className).toContain("flex");
+    const gptTab = within(tablist).getByRole("tab", { name: "GPT生图节点" });
+    const bananaTab = within(tablist).getByRole("tab", { name: "香蕉生图节点" });
     const optimizeTab = within(tablist).getByRole("tab", { name: "提示词优化" });
-    expect(nodeTab.getAttribute("aria-selected")).toBe("true");
+    expect(within(tablist).getAllByRole("tab").map((item) => item.textContent)).toEqual(["GPT生图节点", "香蕉生图节点", "提示词优化"]);
+    expect(gptTab.getAttribute("aria-selected")).toBe("true");
+    expect(bananaTab.getAttribute("aria-selected")).toBe("false");
     expect(optimizeTab.getAttribute("aria-selected")).toBe("false");
-    expect(nodeTab.tabIndex).toBe(0);
+    expect(gptTab.tabIndex).toBe(0);
+    expect(bananaTab.tabIndex).toBe(-1);
     expect(optimizeTab.tabIndex).toBe(-1);
     const panel = within(dialog).getByRole("tabpanel");
-    expect(panel.getAttribute("aria-labelledby")).toBe(nodeTab.id);
-    expect(nodeTab.getAttribute("aria-controls")).toBe(panel.id);
-    expect(optimizeTab.getAttribute("aria-controls")).toBeNull();
-    nodeTab.focus();
-    fireEvent.keyDown(nodeTab, { key: "ArrowRight" });
+    expect(panel.getAttribute("aria-labelledby")).toBe(gptTab.id);
+    expect(gptTab.getAttribute("aria-controls")).toBe(panel.id);
+    expect(bananaTab.getAttribute("aria-controls")).toBeNull();
+    gptTab.focus();
+    fireEvent.keyDown(gptTab, { key: "ArrowRight" });
+    expect(bananaTab.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(bananaTab);
+    expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(bananaTab.id);
+    fireEvent.keyDown(bananaTab, { key: "ArrowRight" });
     expect(optimizeTab.getAttribute("aria-selected")).toBe("true");
-    expect(nodeTab.getAttribute("aria-selected")).toBe("false");
     expect(document.activeElement).toBe(optimizeTab);
     expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(optimizeTab.id);
     expect(optimizeTab.getAttribute("aria-controls")).toBe(screen.getByRole("tabpanel").id);
-    expect(nodeTab.getAttribute("aria-controls")).toBeNull();
     fireEvent.keyDown(optimizeTab, { key: "ArrowLeft" });
-    expect(nodeTab.getAttribute("aria-selected")).toBe("true");
-    expect(document.activeElement).toBe(nodeTab);
-    expect(nodeTab.getAttribute("aria-controls")).toBe(screen.getByRole("tabpanel").id);
-    expect(optimizeTab.getAttribute("aria-controls")).toBeNull();
-    fireEvent.keyDown(nodeTab, { key: "ArrowLeft" });
+    expect(bananaTab.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(bananaTab);
+    fireEvent.keyDown(bananaTab, { key: "ArrowLeft" });
+    expect(gptTab.getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(gptTab, { key: "ArrowLeft" });
     expect(optimizeTab.getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(optimizeTab, { key: "Home" });
-    expect(nodeTab.getAttribute("aria-selected")).toBe("true");
-    fireEvent.keyDown(nodeTab, { key: "End" });
+    expect(gptTab.getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(gptTab, { key: "End" });
     expect(optimizeTab.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("splits node lists by type in the horizontal tabs while legacy nodes remain visible in both", async () => {
+    const user = userEvent.setup();
+    const profiles = [
+      profile("gpt-a", { name: "GPT 主节点" }),
+      profile("gpt-b", { name: "GPT 备用节点", kind: "gpt" }),
+      profile("banana-a", { name: "香蕉主节点", kind: "banana" }),
+      profile("legacy", { name: "旧节点", kind: undefined }),
+    ];
+    await seed({ profiles, activeId: "gpt-a" });
+    render(<SettingsDialog open onOpenChange={() => {}} />);
+    expect(screen.getByRole("tab", { name: "GPT生图节点" }).getAttribute("aria-selected")).toBe("true");
+    let panel = screen.getByRole("tabpanel");
+    expect(within(panel).getByRole("button", { name: /GPT 主节点/ })).toBeTruthy();
+    expect(within(panel).getByRole("button", { name: /GPT 备用节点/ })).toBeTruthy();
+    expect(within(panel).getByRole("button", { name: /旧节点/ })).toBeTruthy();
+    expect(within(panel).queryByRole("button", { name: /香蕉主节点/ })).toBeNull();
+    expect(within(panel).getByRole("button", { name: "添加 GPT 节点" })).toBeTruthy();
+    expect(within(panel).queryByRole("button", { name: "添加香蕉节点" })).toBeNull();
+    expect((within(panel).getByLabelText("名称") as HTMLInputElement).value).toBe("GPT 主节点");
+    await user.click(screen.getByRole("tab", { name: "香蕉生图节点" }));
+    panel = screen.getByRole("tabpanel");
+    expect(within(panel).getByRole("button", { name: /香蕉主节点/ })).toBeTruthy();
+    expect(within(panel).getByRole("button", { name: /旧节点/ })).toBeTruthy();
+    expect(within(panel).queryByRole("button", { name: /GPT 主节点/ })).toBeNull();
+    expect(within(panel).queryByRole("button", { name: /GPT 备用节点/ })).toBeNull();
+    expect(within(panel).getByRole("button", { name: "添加香蕉节点" })).toBeTruthy();
+    expect(within(panel).queryByRole("button", { name: "添加 GPT 节点" })).toBeNull();
+    expect((within(panel).getByLabelText("名称") as HTMLInputElement).value).toBe("香蕉主节点");
+    await user.click(screen.getByRole("tab", { name: "GPT生图节点" }));
+    panel = screen.getByRole("tabpanel");
+    expect(within(panel).queryByRole("button", { name: /香蕉主节点/ })).toBeNull();
+    expect((within(panel).getByLabelText("名称") as HTMLInputElement).value).toBe("GPT 主节点");
+  });
+
+  it("opens directly on the banana node tab when the active typed node is banana", async () => {
+    await seed({ profiles: [profile("gpt-a", { name: "GPT 主节点" }), profile("banana-a", { name: "香蕉主节点", kind: "banana" })], activeId: "banana-a" });
+    render(<SettingsDialog open onOpenChange={() => {}} />);
+    expect(screen.getByRole("tab", { name: "香蕉生图节点" }).getAttribute("aria-selected")).toBe("true");
+    const panel = screen.getByRole("tabpanel");
+    expect((within(panel).getByLabelText("名称") as HTMLInputElement).value).toBe("香蕉主节点");
+    expect(within(panel).queryByRole("button", { name: /GPT 主节点/ })).toBeNull();
   });
 
   it("closes through Modal on Escape", async () => {
@@ -163,7 +213,7 @@ describe("node form labels and drafts", () => {
     const user = userEvent.setup();
     await seed({ profiles: [] });
     render(<SettingsDialog open onOpenChange={() => {}} />);
-    expect(screen.getByText("尚未配置节点，点「添加 GPT 节点」或「添加香蕉节点」添加。")).toBeTruthy();
+    expect(screen.getByText("尚未配置 GPT生图节点，点「添加 GPT 节点」添加。")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "添加 GPT 节点" }));
     expect(screen.getByRole("button", { name: "复制 API Key" }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByRole("button", { name: "复制 系统访问令牌（可选）" }).hasAttribute("disabled")).toBe(true);
@@ -314,7 +364,7 @@ describe("[UI-33] saving and deleting node profiles", () => {
     await seed({ profiles: [] });
     const onOpenChange = vi.fn();
     render(<SettingsDialog open onOpenChange={onOpenChange} />);
-    expect(screen.getByText("尚未配置节点，点「添加 GPT 节点」或「添加香蕉节点」添加。")).toBeTruthy();
+    expect(screen.getByText("尚未配置 GPT生图节点，点「添加 GPT 节点」添加。")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "添加 GPT 节点" }));
     await user.type(screen.getByLabelText("名称"), "新节点");
     await user.type(screen.getByLabelText("Base URL"), "https://api.example.com/v1");
@@ -377,7 +427,11 @@ describe("[UI-33] saving and deleting node profiles", () => {
     const onOpenChange = vi.fn();
     render(<SettingsDialog open onOpenChange={onOpenChange} />);
     expect(screen.queryByRole("button", { name: "新建节点" })).toBeNull();
-    expect(screen.getByText("尚未配置节点，点「添加 GPT 节点」或「添加香蕉节点」添加。")).toBeTruthy();
+    expect(screen.getByText("尚未配置 GPT生图节点，点「添加 GPT 节点」添加。")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "添加香蕉节点" })).toBeNull();
+    await user.click(screen.getByRole("tab", { name: "香蕉生图节点" }));
+    expect(screen.getByText("尚未配置香蕉生图节点，点「添加香蕉节点」添加。")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "添加 GPT 节点" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "添加香蕉节点" }));
     expect(screen.getByText("新建香蕉节点（未保存）")).toBeTruthy();
     await user.type(screen.getByLabelText("名称"), "香蕉一号");

@@ -93,3 +93,30 @@ test("a GPT node without an animatable or SVG model only offers static output", 
   await expect(page.getByRole("option", { name: "SVG 矢量图" })).toHaveCount(0);
   await page.keyboard.press("Escape");
 });
+
+test("settings splits GPT and banana nodes into two horizontal tabs while legacy nodes appear in both", async ({ page }) => {
+  await seedApp(page, {
+    profiles: [...typedProfiles(), { id: "legacy-node", name: "旧节点", baseUrl: `${upstream.baseUrl}/v1`, apiKey: "sk-legacy", proxyUrl: "" }],
+    activeId: "gpt-node",
+  });
+  await page.getByRole("button", { name: "设置" }).click();
+  const dialog = page.getByRole("dialog", { name: "设置" });
+  const tabs = dialog.getByRole("tablist", { name: "设置分类" }).getByRole("tab");
+  await expect(tabs).toHaveText(["GPT生图节点", "香蕉生图节点", "提示词优化"]);
+  const tops = await tabs.evaluateAll((items) => items.map((item) => Math.round(item.getBoundingClientRect().top)));
+  expect(new Set(tops).size).toBe(1);
+  await expect(dialog.getByRole("tab", { name: "GPT生图节点" })).toHaveAttribute("aria-selected", "true");
+  await expect(dialog.getByRole("button", { name: /^GPT 节点/ })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "添加 GPT 节点" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /^香蕉节点/ })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "添加香蕉节点" })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: /^旧节点/ })).toBeVisible();
+  await dialog.getByRole("tab", { name: "香蕉生图节点" }).click();
+  await expect(dialog.getByRole("tab", { name: "香蕉生图节点" })).toHaveAttribute("aria-selected", "true");
+  await expect(dialog.getByRole("button", { name: /^香蕉节点/ })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "添加香蕉节点" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /^GPT 节点/ })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "添加 GPT 节点" })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: /^旧节点/ })).toBeVisible();
+  await expect(dialog.getByLabel("名称")).toHaveValue("香蕉节点");
+});
