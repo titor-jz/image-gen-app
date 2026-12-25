@@ -38,3 +38,11 @@
 - `npm run check`：77 文件 / 1385 测试通过，覆盖率、lint、typecheck、LOC total 20563 / 20572。
 - `npm run build` 成功；全量 Playwright 36/36 通过（E2E 覆盖 0 张禁用提示 → 2 张禁用提示 → 删到 1 张恢复并直达分层确认）。
 - 提交 `02377cd` 已推送。VPS Build `Hiiial5p6apcar4mZlK3K`，回滚 `n9QOaUmcmJx0NaUbZD8O8`（`714b568`）；Worker Version `09eef227-35ef-4a2e-997f-0687c3d7487f`、Build `vDOPQy2Baj1GmFHrrsF3t`（100%），回滚 `c727ce57-9154-4625-af56-6ea847296a5f`（`714b568`）。
+
+## 按原图推荐清晰度、默认原图直传与预计耗时验证结果（2026-12-25 22:12 CST）
+
+- 用户确认：上传参考图分层按参考图实际尺寸推荐 4K/2K/1K，可手动降档；香蕉模式参考图清晰度默认原图直传并在参考图条下方提示；手动选择持久化；分层确认显示动态预计耗时。
+- 实测依据：2026-12-24 真实上游 3 层 1K、auto 画幅的分层请求约 104.7 秒（从点击到全部 4 张约 125.8 秒）；2/4/5 层与 2K/4K 未实测。确认文案只在 3 层 1K 显示约 2 分钟实测参考；其余组合显示约 2–5 分钟并明确标注未实测、以上游实际为准。本轮未重新调用真实付费上游，自动测试与 E2E 均为 mock。
+- `npm run check`：77 文件 / 1391 测试通过，覆盖率、lint、typecheck、LOC total 20572 / 20572。
+- `npm run build` 成功；全量 Playwright 36/36 通过（E2E 覆盖香蕉模式默认原图直传与提示、2480×3508 推荐 4K、手动 2K 降档、动态预计耗时、最终 `imageSize=2K` 且上传字节为原图）。首轮、二轮曾分别偶发 v4 历史迁移和 mobile 布局 502，相关路径未在本轮改动；单独重跑及最终全量均通过。
+- 提交 `fbe8b6e` 已推送。VPS Build `DAMIx-LeHBpBzJS-1sSQV`，回滚 `Hiiial5p6apcar4mZlK3K`（`02377cd`）；Worker Version `b53f749e-1675-40bb-8865-1ab323d2edf3`、Build `CD56tXvw27HyyeQUzfXvZ`（100%），回滚 `09eef227-35ef-4a2e-997f-0687c3d7487f`（`02377cd`，Build `vDOPQy2Baj1GmFHrrsF3t`）。VPS 环境备份 `/root/image-gen.env.before-fbe8b6e`。
