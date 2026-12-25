@@ -312,7 +312,17 @@ test("uploaded reference can be layered with the chosen count and stays in the r
   });
   await page.locator('input[type="file"]').setInputFiles({ name: "原图.png", mimeType: "image/png", buffer: png });
   await expect(page.getByText("1 / 8 张参考")).toBeVisible();
-  await page.getByRole("button", { name: "参考图分层" }).click();
+  const generateButton = page.getByRole("button", { name: "生成", exact: true });
+  const column = page.locator('[data-slot="generate-column"]');
+  const repaintButton = column.getByRole("button", { name: "局部重绘参考图" });
+  const layerButton = column.getByRole("button", { name: "参考图分层" });
+  await expect(repaintButton).toBeVisible();
+  await expect(layerButton).toBeVisible();
+  const layerBox = await layerButton.boundingBox();
+  const generateBox = await generateButton.boundingBox();
+  expect(layerBox!.y).toBeLessThan(generateBox!.y);
+  expect(Math.abs(layerBox!.x - generateBox!.x)).toBeLessThan(60);
+  await layerButton.click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("选择参考图做分层")).toBeVisible();
   await dialog.getByRole("button", { name: "对参考图 1 分层" }).click();

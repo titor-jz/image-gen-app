@@ -6,7 +6,7 @@
 
 ## Steps
 
-- [x] 入口与选图：`ReferenceStrip` 增加可选 `onLayerReference`，在 `局部重绘…` 旁显示 `分层…`；`ReferenceRepaintPicker` 支持层模式，沿用选图/上传表单。
+- [x] 入口与选图：`ReferenceRepaintPicker` 支持层模式，沿用选图/上传表单。按后续用户截图，「局部重绘…」「分层…」原从参考图条临时移入右侧生成列：在「生成」按钮上方，橙描边 + 橙实心区分，`data-slot="generate-column"`，参考图条不再显示它们。
 - [x] 确认体验：提取共享 `LayerConfirm`，复用 2–5 层选择、默认设置层数、实际 `节点 · 模型` 文案、额外费用提示；确认后立即关闭，错误 toast 保留参考图。
 - [x] 引擎：新增 `ReferenceLayerInput` / `engine.layerReference`；抽出 `runLayer` 与 `referenceSource`，复用现有透明静图 banana 请求、sha256 和 `layerGroup`，不改结果卡分层调用。
 - [x] 测试：补 UI（入口、选图、确认、取消、关闭、错误、门控）、引擎（请求、分组、不改参考图、拒绝）和 E2E（上传 → 3 层 → 展开 → 请求校验 → 原图仍在）。

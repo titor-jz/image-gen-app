@@ -103,7 +103,17 @@ describe("ComposerPanel uploaded-reference layering", () => {
     (runtime.engine as unknown as { layerReference: typeof layerReference }).layerReference = layerReference;
     const user = userEvent.setup();
     render(<ComposerPanel runtime={runtime} />);
-    await user.click(screen.getByRole("button", { name: "参考图分层" }));
+    const generateButton = screen.getByRole("button", { name: "生成" });
+    const column = generateButton.closest('[data-slot="generate-column"]') as HTMLElement;
+    expect(column).toBeTruthy();
+    const repaintButton = within(column).getByRole("button", { name: "局部重绘参考图" });
+    const layerButton = within(column).getByRole("button", { name: "参考图分层" });
+    expect(repaintButton.compareDocumentPosition(generateButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(layerButton.compareDocumentPosition(generateButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(repaintButton.className).toContain("border-[color:var(--inst-accent)]");
+    expect(layerButton.className).toContain("bg-[color:var(--inst-accent)]");
+    expect(repaintButton.querySelector('[aria-hidden="true"]')?.textContent).toBe("🍌 ");
+    await user.click(layerButton);
     await user.click(screen.getByRole("button", { name: "对参考图 1 分层" }));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText("会把这张参考图交给香蕉模型（节点 A · nano-banana-3）拆成同画幅的独立图层，原图仍留在参考图条。会再次调用模型并产生额外费用，以你的渠道实际计费为准。")).toBeTruthy();

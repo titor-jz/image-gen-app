@@ -43,6 +43,9 @@ function toNodeRef(profile: ApiProfile) {
 function errorDescription(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+const REF_ACTION = "flex h-9 w-full items-center justify-center gap-1 rounded-md border text-[13px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+const REF_OUTLINE = REF_ACTION + " border-[color:var(--inst-accent)] bg-background text-[color:var(--inst-accent)] hover:bg-[color:var(--inst-accent-weak)]";
+const REF_FILLED = REF_ACTION + " border-[color:var(--inst-accent)] bg-[color:var(--inst-accent)] text-[color:var(--inst-on-accent)] hover:opacity-90";
 
 export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
   const prompt = useSettingsStore((s) => s.prompt);
@@ -433,9 +436,7 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
             <PromptEditor value={prompt} onChange={setPrompt} onSubmit={handleGenerate} references={editorReferences}
               onOptimize={() => void handleOptimize()} optimizeLoading={optimizeLoading} onPasteImage={handlePasteImage} />
             <ReferenceStrip references={references} primaryId={primaryRefId} refQuality={refQuality}
-              onRefQualityChange={setRefQuality} onAddFiles={handleAddFiles} onRemove={handleRemoveReference} onSetPrimary={setPrimaryRef}
-              onRepaintReference={canEditReference ? () => setReferencePicker("repaint") : undefined}
-              onLayerReference={canEditReference ? () => setReferencePicker("layer") : undefined} />
+              onRefQualityChange={setRefQuality} onAddFiles={handleAddFiles} onRemove={handleRemoveReference} onSetPrimary={setPrimaryRef} />
           </div>
           {/* ── 2 · 参数 ── */}
           <div className="min-w-0 border-t border-border/70 p-5 lg:border-t-0 lg:border-l">
@@ -450,13 +451,19 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
               promptEmpty={!prompt.trim()} onGenerate={handleGenerate} bananaSvgLayer={bananaSvgLayer} hideAction />
           </div>
           {/* ── 3 · 生成 ── */}
-          <div className="flex flex-col justify-between gap-4 border-t border-border/70 bg-[color:var(--inst-sunken)] p-5 lg:border-t-0 lg:border-l">
+          <div data-slot="generate-column" className="flex flex-col justify-between gap-4 border-t border-border/70 bg-[color:var(--inst-sunken)] p-5 lg:border-t-0 lg:border-l">
             <div>
               <div className="inst-label">本次</div>
               <div className="mt-1.5 inst-mono text-[15px] leading-relaxed text-foreground">{compareMode && mode !== "banana" ? "2 张（对比）" : `${mode === "banana" ? 1 : n} 张`}</div>
               <div className="mt-0.5 inst-mono text-[12px] text-muted-foreground">{summaryMeta}</div>
             </div>
             <div>
+              {canEditReference && references.length > 0 ? (
+                <div className="mb-2 flex flex-col gap-1.5">
+                  <button type="button" aria-label="局部重绘参考图" onClick={() => setReferencePicker("repaint")} className={REF_OUTLINE}><span aria-hidden="true">🍌 </span>局部重绘…</button>
+                  <button type="button" aria-label="参考图分层" onClick={() => setReferencePicker("layer")} className={REF_FILLED}><span aria-hidden="true">🍌 </span>分层…</button>
+                </div>
+              ) : null}
               <button type="button" onClick={handleGenerate} disabled={!prompt.trim()} className="btn-go">生成</button>
               <button type="button" onClick={() => setShowGuide((v) => !v)} aria-expanded={showGuide}
                 className="inst-label mt-2 flex h-8 w-full items-center justify-center transition-colors hover:text-foreground">{showGuide ? "收起须知" : "创作须知"}</button>
