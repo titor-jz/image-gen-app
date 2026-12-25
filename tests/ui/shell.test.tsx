@@ -15,6 +15,7 @@ import { restoreHistoryRecord } from "@/lib/client/history-restore";
 import * as runtimeModule from "@/lib/client/runtime";
 import type { BrowserRuntime } from "@/lib/client/runtime";
 import {
+  hydrateStores,
   resetStoresForTests,
   useConfigStore,
   useSettingsStore,
@@ -462,6 +463,7 @@ describe("[ENG-06] ComposerPanel generate", () => {
             { nodeId: "b", nodeName: "节点 B" },
           ],
         },
+        { modelId: "gpt-image-2-mini", name: "GPT Image 2 Mini", nodes: [{ nodeId: "b", nodeName: "节点 B" }] },
       ],
       catalogLoading: false,
     });
@@ -547,6 +549,27 @@ describe("[ENG-06] ComposerPanel generate", () => {
     await waitFor(() => expect(engine.generate).toHaveBeenCalledTimes(1));
     const call = (engine.generate as ReturnType<typeof vi.fn>).mock.calls[0][0] as { model: string; mode: string };
     expect(call).toMatchObject({ model: "gemini-nano-banana-3", mode: "banana" });
+  });
+
+  it("[ENG-06] resets unsupported GIF to static before generating on a GPT node", async () => {
+    const storage = createStorage(memoryStorage());
+    storage.writeProfiles([profile("a", { name: "GPT 节点" })]);
+    storage.writeActiveId("a");
+    await hydrateStores(storage);
+    useSettingsStore.getState().setOutputFormat("gif");
+    useConfigStore.setState({
+      catalog: [{ modelId: "gpt-image-2", name: "GPT Image 2", nodes: [{ nodeId: "a", nodeName: "GPT 节点" }] }],
+      catalogLoading: false,
+    });
+    useSettingsStore.setState({ prompt: "只支持静图的节点", compareMode: false });
+    const { runtime, engine } = makeRuntime();
+    render(<ComposerPanel runtime={runtime} />);
+    await waitFor(() => expect(useSettingsStore.getState().outputFormat).toBe("static"));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "模型" }).textContent).toContain("GPT Image 2"));
+    fireEvent.click(screen.getByRole("button", { name: "生成" }));
+    await waitFor(() => expect(engine.generate).toHaveBeenCalledTimes(1));
+    const call = (engine.generate as ReturnType<typeof vi.fn>).mock.calls[0][0] as { model: string; outputFormat: string };
+    expect(call).toMatchObject({ model: "gpt-image-2", outputFormat: "static" });
   });
 
   it("[ENG-06] clears a model from another node and refuses to generate when the active node has no models", async () => {
@@ -641,6 +664,22 @@ describe("[ENG-06] ComposerPanel generate", () => {
     expect(request.model).toBe("gpt-image-2");
     expect(request.node).toEqual({ id: "a", name: "节点 A", baseUrl: "https://a.example/v1", proxyUrl: "" });
     expect(request.nodeB).toBeUndefined();
+  });
+
+  it("[ENG-06] refuses comparison when B has no usable GPT model", async () => {
+    useConfigStore.setState({
+      profiles: [profile("a", { name: "GPT 节点" }), profile("b", { name: "没有 GPT 的节点" })],
+      activeId: "a",
+      catalog: [{ modelId: "gpt-image-2", name: "GPT Image 2", nodes: [{ nodeId: "a", nodeName: "GPT 节点" }] }],
+      catalogLoading: false,
+    });
+    useSettingsStore.setState({ prompt: "对比测试", model: "gpt-image-2", modelB: "gpt-image-2", mode: "standard", outputFormat: "static", compareMode: true, nodeBId: "b" });
+    const { runtime, engine } = makeRuntime();
+    render(<ComposerPanel runtime={runtime} />);
+    await waitFor(() => expect(useSettingsStore.getState().modelB).toBe(""));
+    fireEvent.click(screen.getByRole("button", { name: "生成" }));
+    expect(engine.generate).not.toHaveBeenCalled();
+    expect(toastMock.error).toHaveBeenCalledWith("对比模型不可用", { description: "请为对比线路 B 选择支持当前格式的 GPT 模型" });
   });
 
   it("toasts the optimize endpoint hint instead of invoking an endpoint", async () => {
@@ -759,12 +798,12 @@ describe("[UI/Status] StudioStatus", () => {
     useConfigStore.setState({
       profiles: [profile("a", { name: "节点 A" }), profile("b", { name: "节点 B" })],
       activeId: "a",
-      catalog: [{ modelId: "gpt-image-2", name: "GPT Image 2", nodes: [{ nodeId: "a", nodeName: "节点 A" }] }],
+      catalog: [{ modelId: "gpt-image-2.6-flare", name: "GPT Image 2.6 Flare", nodes: [{ nodeId: "a", nodeName: "节点 A" }] }],
       catalogLoading: false,
     });
     useSettingsStore.setState({
       prompt: "五个字符",
-      model: "gpt-image-2",
+      model: "gpt-image-2.6-flare",
       size: "16:9",
       quality: "2k",
       n: 4,
@@ -775,8 +814,8 @@ describe("[UI/Status] StudioStatus", () => {
     render(<StudioStatus />);
 
     const current = screen.getByLabelText("当前参数");
-    expect(current.textContent).toContain("标准模式");
-    expect(current.textContent).toContain("模型 gpt-image-2");
+    expect(current.textContent).toContain("GPT 模式");
+    expect(current.textContent).toContain("模型 gpt-image-2.6-flare");
     expect(current.textContent).toContain(SIZES.find((s) => s.value === "16:9")!.label);
     expect(current.textContent).toContain("2K");
     expect(current.textContent).toContain("GIF 动图");

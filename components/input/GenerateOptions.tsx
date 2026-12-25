@@ -5,7 +5,7 @@ import { RotateCcw, Server } from "lucide-react";
 import { SelectChip } from "@/components/controls/SelectChip";
 import type { ModelInfo } from "@/lib/client/catalog";
 import type { SizeTier } from "@/lib/client/capabilities";
-import { pickFallbackModel, requestSizeLabel, selectableModelsB, selectableModelsFor } from "@/lib/client/input-options";
+import { pickFallbackModel, requestSizeLabel, selectableModelsB, selectableModelsFor, selectableOutputFormats } from "@/lib/client/input-options";
 import type { ApiProfile, NodeSizeCapability } from "@/lib/client/storage";
 import {
   COUNTS,
@@ -64,30 +64,25 @@ function GenerateOptionsImpl({
   bananaSvgLayer = false,
   hideAction = false,
 }: GenerateOptionsProps): React.ReactElement {
-  const selectable = React.useMemo(
-    () => selectableModelsFor(models, mode, outputFormat),
-    [models, mode, outputFormat],
-  );
-  const selectableB = React.useMemo(
-    () => selectableModelsB(models, modelsB, isCrossNode, outputFormat),
-    [models, modelsB, isCrossNode, outputFormat],
-  );
+  const selectable = React.useMemo(() => selectableModelsFor(models, mode, outputFormat), [models, mode, outputFormat]);
+  const formats = React.useMemo(() => selectableOutputFormats(models, mode), [models, mode]);
+  const selectableB = React.useMemo(() => selectableModelsB(models, modelsB, isCrossNode, outputFormat), [models, modelsB, isCrossNode, outputFormat]);
   const countDisabled = compareMode;
   const loadingEmpty = modelsLoading && models.length === 0;
   const modelPlaceholder = loadingEmpty
     ? "模型加载中…"
-    : mode === "banana" && selectable.length === 0
-      ? "无 Gemini 图像模型"
+    : selectable.length === 0
+      ? (mode === "banana" ? "无 Gemini 图像模型" : "无可用 GPT 模型")
       : undefined;
 
-  // Only intervene when the current model is invalid for the active mode/format.
+  // Fix an unavailable format first; then reconcile the model exactly once.
   React.useEffect(() => {
-    if (loadingEmpty) return;
-    if (mode !== "banana" && outputFormat === "static") return;
+    if (modelsLoading) return;
+    if (!formats.includes(outputFormat)) { onOutputFormatChange("static"); return; }
     if (selectable.some((option) => option.id === model)) return;
     const fallback = pickFallbackModel(selectable, mode);
     if (fallback) onModelChange(fallback);
-  }, [loadingEmpty, mode, outputFormat, selectable, model, onModelChange]);
+  }, [modelsLoading, formats, outputFormat, onOutputFormatChange, selectable, model, mode, onModelChange]);
 
   function chooseMode(next: GenerateMode) {
     onModeChange(next);
@@ -104,6 +99,10 @@ function GenerateOptionsImpl({
     ? modelB
     : (bModelOptions[0]?.value ?? "");
   const bNodeValue = nodeBId || activeId;
+
+  React.useEffect(() => {
+    if (compareMode && mode !== "banana" && modelB !== bModelValue) onModelBChange(bModelValue);
+  }, [compareMode, mode, bModelValue, modelB, onModelBChange]);
 
   return (
     <div className="flex flex-col gap-3.5">
@@ -130,6 +129,7 @@ function GenerateOptionsImpl({
             );
           })}
         </div>
+        {mode !== "banana" && <span className="inst-label min-w-0 truncate text-muted-foreground">仅 GPT 图像模型</span>}
         {mode === "banana" && (
           <>
             <span className="inst-label min-w-0 truncate text-muted-foreground">仅 Gemini 图像模型</span>
@@ -246,7 +246,7 @@ function GenerateOptionsImpl({
             label="格式"
             value={outputFormat}
             onChange={onOutputFormatChange}
-            options={OUTPUT_FORMATS}
+            options={OUTPUT_FORMATS.filter((option) => formats.includes(option.value))}
           />
           {outputFormat === "gif" && (
             <span

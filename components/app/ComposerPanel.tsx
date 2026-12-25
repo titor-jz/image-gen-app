@@ -27,11 +27,7 @@ import { catalogForNode, reconcileSelectedModel, resolveNodeB } from "@/lib/clie
 import type { BrowserRuntime } from "@/lib/client/runtime";
 import { useConfigStore, useSettingsStore, useTaskStore } from "@/lib/client/state";
 import { capabilityKey, type ApiProfile } from "@/lib/client/storage";
-import {
-  bananaModelTier,
-  isBananaImageModel,
-  SIZES,
-} from "@/lib/core/rules";
+import { bananaModelTier, isBananaImageModel, isGptImageModel, SIZES, supportsOutputFormat } from "@/lib/core/rules";
 
 type ModelItem = GenerateOptionsProps["models"][number];
 
@@ -98,7 +94,7 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
 
   const activeProfile = useMemo(() => profiles.find((p) => p.id === activeId) ?? null, [profiles, activeId]);
   const activeCatalog = useMemo(() => catalogForNode(catalog, activeId), [catalog, activeId]);
-  const effectiveModel = reconcileSelectedModel(activeCatalog, model, catalogLoading, mode);
+  const effectiveModel = reconcileSelectedModel(activeCatalog, model, catalogLoading, mode, outputFormat);
 
   const models = useMemo<ModelItem[]>(
     () =>
@@ -224,7 +220,7 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
   const handleGenerate = useCallback(() => {
     const s = useSettingsStore.getState();
     const c = useConfigStore.getState();
-    const effective = reconcileSelectedModel(catalogForNode(c.catalog, c.activeId), s.model, c.catalogLoading, s.mode);
+    const effective = reconcileSelectedModel(catalogForNode(c.catalog, c.activeId), s.model, c.catalogLoading, s.mode, s.outputFormat);
     const node = c.profiles.find((p) => p.id === c.activeId) ?? null;
     if (!node) {
       toast.error("还没有配置生图节点", { description: "请先在「设置」里添加节点和 API Key" });
@@ -242,6 +238,8 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
     }
     const nodeBRaw = resolveNodeB(c.profiles, s.nodeBId, c.activeId);
     const compare = s.mode === "standard" && s.compareMode;
+    const modelB = compare ? s.modelB.trim() : "";
+    if (compare && (!modelB || !isGptImageModel(modelB) || !supportsOutputFormat(modelB, s.outputFormat))) { toast.error("对比模型不可用", { description: "请为对比线路 B 选择支持当前格式的 GPT 模型" }); return; }
     const primary =
       s.references.length >= 2 && s.primaryRefId
         ? s.references.find((r) => r.id === s.primaryRefId) ?? null
@@ -250,7 +248,7 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
       mode: s.mode,
       prompt: s.prompt,
       model: effective,
-      modelB: compare ? s.modelB.trim() : undefined,
+      modelB: compare ? modelB : undefined,
       node: toNodeRef(node),
       nodeB: compare && nodeBRaw ? toNodeRef(nodeBRaw) : undefined,
       size: s.size,
@@ -315,7 +313,7 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
     }
     const controller = optimizeControllerRef.current;
     if (!controller) return;
-    const effective = reconcileSelectedModel(catalogForNode(cfg.catalog, cfg.activeId), s.model, cfg.catalogLoading, s.mode);
+    const effective = reconcileSelectedModel(catalogForNode(cfg.catalog, cfg.activeId), s.model, cfg.catalogLoading, s.mode, s.outputFormat);
     setOptimizeLoading(true);
     try {
       await controller.optimize({

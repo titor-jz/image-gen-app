@@ -1,7 +1,7 @@
 "use client";
 
 import { classifyErrorCode, suggestPromptFixes } from "@/lib/core/errors";
-import { MAX_PROMPT_CHARS, SIZES } from "@/lib/core/rules";
+import { MAX_PROMPT_CHARS, OUTPUT_FORMATS, SIZES, modeLabel } from "@/lib/core/rules";
 import { catalogForNode, reconcileSelectedModel } from "@/lib/client/routing";
 import { useConfigStore, useSettingsStore, useTaskStore } from "@/lib/client/state";
 
@@ -24,13 +24,13 @@ export function StudioStatus() {
   const error = useTaskStore((s) => s.error);
   const errorCode = useTaskStore((s) => s.errorCode);
 
-  const effectiveModel = reconcileSelectedModel(catalogForNode(catalog, activeId), selectedModel, catalogLoading, mode);
+  const effectiveModel = reconcileSelectedModel(catalogForNode(catalog, activeId), selectedModel, catalogLoading, mode, outputFormat);
   const activeProfile = profiles.find((p) => p.id === activeId) ?? null;
   const nodeName = activeProfile ? (activeProfile.name.trim() || "未命名节点") : "未配置";
 
   const sizeLabel = SIZES.find((s) => s.value === size)?.label ?? size;
   const qualityLabel = mode === "banana" && bananaSvgLayer ? "1K" : quality.toUpperCase();
-  const formatLabel = outputFormat === "gif" ? "GIF 动图" : "静图";
+  const formatLabel = OUTPUT_FORMATS.find((item) => item.value === outputFormat)?.label ?? "静图";
   const countLabel = mode === "banana" ? "1 张" : compareMode ? "对比 · 每模型 1 张" : `${n} 张`;
   const errorOrigin = error ? classifyErrorCode(errorCode) : null;
   const promptFix = error ? suggestPromptFixes(error) : null;
@@ -42,7 +42,7 @@ export function StudioStatus() {
           aria-label="当前参数"
           className="inst-state animate-fade-up [animation-delay:60ms]"
         >
-          <span>{mode === "banana" ? "香蕉模式" : "标准模式"}</span>
+          <span>{modeLabel(mode)}</span>
           <span className="sep" aria-hidden="true" />
           <span>
             模型 <b>{effectiveModel || "未选择"}</b>

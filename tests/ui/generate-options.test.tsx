@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { useState } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GenerateOptions, type GenerateOptionsProps } from "@/components/input/GenerateOptions";
 import type { ModelInfo } from "@/lib/client/catalog";
@@ -182,6 +182,31 @@ describe("GenerateOptions format and model", () => {
     expect(screen.queryByRole("combobox", { name: "格式" })).toBeNull();
   });
 
+  it("offers only GPT models in GPT mode and only formats at least one GPT model supports", () => {
+    render(<GenerateOptions {...baseProps({ models: [model("gpt-image-2", "GPT Image 2"), model("nano-banana-3", "Nano Banana 3")] })} />);
+    fireEvent.click(screen.getByRole("combobox", { name: "模型" }));
+    expect(within(screen.getByRole("listbox", { name: "模型" })).getAllByRole("option").map((item) => item.textContent)).toEqual(["GPT Image 2"]);
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "模型" }), { key: "Escape" });
+    fireEvent.click(screen.getByRole("combobox", { name: "格式" }));
+    expect(within(screen.getByRole("listbox", { name: "格式" })).getAllByRole("option").map((item) => item.textContent)).toEqual(["静图"]);
+  });
+
+  it("adds GIF and SVG formats only when GPT models support them", () => {
+    render(<GenerateOptions {...baseProps({ models: [model("gpt-image-2"), model("gpt-image-2.6-flare")] })} />);
+    fireEvent.click(screen.getByRole("combobox", { name: "格式" }));
+    expect(within(screen.getByRole("listbox", { name: "格式" })).getAllByRole("option").map((item) => item.textContent)).toEqual(["静图", "GIF 动图", "SVG 矢量图"]);
+  });
+
+  it("resets an unsupported GIF/SVG selection to static", () => {
+    const gif = baseProps({ models: [model("gpt-image-2")], outputFormat: "gif", model: "gpt-image-2" });
+    const view = render(<GenerateOptions {...gif} />);
+    expect(gif.onOutputFormatChange).toHaveBeenCalledWith("static");
+    view.unmount();
+    const svg = baseProps({ models: [model("gpt-image-2")], outputFormat: "svg", model: "gpt-image-2" });
+    render(<GenerateOptions {...svg} />);
+    expect(svg.onOutputFormatChange).toHaveBeenCalledWith("static");
+  });
+
   it("shows the loading placeholder and never switches model while loading", () => {
     const props = baseProps({ models: [], modelsLoading: true });
     render(<GenerateOptions {...props} />);
@@ -266,6 +291,17 @@ describe("GenerateOptions compare and summary", () => {
     fireEvent.click(bRoute);
     fireEvent.click(screen.getByRole("option", { name: "同当前节点" }));
     expect(props.onNodeBIdChange).toHaveBeenCalledWith("");
+  });
+
+  it("only lists GPT models for B and writes the derived B model back", async () => {
+    const props = baseProps({
+      compareMode: true, modelsB: [model("b-model", "B 模型"), model("gpt-image-2.6-flare", "GPT-Image 2.6 Flare")], isCrossNode: true,
+      nodeBProfile: NODE_B, profiles: PROFILES, activeId: "active", modelB: "",
+    });
+    render(<GenerateOptions {...props} />);
+    await waitFor(() => expect(props.onModelBChange).toHaveBeenCalledWith("gpt-image-2.6-flare"));
+    fireEvent.click(screen.getByRole("combobox", { name: "B 模型" }));
+    expect(within(screen.getByRole("listbox", { name: "B 模型" })).getAllByRole("option").map((item) => item.textContent)).toEqual(["GPT-Image 2.6 Flare"]);
   });
 
   it("shows the summary column and the generate button state", () => {

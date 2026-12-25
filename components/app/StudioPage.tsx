@@ -47,6 +47,7 @@ function Workspace({ runtime }: { runtime: BrowserRuntime }) {
   const catalogLoading = useConfigStore((s) => s.catalogLoading);
   const selectedModel = useSettingsStore((s) => s.model);
   const mode = useSettingsStore((s) => s.mode);
+  const outputFormat = useSettingsStore((s) => s.outputFormat);
 
   // ?prompt= 预填（分享链接 / 自测用）；已有草稿时不覆盖。
   useEffect(() => {
@@ -58,9 +59,9 @@ function Workspace({ runtime }: { runtime: BrowserRuntime }) {
 
   // 目录刷新 / 模式切换后把不可用的模型选择纠正回首选。
   useEffect(() => {
-    const next = reconcileSelectedModel(catalogForNode(catalog, activeId), selectedModel, catalogLoading, mode);
+    const next = reconcileSelectedModel(catalogForNode(catalog, activeId), selectedModel, catalogLoading, mode, outputFormat);
     if (next !== selectedModel) useSettingsStore.getState().setModel(next);
-  }, [catalog, activeId, catalogLoading, selectedModel, mode]);
+  }, [catalog, activeId, catalogLoading, selectedModel, mode, outputFormat]);
 
   const handleSelectRecord = useCallback(
     (record: HistoryRecordV5, images: Record<string, Blob>) => {

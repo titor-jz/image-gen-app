@@ -66,6 +66,7 @@ export function StudioOverlays({
   const references = useSettingsStore((s) => s.references);
   const settingsModel = useSettingsStore((s) => s.model);
   const settingsMode = useSettingsStore((s) => s.mode);
+  const settingsOutputFormat = useSettingsStore((s) => s.outputFormat);
 
   const appMode = useIsCapacitor();
   const migration = useMigrationState();
@@ -87,8 +88,8 @@ export function StudioOverlays({
     [results, recolorResultId],
   );
   const effectiveModel = useMemo(
-    () => reconcileSelectedModel(catalogForNode(catalog, activeId), settingsModel, catalogLoading, settingsMode),
-    [catalog, activeId, settingsModel, catalogLoading, settingsMode],
+    () => reconcileSelectedModel(catalogForNode(catalog, activeId), settingsModel, catalogLoading, settingsMode, settingsOutputFormat),
+    [catalog, activeId, settingsModel, catalogLoading, settingsMode, settingsOutputFormat],
   );
   const viewerResult = useMemo(
     () => (viewerId ? results.find((r) => r.id === viewerId) ?? null : null),
