@@ -11,6 +11,7 @@ export type SeedProfile = {
   accessToken?: string;
   customModels?: string[];
   optimizeModel?: string;
+  kind?: "gpt" | "banana";
 };
 
 export type SeedSettings = {

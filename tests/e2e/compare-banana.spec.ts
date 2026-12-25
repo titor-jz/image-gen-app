@@ -345,9 +345,12 @@ test("banana 4K upscale sends fixed prompt and records a banana history entry", 
   const card = page.locator("[data-result-id]").first();
   const requestCount = () => upstream.requests.filter((r) => r.url.includes("gemini-nano-banana-3:generateContent")).length;
   await card.getByRole("button", { name: "图片操作" }).click();
+  await expect(page.getByRole("note")).toHaveText("以下图片编辑会调用所选香蕉模型并产生额外费用，以你的渠道实际计费为准；下载和移除图片不收费。");
+  await expect(page.getByText("重新生成 · 调用香蕉模型，额外计费")).toBeVisible();
   await page.getByRole("button", { name: /^4K 重绘/ }).click();
   await expect(page.getByRole("button", { name: "确认 4K 重绘" })).toBeVisible();
-  await expect(page.getByText(/大约花费 6 积分/)).toBeVisible();
+  await expect(page.getByText("会再次调用香蕉模型（测试节点 · gemini-nano-banana-3）并产生额外费用，以你的渠道实际计费为准。4K 重绘会重新生成一张图，无法撤销。")).toBeVisible();
+  await expect(page.getByText(/6 积分/)).toHaveCount(0);
   expect(requestCount()).toBe(1);
   await page.getByRole("button", { name: "取消" }).click();
   expect(requestCount()).toBe(1);
@@ -391,6 +394,7 @@ test("gpt-image result opens banana edits and 4K uses the explicitly selected ba
   await expect(card).toContainText("gpt-image-2");
   await card.getByRole("button", { name: "图片操作" }).click();
   const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("note")).toHaveText("以下图片编辑会调用所选香蕉模型并产生额外费用，以你的渠道实际计费为准；下载和移除图片不收费。");
   for (const name of [/局部重绘…/, /指定色值换色…/, /对这张图分层…/, /^4K 重绘/]) {
     await expect(dialog.getByRole("button", { name })).toBeVisible();
   }
@@ -400,6 +404,7 @@ test("gpt-image result opens banana edits and 4K uses the explicitly selected ba
   ]);
   await picker.selectOption({ label: "香蕉节点 · gemini-nano-banana-3" });
   await dialog.getByRole("button", { name: /^4K 重绘/ }).click();
+  await expect(dialog.getByText("会再次调用香蕉模型（香蕉节点 · gemini-nano-banana-3）并产生额外费用，以你的渠道实际计费为准。4K 重绘会重新生成一张图，无法撤销。")).toBeVisible();
   await expect(dialog.getByRole("combobox", { name: "用于编辑的香蕉模型" }).locator("option:checked")).toHaveText("香蕉节点 · gemini-nano-banana-3");
   await dialog.getByRole("button", { name: "确认 4K 重绘" }).click();
   await expect(page.locator("[data-result-id]")).toHaveCount(2, { timeout: 20_000 });
