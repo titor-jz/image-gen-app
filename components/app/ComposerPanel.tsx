@@ -23,7 +23,7 @@ import {
   type OptimizeToast,
 } from "@/lib/client/optimize";
 import { REMOVAL_TOASTS, rewritePromptAfterRemoval } from "@/lib/client/reference-input";
-import { reconcileSelectedModel, resolveNodeB } from "@/lib/client/routing";
+import { catalogForNode, reconcileSelectedModel, resolveNodeB } from "@/lib/client/routing";
 import type { BrowserRuntime } from "@/lib/client/runtime";
 import { useConfigStore, useSettingsStore, useTaskStore } from "@/lib/client/state";
 import { capabilityKey, type ApiProfile } from "@/lib/client/storage";
@@ -96,38 +96,30 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
 
   const tasks = useTaskStore((s) => s.tasks);
 
-  const activeProfile = useMemo(
-    () => profiles.find((p) => p.id === activeId) ?? null,
-    [profiles, activeId],
-  );
-  const effectiveModel = reconcileSelectedModel(catalog, model, catalogLoading, mode);
+  const activeProfile = useMemo(() => profiles.find((p) => p.id === activeId) ?? null, [profiles, activeId]);
+  const activeCatalog = useMemo(() => catalogForNode(catalog, activeId), [catalog, activeId]);
+  const effectiveModel = reconcileSelectedModel(activeCatalog, model, catalogLoading, mode);
 
   const models = useMemo<ModelItem[]>(
     () =>
-      catalog.map((entry) => ({
+      activeCatalog.map((entry) => ({
         id: entry.modelId,
         name: entry.name,
         supportedSizes: SIZES.map((s) => s.value),
       })),
-    [catalog],
+    [activeCatalog],
   );
 
   const nodeBProfile = resolveNodeB(profiles, nodeBId, activeId);
   const isCrossNode = Boolean(nodeBProfile && nodeBProfile.id !== activeProfile?.id);
   const modelsB = useMemo<ModelItem[]>(() => {
     if (!isCrossNode || !nodeBProfile) return models;
-    const ids = new Set(
-      catalog
-        .filter((entry) => entry.nodes.some((node) => node.nodeId === nodeBProfile.id))
-        .map((entry) => entry.modelId),
-    );
-    return models.filter((m) => ids.has(m.id));
+    return catalogForNode(catalog, nodeBProfile.id).map((entry) => ({
+      id: entry.modelId, name: entry.name, supportedSizes: SIZES.map((s) => s.value),
+    }));
   }, [isCrossNode, nodeBProfile, models, catalog]);
 
-  const hasBananaModels = useMemo(
-    () => catalog.some((entry) => isBananaImageModel(entry.modelId)),
-    [catalog],
-  );
+  const hasBananaModels = useMemo(() => activeCatalog.some((entry) => isBananaImageModel(entry.modelId)), [activeCatalog]);
   const bananaTier = bananaModelTier(effectiveModel);
 
   const [sizeCapability, setSizeCapability] = useState<ReturnType<typeof readSizeCapabilities>>({});
@@ -232,10 +224,14 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
   const handleGenerate = useCallback(() => {
     const s = useSettingsStore.getState();
     const c = useConfigStore.getState();
-    const effective = reconcileSelectedModel(c.catalog, s.model, c.catalogLoading, s.mode);
+    const effective = reconcileSelectedModel(catalogForNode(c.catalog, c.activeId), s.model, c.catalogLoading, s.mode);
     const node = c.profiles.find((p) => p.id === c.activeId) ?? null;
     if (!node) {
       toast.error("还没有配置生图节点", { description: "请先在「设置」里添加节点和 API Key" });
+      return;
+    }
+    if (!effective) {
+      toast.error("当前节点没有可用模型", { description: "请检查节点配置或刷新模型列表后重试" });
       return;
     }
     if (s.mode === "banana" && !isBananaImageModel(effective)) {
@@ -319,7 +315,7 @@ export function ComposerPanel({ runtime }: { runtime: BrowserRuntime }) {
     }
     const controller = optimizeControllerRef.current;
     if (!controller) return;
-    const effective = reconcileSelectedModel(cfg.catalog, s.model, cfg.catalogLoading, s.mode);
+    const effective = reconcileSelectedModel(catalogForNode(cfg.catalog, cfg.activeId), s.model, cfg.catalogLoading, s.mode);
     setOptimizeLoading(true);
     try {
       await controller.optimize({

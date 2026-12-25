@@ -512,6 +512,63 @@ describe("[ENG-06] ComposerPanel generate", () => {
     });
   });
 
+  it("[ENG-06] model list only shows the active node and node switch drops the old node model", async () => {
+    useConfigStore.setState({
+      profiles: [profile("a", { name: "GPT 节点" }), profile("b", { name: "Gemini 节点" })],
+      activeId: "a",
+      catalog: [
+        { modelId: "gpt-image-2", name: "GPT Image 2", nodes: [{ nodeId: "a", nodeName: "GPT 节点" }] },
+        { modelId: "gemini-nano-banana-3", name: "Nano Banana 3", nodes: [{ nodeId: "b", nodeName: "Gemini 节点" }] },
+        { modelId: "gemini-2.5-flash-image", name: "Gemini 2.5 Flash Image", nodes: [{ nodeId: "b", nodeName: "Gemini 节点" }] },
+      ],
+      catalogLoading: false,
+    });
+    useSettingsStore.setState({ prompt: "跨节点模型测试", model: "gpt-image-2", mode: "standard", outputFormat: "static", compareMode: false });
+    const { runtime, engine } = makeRuntime();
+    render(<ComposerPanel runtime={runtime} />);
+    let modelTrigger = screen.getByRole("combobox", { name: "模型" });
+    expect(modelTrigger.textContent).toContain("GPT Image 2");
+    fireEvent.click(modelTrigger);
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["GPT Image 2"]);
+    fireEvent.keyDown(modelTrigger, { key: "Escape" });
+
+    act(() => { useConfigStore.setState({ activeId: "b" }); });
+    expect(useConfigStore.getState().activeId).toBe("b");
+    modelTrigger = screen.getByRole("combobox", { name: "模型" });
+    expect(modelTrigger.textContent).toContain("Nano Banana 3");
+    expect(modelTrigger.textContent).not.toContain("GPT Image 2");
+    fireEvent.click(modelTrigger);
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Nano Banana 3",
+      "Gemini 2.5 Flash Image",
+    ]);
+    fireEvent.keyDown(modelTrigger, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "生成" }));
+    await waitFor(() => expect(engine.generate).toHaveBeenCalledTimes(1));
+    const call = (engine.generate as ReturnType<typeof vi.fn>).mock.calls[0][0] as { model: string; mode: string };
+    expect(call).toMatchObject({ model: "gemini-nano-banana-3", mode: "standard" });
+  });
+
+  it("[ENG-06] clears a model from another node and refuses to generate when the active node has no models", async () => {
+    useConfigStore.setState({
+      profiles: [profile("a", { name: "GPT 节点" }), profile("b", { name: "失败的节点" })],
+      activeId: "a",
+      catalog: [{ modelId: "gpt-image-2", name: "GPT Image 2", nodes: [{ nodeId: "a", nodeName: "GPT 节点" }] }],
+      catalogLoading: false,
+    });
+    useSettingsStore.setState({ prompt: "没有模型的节点", model: "gpt-image-2", mode: "standard", outputFormat: "static", compareMode: false });
+    const { runtime, engine } = makeRuntime();
+    render(<><ComposerPanel runtime={runtime} /><StudioStatus /></>);
+    expect(screen.getByRole("combobox", { name: "模型" }).textContent).toContain("GPT Image 2");
+    act(() => { useConfigStore.setState({ activeId: "b" }); });
+    expect(screen.getByRole("combobox", { name: "模型" }).textContent).not.toContain("GPT Image 2");
+    expect(screen.getByLabelText("当前参数").textContent).toContain("模型 未选择");
+    expect(screen.getByLabelText("当前参数").textContent).not.toContain("GPT Image 2");
+    fireEvent.click(screen.getByRole("button", { name: "生成" }));
+    expect(engine.generate).not.toHaveBeenCalled();
+    expect(toastMock.error).toHaveBeenCalledWith("当前节点没有可用模型", { description: "请检查节点配置或刷新模型列表后重试" });
+  });
+
   it("accepts reference image drops on the prompt editor and the reference strip without double-adding", async () => {
     const addReferences = vi.fn(async () => ({ errors: [] as string[] }));
     useSettingsStore.setState({
@@ -550,22 +607,19 @@ describe("[ENG-06] ComposerPanel generate", () => {
     ).toBe(true);
   });
 
-  it("uses only the active node instead of routing to another node that lists the selected model", async () => {
+  it("uses only the active node and switches to its model instead of keeping the selected model from another node", async () => {
     useConfigStore.setState({
       profiles: [profile("a", { name: "节点 A" }), profile("b", { name: "节点 B" })],
       activeId: "a",
       catalog: [
-        {
-          modelId: "gpt-image-2",
-          name: "GPT Image 2",
-          nodes: [{ nodeId: "b", nodeName: "节点 B" }],
-        },
+        { modelId: "gpt-image-2", name: "GPT Image 2", nodes: [{ nodeId: "a", nodeName: "节点 A" }, { nodeId: "b", nodeName: "节点 B" }] },
+        { modelId: "gemini-nano-banana-3", name: "Nano Banana 3", nodes: [{ nodeId: "b", nodeName: "节点 B" }] },
       ],
       catalogLoading: false,
     });
     useSettingsStore.setState({
       prompt: "画一只猫",
-      model: "gpt-image-2",
+      model: "gemini-nano-banana-3",
       mode: "standard",
       compareMode: false,
       nodeBId: "",
@@ -574,20 +628,18 @@ describe("[ENG-06] ComposerPanel generate", () => {
     });
     const { runtime, engine } = makeRuntime();
     render(<ComposerPanel runtime={runtime} />);
+    expect(screen.getByRole("combobox", { name: "模型" }).textContent).toContain("GPT Image 2");
 
     expect(screen.queryByText(/没有这个模型，本次将使用/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "生成" }));
     await waitFor(() => expect(engine.generate).toHaveBeenCalledTimes(1));
     const request = (engine.generate as ReturnType<typeof vi.fn>).mock.calls[0][0] as {
+      model: string;
       node: { id: string; name: string; baseUrl: string; proxyUrl: string };
       nodeB?: unknown;
     };
-    expect(request.node).toEqual({
-      id: "a",
-      name: "节点 A",
-      baseUrl: "https://a.example/v1",
-      proxyUrl: "",
-    });
+    expect(request.model).toBe("gpt-image-2");
+    expect(request.node).toEqual({ id: "a", name: "节点 A", baseUrl: "https://a.example/v1", proxyUrl: "" });
     expect(request.nodeB).toBeUndefined();
   });
 
@@ -707,7 +759,7 @@ describe("[UI/Status] StudioStatus", () => {
     useConfigStore.setState({
       profiles: [profile("a", { name: "节点 A" }), profile("b", { name: "节点 B" })],
       activeId: "a",
-      catalog: [{ modelId: "gpt-image-2", name: "GPT Image 2", nodes: [{ nodeId: "b", nodeName: "节点 B" }] }],
+      catalog: [{ modelId: "gpt-image-2", name: "GPT Image 2", nodes: [{ nodeId: "a", nodeName: "节点 A" }] }],
       catalogLoading: false,
     });
     useSettingsStore.setState({

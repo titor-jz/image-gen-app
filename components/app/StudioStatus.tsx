@@ -2,7 +2,7 @@
 
 import { classifyErrorCode, suggestPromptFixes } from "@/lib/core/errors";
 import { MAX_PROMPT_CHARS, SIZES } from "@/lib/core/rules";
-import { reconcileSelectedModel } from "@/lib/client/routing";
+import { catalogForNode, reconcileSelectedModel } from "@/lib/client/routing";
 import { useConfigStore, useSettingsStore, useTaskStore } from "@/lib/client/state";
 
 export function StudioStatus() {
@@ -24,7 +24,7 @@ export function StudioStatus() {
   const error = useTaskStore((s) => s.error);
   const errorCode = useTaskStore((s) => s.errorCode);
 
-  const effectiveModel = reconcileSelectedModel(catalog, selectedModel, catalogLoading, mode);
+  const effectiveModel = reconcileSelectedModel(catalogForNode(catalog, activeId), selectedModel, catalogLoading, mode);
   const activeProfile = profiles.find((p) => p.id === activeId) ?? null;
   const nodeName = activeProfile ? (activeProfile.name.trim() || "未命名节点") : "未配置";
 
@@ -45,7 +45,7 @@ export function StudioStatus() {
           <span>{mode === "banana" ? "香蕉模式" : "标准模式"}</span>
           <span className="sep" aria-hidden="true" />
           <span>
-            模型 <b>{effectiveModel}</b>
+            模型 <b>{effectiveModel || "未选择"}</b>
           </span>
           <span className="sep" aria-hidden="true" />
           <span>{sizeLabel}</span>

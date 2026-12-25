@@ -4,7 +4,7 @@ import { useCallback, useEffect } from "react";
 import { toast } from "sonner";
 import type { HistoryRecordV5 } from "@/lib/client/db";
 import { restoreHistoryRecord } from "@/lib/client/history-restore";
-import { reconcileSelectedModel } from "@/lib/client/routing";
+import { catalogForNode, reconcileSelectedModel } from "@/lib/client/routing";
 import type { BrowserRuntime } from "@/lib/client/runtime";
 import { useConfigStore, useSettingsStore } from "@/lib/client/state";
 import { MAX_PROMPT_CHARS } from "@/lib/core/rules";
@@ -43,6 +43,7 @@ export function StudioPage() {
 
 function Workspace({ runtime }: { runtime: BrowserRuntime }) {
   const catalog = useConfigStore((s) => s.catalog);
+  const activeId = useConfigStore((s) => s.activeId);
   const catalogLoading = useConfigStore((s) => s.catalogLoading);
   const selectedModel = useSettingsStore((s) => s.model);
   const mode = useSettingsStore((s) => s.mode);
@@ -57,9 +58,9 @@ function Workspace({ runtime }: { runtime: BrowserRuntime }) {
 
   // 目录刷新 / 模式切换后把不可用的模型选择纠正回首选。
   useEffect(() => {
-    const next = reconcileSelectedModel(catalog, selectedModel, catalogLoading, mode);
+    const next = reconcileSelectedModel(catalogForNode(catalog, activeId), selectedModel, catalogLoading, mode);
     if (next !== selectedModel) useSettingsStore.getState().setModel(next);
-  }, [catalog, catalogLoading, selectedModel, mode]);
+  }, [catalog, activeId, catalogLoading, selectedModel, mode]);
 
   const handleSelectRecord = useCallback(
     (record: HistoryRecordV5, images: Record<string, Blob>) => {

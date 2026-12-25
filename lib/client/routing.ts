@@ -2,6 +2,19 @@ import type { ApiProfile } from "@/lib/client/storage";
 import type { ModelCatalogEntry } from "@/lib/client/catalog";
 import { bananaModelTier } from "@/lib/core/rules";
 
+/**
+ * Models reported by this node only; never fall back to another node's catalog.
+ * A catalog with no node associations is the deliberate all-failed fallback and
+ * stays available as a generic default, as it was before node-scoped filtering.
+ */
+export function catalogForNode(catalog: ModelCatalogEntry[], nodeId: string | null | undefined): ModelCatalogEntry[] {
+  const id = nodeId?.trim();
+  if (!id) return [];
+  const scoped = catalog.filter((entry) => entry.nodes.some((node) => node.nodeId === id));
+  if (scoped.length > 0) return scoped;
+  return catalog.length > 0 && catalog.every((entry) => entry.nodes.length === 0) ? catalog : [];
+}
+
 /** Resolve the optional node-B override used by compare mode. */
 export function resolveNodeB(
   profiles: ApiProfile[],
@@ -24,7 +37,8 @@ export function reconcileSelectedModel(
   loading: boolean,
   mode: "standard" | "banana",
 ): string {
-  if (loading || catalog.length === 0) return selected;
+  if (loading) return selected;
+  if (catalog.length === 0) return "";
   if (catalog.some((entry) => entry.modelId === selected)) return selected;
   if (mode === "banana") {
     const full = catalog.find((entry) => bananaModelTier(entry.modelId) === "full");
