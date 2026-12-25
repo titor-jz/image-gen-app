@@ -14,7 +14,8 @@ import {
 import type { BananaEditTarget } from "@/lib/core/banana-edit-target";
 import type { ErrorCode } from "@/lib/core/errors";
 import type { AspectRatio, GenerateMode, OutputFormat, Quality } from "@/lib/core/rules";
-import { modeForNodeKind, nodeKindForMode } from "@/lib/core/rules";
+import { modeForNodeKind } from "@/lib/core/rules";
+import { profileMatchesMode } from "@/lib/client/routing";
 import type { GenerateResult } from "@/lib/types";
 
 export type ReferenceItem = {
@@ -440,8 +441,7 @@ export const useSettingsStore = create<SettingsState>()(subscribeWithSelector((s
     if (!persistSetting({ mode }, throwOnError)) return;
     set(mode === "banana" ? { mode, compareMode: false } : { mode });
     const cfg = useConfigStore.getState();
-    const active = cfg.profiles.find((profile) => profile.id === cfg.activeId);
-    if (active?.kind && active.kind !== nodeKindForMode(mode)) cfg.setActiveId("");
+    if (!cfg.profiles.some((profile) => profile.id === cfg.activeId && profileMatchesMode(profile, mode))) cfg.setActiveId(cfg.profiles.find((profile) => profileMatchesMode(profile, mode))?.id ?? "");
   },
   setBananaTransparent: (value) => set({ bananaTransparent: value }),
   setBananaSvgLayer: (value) => set({ bananaSvgLayer: value }),

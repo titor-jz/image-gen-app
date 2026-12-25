@@ -13,7 +13,7 @@
 ## 全局约束
 
 - **改显示名，不改协议值**：`GenerateMode` 仍是 `"standard" | "banana"`；历史/API/IndexedDB schema 不改。用户可见的是「GPT 模式」与「香蕉模式」。
-- **不自动路由**：切换模式不能自动选另一个节点；选节点、选模型、B 线路都必须显式。带类型节点与模式错配时不能生成。
+- **显式切模式时自动选兼容节点（2026-12-25 用户追加）**：切换模式若当前节点不兼容，按 `profiles` 配置顺序自动选第一个 `profileMatchesMode` 为 true 的节点（旧未分类也算兼容）；没有兼容节点才清空。节点切换、模型选择、B 线路仍显式。带类型节点与模式错配（例如外部残留状态）仍不能生成。
 - **两端都拦**：界面不显示的错误模型/格式，服务端也要用 `REQ_BAD_FORMAT` 拒绝；不新增错误 code。
 - **旧数据可读**：旧 profile 没有 `kind` 显示为未分类，仍暂时兼容两种模式；历史记录不迁移、不删除。
 - **不改价格**：不写死「约 6 积分」，只写「产生额外费用，以你的渠道实际计费为准」。
@@ -130,11 +130,11 @@
 - [ ] **Step 1: 写失败测试（类型/存储/状态）**
   - `tests/client/storage.test.ts`：写入含 `kind: "gpt"`/`"banana"` 的 profiles 后读回保留 kind；直接写入不含 kind 的旧 JSON 仍可读且 kind 为 undefined；未知 kind 不应通过 schema（若沿用 Zod 拒绝则用现有 storage error 断言方式）。
   - `tests/client/routing.test.ts`：`profileMatchesMode` 对 typed GPT/香蕉与 untyped 的 true/false 组合；`resolveActiveProfileForMode` 不兼容返回 null；`catalogForActiveMode` 不兼容时 `[]`、untyped 仍返回节点模型。
-  - `tests/client/state.test.ts`：hydrated store 中 `mode="banana"` 时 `setActiveId("gpt-node")` → activeId 为 gpt-node 且 mode 变为 `"standard"`；untyped 不改 mode；`setMode("banana")` 且 active 是 typed gpt 时，activeId 被清空（由 `setMode` 调用 `setActiveId("")`）而不是自动选别的节点；保存 active 节点类型/删除 active 后接任 typed 节点的 mode 同步。
+  - `tests/client/state.test.ts`：hydrated store 中 `mode="banana"` 时 `setActiveId("gpt-node")` → activeId 为 gpt-node 且 mode 变为 `"standard"`；untyped 不改 mode；`setMode("banana")` 且 active 是 typed gpt 时，activeId 自动切到 `profiles` 中第一个 `profileMatchesMode(banana)` 的节点（旧未分类也算兼容），没有兼容节点才清空；保存 active 节点类型/删除 active 后接任 typed 节点的 mode 同步。
 
 - [ ] **Step 2: 写失败 UI 测试**
   - `tests/ui/settings.test.tsx`：空态文案含「添加 GPT 节点」「添加香蕉节点」；无「新建节点」按钮。点击「添加香蕉节点」出现标题「新建香蕉节点（未保存）」且保存后 profile.kind 为 `"banana"`；点击「添加 GPT 节点」同理。已分类节点列表/编辑/删除文案含类型，二次确认文案也带类型；未分类旧节点显示「未分类节点」，保存前必须先选类型（保存 disabled），选择后保存有 kind。修改 active 节点类型保存后 `useSettingsStore` 的 mode 同步。更新现有点击「新建节点」的测试为两个新按钮，更新无 kind fixture 的保存测试以先选类型。
-  - `tests/ui/node-switcher.test.tsx`：seed `kind:"gpt"`、`kind:"banana"`、无 kind；默认 GPT：选项只有 GPT 与未分类；`setMode("banana")` 后 active 被清空、触发器显示「选择香蕉节点」且选项只有香蕉与未分类；选择香蕉后 trigger 显示香蕉节点、store.activeId 对应、mode banana；无任何匹配节点时禁用并显示「没有香蕉节点，请去设置添加」。
+  - `tests/ui/node-switcher.test.tsx`：seed `kind:"gpt"`、`kind:"banana"`、无 kind；默认 GPT：选项只有 GPT 与未分类；`setMode("banana")` 后 active 自动切到首个兼容节点（按配置顺序，旧未分类也算兼容），触发器显示该节点且选项只有香蕉与未分类；直接注入外部残留的不兼容 active 时仍显示「选择香蕉节点」占位；无任何匹配节点时禁用并显示「没有香蕉节点，请去设置添加」。
   - `tests/ui/shell.test.tsx`：实际渲染 `ComposerPanel` + `StudioStatus`，在 GPT 模式 active 香蕉 typed -> 模型/状态显示未选择，点生成不发 `engine.generate`；切到香蕉模式后只列香蕉模型；带类型节点切换同步模式。
 
 - [ ] **Step 3: 运行并确认红灯**：`npx vitest run tests/client/storage.test.ts tests/client/state.test.ts tests/client/routing.test.ts tests/ui/settings.test.tsx tests/ui/node-switcher.test.tsx tests/ui/shell.test.tsx`。

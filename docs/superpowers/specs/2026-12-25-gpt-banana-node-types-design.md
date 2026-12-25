@@ -24,7 +24,7 @@
 - 不修改历史记录、IndexedDB、`/api/generate` 的 `mode` 持久值和 schema：内部仍是 `"standard" | "banana"`。只改用户可见文案。
 - 不改变结果编辑功能的可用性：普通栅格结果仍可显式选择 full-tier 香蕉目标做局部重绘、换色、分层、4K 重绘。这里只补充调用对象与收费说明。
 - 不新增依赖、不新增服务端存储、不接入真实付费上游验证、不放宽 LOC 预算。
-- 不自动把请求路由到另一个节点。模式切换、节点切换都必须是显式操作。
+- 不自动把模型请求路由到目录之外或不兼容的节点，也不跨模式沿用旧模型。节点切换仍是显式操作；但显式点击切换模式时若当前节点不兼容，会按配置顺序自动选中第一个兼容节点（2026-12-25 用户追加决策；无兼容节点则清空）。
 
 ## 4. 术语与兼容性
 
@@ -110,7 +110,7 @@ export function catalogForActiveMode(catalog: ModelCatalogEntry[], profiles: Api
 - `resolveActiveProfileForMode` 只返回兼容的当前节点；不兼容返回 `null`。`catalogForActiveMode` 在返回 `null` 时返回 `[]`，否则返回 `catalogForNode(catalog, activeId)`。所有生成相关读取（Composer、StudioPage、StudioStatus、StudioOverlays）改用它，不能用原始 `activeId` 绕过。
 - `setActiveId(id)` 成功切换到带类型的节点后，将设置模式同步到 `modeForNodeKind(profile.kind)`；切换未分类节点不改变模式。存储失败时保持原状态，不切换模式。
 - `saveProfile(profile)` 保存后若该节点是当前节点且有类型，同步模式；`deleteProfile` 选定接任节点后按它的类型同步模式。
-- 用户点击 GPT/香蕉模式按钮时仍调用现有 `setMode`：先应用模式；若当前带类型节点与新模式的 `nodeKindForMode` 不匹配，显式清空 `activeId`（调用 `setActiveId("")`），**不替用户选节点**。两种模式仍由顶部按钮切换。
+- 用户点击 GPT/香蕉模式按钮时调用 `setMode`：先应用模式；若当前节点与新模式的 `profileMatchesMode` 不兼容（含 `activeId` 为空或已不存在），按 `profiles` 配置顺序找到第一个兼容节点并调用 `setActiveId(first.id)`；旧未分类节点算兼容。没有兼容节点才调用 `setActiveId("")`。用户点击已处于当前模式的按钮不触发自动选择；自动选择只发生在显式的模式切换一次，不会按模型目录或名称暗中切换。
 - `NodeSwitcher` 读取当前模式，只列兼容节点（未分类旧节点两者都列）。若没有可列节点，禁用并显示 `没有 GPT 节点，请去设置添加` / `没有香蕉节点，请去设置添加`；若有但当前 active 不兼容，值为空并显示 `选择 GPT 节点` / `选择香蕉节点`。
 - 其他路径（历史恢复、存储事件）可能留下与模式不兼容的 activeId：界面视为未选择，`catalogForActiveMode`、模型标题与生成守卫必须继续保证不可用，不回退到旧模型。
 - 旧未分类节点在用户指定类型前仍可在两种模式下临时使用，但模型族/格式过滤始终生效；这避免升级后已有 Key 立刻失效。

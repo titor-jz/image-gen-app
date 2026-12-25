@@ -150,7 +150,7 @@ describe("[UI-03][UI-22] NodeSwitcher", () => {
     expect(trigger.textContent).not.toContain("节点 p1");
   });
 
-  it("filters options by node kind and clears a typed active node when mode changes", async () => {
+  it("filters options by node kind and auto-selects the first compatible node when mode changes", async () => {
     await seed([profile("g", { name: "GPT 节点", kind: "gpt" }), profile("b", { name: "香蕉节点", kind: "banana" }), profile("legacy", { name: "旧节点" })], "g");
     const user = userEvent.setup();
     render(<NodeSwitcher />);
@@ -159,14 +159,28 @@ describe("[UI-03][UI-22] NodeSwitcher", () => {
     expect(within(screen.getByRole("listbox")).getAllByRole("option").map((item) => item.textContent?.trim())).toEqual(["GPT 节点", "旧节点"]);
     await user.keyboard("{Escape}");
     act(() => { useSettingsStore.getState().setMode("banana"); });
-    expect(useConfigStore.getState().activeId).toBe("");
-    expect(trigger.textContent).toContain("选择香蕉节点");
-    await user.click(trigger);
-    expect(within(screen.getByRole("listbox")).getAllByRole("option").map((item) => item.textContent?.trim())).toEqual(["香蕉节点", "旧节点"]);
-    await user.click(screen.getByRole("option", { name: "香蕉节点" }));
     expect(useConfigStore.getState().activeId).toBe("b");
     expect(useSettingsStore.getState().mode).toBe("banana");
     expect(trigger.textContent).toContain("香蕉节点");
+    await user.click(trigger);
+    expect(within(screen.getByRole("listbox")).getAllByRole("option").map((item) => item.textContent?.trim())).toEqual(["香蕉节点", "旧节点"]);
+  });
+
+  it("still shows the mode-specific placeholder for an incompatible active node left by external state", async () => {
+    await seed([profile("g", { name: "GPT 节点", kind: "gpt" }), profile("b", { name: "香蕉节点", kind: "banana" })], "g");
+    render(<NodeSwitcher />);
+    act(() => { useSettingsStore.setState({ mode: "banana" }); });
+    expect(useConfigStore.getState().activeId).toBe("g");
+    expect(screen.getByRole("combobox", { name: "切换节点" }).textContent).toContain("选择香蕉节点");
+  });
+
+  it("auto-selects a legacy node when it is the first compatible node", async () => {
+    await seed([profile("g", { name: "GPT 节点", kind: "gpt" }), profile("legacy", { name: "旧节点" })], "g");
+    render(<NodeSwitcher />);
+    const trigger = screen.getByRole("combobox", { name: "切换节点" });
+    act(() => { useSettingsStore.getState().setMode("banana"); });
+    expect(useConfigStore.getState().activeId).toBe("legacy");
+    expect(trigger.textContent).toContain("旧节点");
   });
 
   it("disables with a mode-specific message when no compatible typed node exists", async () => {
@@ -174,6 +188,7 @@ describe("[UI-03][UI-22] NodeSwitcher", () => {
     render(<NodeSwitcher />);
     const trigger = screen.getByRole("combobox", { name: "切换节点" });
     act(() => { useSettingsStore.getState().setMode("banana"); });
+    expect(useConfigStore.getState().activeId).toBe("");
     expect(trigger.hasAttribute("disabled")).toBe(true);
     expect(trigger.textContent).toContain("没有香蕉节点，请去设置添加");
   });
