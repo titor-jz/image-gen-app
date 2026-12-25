@@ -305,31 +305,31 @@ describe("generate — multipart, compare, banana and sync NDJSON", () => {
   it("[ENG-08] compare builds two safe tasks (modelB fallback and nodeB) and banana meta is exact", async () => {
     const h = await startHarness();
     h.http.on("POST", "/api/generate", () => ndjsonResponse([resultFrame()]));
-    await h.engine.generate(makeRequest({ compareMode: true, model: "m-a", modelB: "  m-b  ", node: NODE_A, nodeB: NODE_B, n: 4 }));
+    await h.engine.generate(makeRequest({ compareMode: true, model: "gpt-image-2.6-flare", modelB: "  gpt-image-2.7  ", node: NODE_A, nodeB: NODE_B, n: 4 }));
     let state = h.engine.getState();
     expect(state.tasks).toHaveLength(2);
     const byslot = [...state.tasks].sort((a, b) => a.slot - b.slot);
-    expect(byslot[0].model).toBe("m-a");
+    expect(byslot[0].model).toBe("gpt-image-2.6-flare");
     expect(byslot[0].node?.id).toBe("node-a");
-    expect(byslot[1].model).toBe("m-b");
+    expect(byslot[1].model).toBe("gpt-image-2.7");
     expect(byslot[1].node?.id).toBe("node-b");
     expect(byslot.every((task) => task.compareGroup === "compare")).toBe(true);
     const posts = h.http.calls.filter((item) => item.method === "POST");
     expect(posts).toHaveLength(2);
     const aPost = posts.find((item) => item.headers.get("x-api-key") === "sk-a-secret");
     const bPost = posts.find((item) => item.headers.get("x-api-key") === "sk-b-secret");
-    expect(metaOf(asForm(aPost!)).model).toBe("m-a");
-    expect(metaOf(asForm(bPost!)).model).toBe("m-b");
+    expect(metaOf(asForm(aPost!)).model).toBe("gpt-image-2.6-flare");
+    expect(metaOf(asForm(bPost!)).model).toBe("gpt-image-2.7");
     expect(bPost?.headers.get("x-base-url")).toBe("https://b.example/v1");
 
-    await h.engine.generate(makeRequest({ compareMode: true, model: "m-a", modelB: "   ", node: NODE_A, nodeB: NODE_B, n: 1 }));
+    await h.engine.generate(makeRequest({ compareMode: true, model: "gpt-image-2.6-flare", modelB: "   ", node: NODE_A, nodeB: NODE_B, n: 1 }));
     state = h.engine.getState();
     const emptyModelB = state.tasks.slice(-2);
-    expect(emptyModelB.map((task) => task.model)).toEqual(["m-a", "m-a"]);
+    expect(emptyModelB.map((task) => task.model)).toEqual(["gpt-image-2.6-flare", "gpt-image-2.6-flare"]);
     expect(emptyModelB[1].node?.id).toBe("node-b");
     expect(emptyModelB[1].compareGroup).toBe("compare");
 
-    await h.engine.generate(makeRequest({ compareMode: true, model: "m-a", modelB: "m-a", node: NODE_A, n: 2 }));
+    await h.engine.generate(makeRequest({ compareMode: true, model: "gpt-image-2.6-flare", modelB: "gpt-image-2.6-flare", node: NODE_A, n: 2 }));
     const sameModel = h.engine.getState().tasks.slice(-2);
     expect(sameModel).toHaveLength(2);
     expect(sameModel.every((task) => task.compareGroup === undefined)).toBe(true);
@@ -704,10 +704,10 @@ describe("timeout, resume and recovery", () => {
 
   it("[ENG-02] cancelling one compare task leaves the other polling and all-terminal releases the lease", async () => {
     const h = await startHarness();
-    h.http.on("POST", "/api/generate", (call) => json({ task_id: metaOf(asForm(call)).model === "m-a" ? "t-a" : "t-b" }));
+    h.http.on("POST", "/api/generate", (call) => json({ task_id: metaOf(asForm(call)).model === "gpt-image-2.6-flare" ? "t-a" : "t-b" }));
     h.http.on("GET", "/api/task/t-a", () => json({ task_id: "t-a", status: "PENDING" }));
     h.http.on("GET", "/api/task/t-b", () => json({ task_id: "t-b", status: "PENDING" }));
-    await h.engine.generate(makeRequest({ compareMode: true, model: "m-a", modelB: "m-b", node: NODE_A, nodeB: NODE_B }));
+    await h.engine.generate(makeRequest({ compareMode: true, model: "gpt-image-2.6-flare", modelB: "gpt-image-2.7", node: NODE_A, nodeB: NODE_B }));
     const taskA = h.engine.getState().tasks.find((task) => task.taskId === "t-a");
     const taskB = h.engine.getState().tasks.find((task) => task.taskId === "t-b");
     expect(taskA).toBeDefined();

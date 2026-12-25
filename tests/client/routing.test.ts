@@ -52,15 +52,24 @@ describe("reconcileSelectedModel", () => {
     expect(reconcileSelectedModel([], "selected", false, "banana")).toBe("");
   });
 
-  it("keeps an available selection and falls back to the first catalog entry in standard mode", () => {
-    expect(reconcileSelectedModel(catalog, "nano-banana-2", false, "standard")).toBe("nano-banana-2");
-    expect(reconcileSelectedModel(catalog, "gone", false, "standard")).toBe("gpt-image-2");
+  it("keeps an available GPT selection and drops banana models in GPT mode", () => {
+    expect(reconcileSelectedModel(catalog, "gpt-image-2", false, "standard", "static")).toBe("gpt-image-2");
+    expect(reconcileSelectedModel(catalog, "nano-banana-2", false, "standard", "static")).toBe("gpt-image-2");
+    expect(reconcileSelectedModel(catalog, "gone", false, "standard", "static")).toBe("gpt-image-2");
+    expect(reconcileSelectedModel([entry("nano-banana-2", ["a"])], "nano-banana-2", false, "standard", "static")).toBe("");
   });
 
-  it("banana falls back preferring the first full-tier banana model", () => {
+  it("does not keep a GPT model that cannot produce the selected format", () => {
+    expect(reconcileSelectedModel([entry("gpt-image-2", ["a"])], "gpt-image-2", false, "standard", "gif")).toBe("");
+    const animatable = [...catalog, entry("gpt-image-2.6-flare", ["a"])];
+    expect(reconcileSelectedModel(animatable, "gpt-image-2", false, "standard", "gif")).toBe("gpt-image-2.6-flare");
+  });
+
+  it("banana keeps banana models and prefers the first full-tier banana model", () => {
     expect(reconcileSelectedModel(catalog, "gone", false, "banana")).toBe("nano-banana-3");
     expect(reconcileSelectedModel(catalog, "nano-banana-2", false, "banana")).toBe("nano-banana-2");
     const basicOnly = [entry("gpt-image-2", ["a"]), entry("nano-banana-2", ["a"])];
-    expect(reconcileSelectedModel(basicOnly, "gone", false, "banana")).toBe("gpt-image-2");
+    expect(reconcileSelectedModel(basicOnly, "gone", false, "banana")).toBe("nano-banana-2");
+    expect(reconcileSelectedModel([entry("gpt-image-2", ["a"])], "gpt-image-2", false, "banana")).toBe("");
   });
 });

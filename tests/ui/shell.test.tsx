@@ -532,13 +532,13 @@ describe("[ENG-06] ComposerPanel generate", () => {
     expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["GPT Image 2"]);
     fireEvent.keyDown(modelTrigger, { key: "Escape" });
 
-    act(() => { useConfigStore.setState({ activeId: "b" }); });
+    act(() => { useConfigStore.setState({ activeId: "b" }); useSettingsStore.setState({ mode: "banana" }); });
     expect(useConfigStore.getState().activeId).toBe("b");
     modelTrigger = screen.getByRole("combobox", { name: "模型" });
     expect(modelTrigger.textContent).toContain("Nano Banana 3");
     expect(modelTrigger.textContent).not.toContain("GPT Image 2");
     fireEvent.click(modelTrigger);
-    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+    expect(within(screen.getByRole("listbox", { name: "模型" })).getAllByRole("option").map((option) => option.textContent)).toEqual([
       "Nano Banana 3",
       "Gemini 2.5 Flash Image",
     ]);
@@ -546,7 +546,7 @@ describe("[ENG-06] ComposerPanel generate", () => {
     fireEvent.click(screen.getByRole("button", { name: "生成" }));
     await waitFor(() => expect(engine.generate).toHaveBeenCalledTimes(1));
     const call = (engine.generate as ReturnType<typeof vi.fn>).mock.calls[0][0] as { model: string; mode: string };
-    expect(call).toMatchObject({ model: "gemini-nano-banana-3", mode: "standard" });
+    expect(call).toMatchObject({ model: "gemini-nano-banana-3", mode: "banana" });
   });
 
   it("[ENG-06] clears a model from another node and refuses to generate when the active node has no models", async () => {

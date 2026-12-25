@@ -1,9 +1,10 @@
 import type { ModelInfo } from "@/lib/client/catalog";
 import {
+  OUTPUT_FORMATS,
   bananaModelTier,
   isBananaImageModel,
-  supportsAnimation,
-  supportsSvg,
+  isGptImageModel,
+  supportsOutputFormat,
   upstreamSizeFor,
   type AspectRatio,
   type GenerateMode,
@@ -19,39 +20,20 @@ export type SelectableModelsInput = {
   outputFormat: OutputFormat;
 };
 
-/** Models allowed for a generate-mode + output-format combination; falls back safely. */
-export function selectableModelsFor(
-  models: ModelInfo[],
-  mode: GenerateMode,
-  outputFormat: OutputFormat,
-): ModelInfo[] {
-  const inMode = mode === "banana" ? models.filter((model) => isBananaImageModel(model.id)) : models;
-  const filtered =
-    outputFormat === "gif"
-      ? inMode.filter((model) => supportsAnimation(model.id))
-      : outputFormat === "svg"
-        ? inMode.filter((model) => supportsSvg(model.id))
-        : inMode;
-  if (filtered.length > 0) return filtered;
-  // Banana never falls back to the full model list (only Gemini image models).
-  return inMode;
+/** Models allowed by the mode family and the requested output format; no fallback. */
+export function selectableModelsFor(models: ModelInfo[], mode: GenerateMode, outputFormat: OutputFormat): ModelInfo[] {
+  return models.filter((model) => (mode === "banana" ? isBananaImageModel(model.id) : isGptImageModel(model.id)) && supportsOutputFormat(model.id, outputFormat));
 }
 
-/** Models allowed for the B slot of a comparison (never banana-filtered). */
-export function selectableModelsB(
-  models: ModelInfo[],
-  modelsB: ModelInfo[] | null | undefined,
-  isCrossNode: boolean,
-  outputFormat: OutputFormat,
-): ModelInfo[] {
-  const source = isCrossNode && modelsB ? modelsB : models;
-  const filtered =
-    outputFormat === "gif"
-      ? source.filter((model) => supportsAnimation(model.id))
-      : outputFormat === "svg"
-        ? source.filter((model) => supportsSvg(model.id))
-        : source;
-  return filtered.length > 0 ? filtered : source;
+export function selectableOutputFormats(models: ModelInfo[], mode: GenerateMode): OutputFormat[] {
+  if (mode === "banana") return ["static"];
+  const gpt = models.filter((model) => isGptImageModel(model.id));
+  return OUTPUT_FORMATS.map((item) => item.value).filter((format) => format === "static" || gpt.some((model) => supportsOutputFormat(model.id, format)));
+}
+
+/** Comparison is GPT-only; both source and B must support the requested format. */
+export function selectableModelsB(models: ModelInfo[], modelsB: ModelInfo[] | null | undefined, isCrossNode: boolean, outputFormat: OutputFormat): ModelInfo[] {
+  return (isCrossNode && modelsB ? modelsB : models).filter((model) => isGptImageModel(model.id) && supportsOutputFormat(model.id, outputFormat));
 }
 
 /** Best default model for the active mode: full-tier banana models win. */

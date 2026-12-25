@@ -1,6 +1,6 @@
 import type { ApiProfile } from "@/lib/client/storage";
 import type { ModelCatalogEntry } from "@/lib/client/catalog";
-import { bananaModelTier } from "@/lib/core/rules";
+import { bananaModelTier, isBananaImageModel, isGptImageModel, supportsOutputFormat, type GenerateMode, type OutputFormat } from "@/lib/core/rules";
 
 /**
  * Models reported by this node only; never fall back to another node's catalog.
@@ -31,18 +31,14 @@ export function resolveNodeB(
  * Keep a still-available model selection; otherwise fall back to the first
  * catalog model. In banana mode prefer the first full-tier banana model.
  */
-export function reconcileSelectedModel(
-  catalog: ModelCatalogEntry[],
-  selected: string,
-  loading: boolean,
-  mode: "standard" | "banana",
-): string {
+export function reconcileSelectedModel(catalog: ModelCatalogEntry[], selected: string, loading: boolean, mode: GenerateMode, outputFormat: OutputFormat = "static"): string {
   if (loading) return selected;
-  if (catalog.length === 0) return "";
-  if (catalog.some((entry) => entry.modelId === selected)) return selected;
+  const candidates = catalog.filter((entry) => (mode === "banana" ? isBananaImageModel(entry.modelId) : isGptImageModel(entry.modelId)) && supportsOutputFormat(entry.modelId, outputFormat));
+  if (candidates.length === 0) return "";
+  if (candidates.some((entry) => entry.modelId === selected)) return selected;
   if (mode === "banana") {
-    const full = catalog.find((entry) => bananaModelTier(entry.modelId) === "full");
+    const full = candidates.find((entry) => bananaModelTier(entry.modelId) === "full");
     if (full) return full.modelId;
   }
-  return catalog[0]?.modelId || selected;
+  return candidates[0].modelId;
 }

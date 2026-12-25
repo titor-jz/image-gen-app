@@ -22,6 +22,7 @@ export type AspectRatio =
 export type Quality = "1k" | "2k" | "4k";
 export type OutputFormat = "static" | "gif" | "svg";
 export type GenerateMode = "standard" | "banana";
+export type NodeKind = "gpt" | "banana";
 export type BananaTier = "full" | "basic";
 
 type QualityParam = "low" | "medium" | "high";
@@ -106,43 +107,33 @@ export function qualityParam(quality: Quality): QualityParam {
   return QUALITY_MAP[quality] ?? "low";
 }
 
-function frozenOptions<T extends string>(
-  options: ReadonlyArray<{ value: T; label: string }>,
-): ReadonlyArray<{ value: T; label: string }> {
+function frozenOptions<T extends string>(options: ReadonlyArray<{ value: T; label: string }>): ReadonlyArray<{ value: T; label: string }> {
   return Object.freeze(options.map((option) => Object.freeze({ ...option })));
 }
 
 export const SIZES: ReadonlyArray<{ value: AspectRatio; label: string }> = frozenOptions<AspectRatio>([
-  { value: "auto", label: "自动" },
-  { value: "1:1", label: "1:1" },
-  { value: "16:9", label: "16:9" },
-  { value: "9:16", label: "9:16" },
-  { value: "4:3", label: "4:3" },
-  { value: "3:4", label: "3:4" },
+  { value: "auto", label: "自动" }, { value: "1:1", label: "1:1" },
+  { value: "16:9", label: "16:9" }, { value: "9:16", label: "9:16" },
+  { value: "4:3", label: "4:3" }, { value: "3:4", label: "3:4" },
 ]);
 
 export const QUALITIES: ReadonlyArray<{ value: Quality; label: string }> = frozenOptions<Quality>([
-  { value: "1k", label: "1K" },
-  { value: "2k", label: "2K" },
-  { value: "4k", label: "4K" },
+  { value: "1k", label: "1K" }, { value: "2k", label: "2K" }, { value: "4k", label: "4K" },
 ]);
 
 export const OUTPUT_FORMATS: ReadonlyArray<{ value: OutputFormat; label: string }> = frozenOptions<OutputFormat>([
-  { value: "static", label: "静图" },
-  { value: "gif", label: "GIF 动图" },
-  { value: "svg", label: "SVG 矢量图" },
+  { value: "static", label: "静图" }, { value: "gif", label: "GIF 动图" }, { value: "svg", label: "SVG 矢量图" },
 ]);
 
 export const MODE_OPTIONS: ReadonlyArray<{ value: GenerateMode; label: string }> = frozenOptions<GenerateMode>([
-  { value: "standard", label: "标准" },
-  { value: "banana", label: "香蕉" },
+  { value: "standard", label: "GPT" }, { value: "banana", label: "香蕉" },
 ]);
+export const modeLabel = (mode: GenerateMode): string => mode === "banana" ? "香蕉模式" : "GPT 模式";
+export const modeForNodeKind = (kind: NodeKind): GenerateMode => kind === "gpt" ? "standard" : "banana";
+export const nodeKindForMode = (mode: GenerateMode): NodeKind => mode === "banana" ? "banana" : "gpt";
 
 export const COUNTS: ReadonlyArray<{ value: string; label: string }> = frozenOptions<string>([
-  { value: "1", label: "1张" },
-  { value: "2", label: "2张" },
-  { value: "3", label: "3张" },
-  { value: "4", label: "4张" },
+  { value: "1", label: "1张" }, { value: "2", label: "2张" }, { value: "3", label: "3张" }, { value: "4", label: "4张" },
 ]);
 
 export type BananaFeatureId = "transparent" | "upscale" | "svg-layer" | "mask";
@@ -213,6 +204,10 @@ export function isBananaImageModel(id: string): boolean {
   return GEMINI_IMAGE_RE.test(name) || BANANA_RE.test(name) || IMAGEN_RE.test(name);
 }
 
+export function isGptImageModel(id: string): boolean {
+  return /^(?:gpt-image|chatgpt-image)(?:$|[-_.])/i.test(baseName(id));
+}
+
 /** 只有 Nano Banana 3 是 full tier；其余香蕉系模型只做基础生图。 */
 export function bananaModelTier(model: string): BananaTier {
   const match = NANO_BANANA_MAJOR_RE.exec(baseName(model));
@@ -236,6 +231,10 @@ export function supportsAnimation(model: string): boolean {
   if (major > 2 || (major === 2 && minor > 6)) return true;
   if (major === 2 && minor === 6) return Boolean(match[3]);
   return false;
+}
+
+export function supportsOutputFormat(model: string, format: OutputFormat): boolean {
+  return format === "static" || (format === "gif" ? supportsAnimation(model) : supportsSvg(model));
 }
 
 function hasSignature(bytes: Uint8Array, signature: ReadonlyArray<number>, offset = 0): boolean {
@@ -348,6 +347,8 @@ export function validateGenerateRules(
   if (typeof meta.model !== "string" || meta.model.trim() === "") {
     throw new ApiError("REQ_BAD_FORMAT", "模型不能为空");
   }
+  if (!isBanana && !isGptImageModel(meta.model)) throw new ApiError("REQ_BAD_FORMAT", "GPT 模式仅支持 GPT 图像模型");
+  if (isBanana && !isBananaImageModel(meta.model)) throw new ApiError("REQ_BAD_FORMAT", "香蕉模式仅支持香蕉系图像模型");
   if (!Number.isInteger(imageCount) || imageCount < 0) {
     throw new ApiError("REQ_BAD_FORMAT", "参考图数量不合法");
   }

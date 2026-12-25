@@ -23,10 +23,10 @@ describe("edge headers", () => {
 });
 
 describe("edge selection helpers", () => {
-  it("handles node-B fallback and empty model fallback", () => {
+  it("handles node-B fallback and clears an empty model fallback", () => {
     const profiles = [prof, profile("b", { apiKey: "", baseUrl: "" })];
     expect(resolveNodeB(profiles, "   ", "p1")?.id).toBe("p1");
-    expect(reconcileSelectedModel([{ modelId: "", name: "", nodes: [] }], "selected", false, "standard")).toBe("selected");
+    expect(reconcileSelectedModel([{ modelId: "", name: "", nodes: [] }], "selected", false, "standard")).toBe("");
   });
 });
 

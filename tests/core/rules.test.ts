@@ -18,11 +18,16 @@ import {
   bananaAspectRatio,
   bananaModelTier,
   isBananaImageModel,
+  isGptImageModel,
+  modeForNodeKind,
+  modeLabel,
+  nodeKindForMode,
   normalizeBananaQuality,
   pixelSizeFor,
   qualityParam,
   sniffImageMime,
   supportsAnimation,
+  supportsOutputFormat,
   supportsSvg,
   upstreamSizeFor,
   validateGenerateRules,
@@ -98,7 +103,13 @@ describe("core rules constants", () => {
       { value: "4", label: "4张" },
     ]);
     expect(modes).toEqual(["standard", "banana"]);
-    expect(MODE_OPTIONS.map((item) => item.label)).toEqual(["标准", "香蕉"]);
+    expect(MODE_OPTIONS.map((item) => item.label)).toEqual(["GPT", "香蕉"]);
+    expect(modeLabel("standard")).toBe("GPT 模式");
+    expect(modeLabel("banana")).toBe("香蕉模式");
+    expect(modeForNodeKind("gpt")).toBe("standard");
+    expect(modeForNodeKind("banana")).toBe("banana");
+    expect(nodeKindForMode("standard")).toBe("gpt");
+    expect(nodeKindForMode("banana")).toBe("banana");
 
     for (const options of [SIZES, QUALITIES, OUTPUT_FORMATS, MODE_OPTIONS, COUNTS]) {
       expect(Object.isFrozen(options)).toBe(true);
@@ -189,7 +200,22 @@ describe("banana helpers", () => {
     expect(bananaModelTier("nano-banana-2")).toBe("basic");
   });
 
+  it("detects GPT image models without claiming banana or unrelated models", () => {
+    expect(isGptImageModel("gpt-image-2.7")).toBe(true);
+    expect(isGptImageModel("openai/gpt-image-2.6-flare")).toBe(true);
+    expect(isGptImageModel("chatgpt-image-latest")).toBe(true);
+    expect(isGptImageModel("gemini-3-pro-image-preview")).toBe(false);
+    expect(isGptImageModel("nano-banana-3")).toBe(false);
+    expect(isGptImageModel("dall-e-3")).toBe(false);
+    expect(isGptImageModel("gpt-imagery")).toBe(false);
+  });
+
   it("detects SVG and animation support by model family", () => {
+    expect(supportsOutputFormat("gpt-image-2.6", "static")).toBe(true);
+    expect(supportsOutputFormat("gpt-image-2.6", "gif")).toBe(false);
+    expect(supportsOutputFormat("gpt-image-2.6-flare", "gif")).toBe(true);
+    expect(supportsOutputFormat("gpt-image-2.6", "svg")).toBe(true);
+    expect(supportsOutputFormat("nano-banana-3", "gif")).toBe(false);
     expect(supportsSvg("gpt-image-2.6-flare")).toBe(true);
     expect(supportsSvg("gpt-image-2.6")).toBe(true);
     expect(supportsSvg("gpt-image-2.7")).toBe(true);
@@ -257,6 +283,15 @@ describe("validateGenerateRules", () => {
     expect(() => validateGenerateRules(makeMeta({ mode: "banana", model: "nano-banana-3" }), 1, true)).not.toThrow();
     expect(() => validateGenerateRules(makeMeta({ mode: "banana", model: "nano-banana-3", banana: { svgLayer: true } }), 0, false)).not.toThrow();
     expect(() => validateGenerateRules(makeMeta({ mode: "banana", model: "nano-banana-3", banana: { svgLayer: true } }), 1, false)).not.toThrow();
+  });
+
+  it("rejects models from the other family in both directions", () => {
+    const standard = captureError(() => validateGenerateRules(makeMeta({ mode: "standard", model: "gemini-3-pro-image-preview" }), 0, false));
+    expect(standard.code).toBe("REQ_BAD_FORMAT");
+    expect(standard.details).toBe("GPT 模式仅支持 GPT 图像模型");
+    const banana = captureError(() => validateGenerateRules(makeMeta({ mode: "banana", model: "gpt-image-2" }), 0, false));
+    expect(banana.code).toBe("REQ_BAD_FORMAT");
+    expect(banana.details).toBe("香蕉模式仅支持香蕉系图像模型");
   });
 
   it("checks an empty prompt before anything else", () => {

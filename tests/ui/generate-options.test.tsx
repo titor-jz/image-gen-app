@@ -17,7 +17,7 @@ const MODELS: ModelInfo[] = [
   model("nano-banana-3", "Nano Banana 3"),
   model("gemini-2.5-flash-image", "Gemini 2.5 Flash Image"),
 ];
-const B_MODELS: ModelInfo[] = [model("b-model", "B 模型"), model("gpt-image-2.6-flare", "GPT-Image 2.6 Flare")];
+const B_MODELS: ModelInfo[] = [model("gpt-image-2.7", "GPT-Image 2.7"), model("gpt-image-2.6-flare", "GPT-Image 2.6 Flare")];
 const PROFILES: NonNullable<GenerateOptionsProps["profiles"]> = [
   { id: "active", name: "节点 A", baseUrl: "https://a.example", apiKey: "k", proxyUrl: "" },
   { id: "other", name: "节点 B", baseUrl: "https://b.example", apiKey: "k", proxyUrl: "" },
@@ -258,7 +258,7 @@ describe("GenerateOptions compare and summary", () => {
     expect(screen.getByText("已开启")).toBeTruthy();
     expect(screen.getByTitle("对比线路 B：https://b.example").textContent).toContain("节点 B");
     const bModel = screen.getByRole("combobox", { name: "B 模型" });
-    expect(bModel.textContent).toContain("B 模型");
+    expect(bModel.textContent).toContain("GPT-Image 2.7");
     fireEvent.click(bModel);
     fireEvent.click(screen.getByRole("option", { name: "GPT-Image 2.6 Flare" }));
     expect(props.onModelBChange).toHaveBeenCalledWith("gpt-image-2.6-flare");
